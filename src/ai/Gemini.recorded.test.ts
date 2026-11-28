@@ -21,8 +21,7 @@ import {AIOptions} from './AIOptions';
 const RECORD = process.env.GEMINI_RECORD === '1';
 // Replays never reach Google, so any key works there.
 const API_KEY = (RECORD && process.env.GEMINI_API_KEY) || 'replay-key';
-// Vitest runs from the repository root.
-const ROOT = resolve('test/gemini');
+const ROOT = resolve(import.meta.dirname, '../../test/gemini');
 // A 16x16 red PNG.
 const RED_PNG =
   'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGklEQVR42mO8IyfHQApgYiARjGoY1TB0NAAAjEsBOPY5fDQAAAAASUVORK5CYII=';
@@ -67,6 +66,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   ai?.dispose();
+  setDefaultBaseUrls({geminiUrl: undefined});
   if (server) await stopTestServer(server);
 });
 
@@ -77,7 +77,7 @@ function text(reply: Awaited<ReturnType<AI['query']>>) {
 describe('Gemini requests against recorded API traffic', () => {
   it('answers a text prompt', async () => {
     const reply = await ai.query({prompt: 'Reply with one word: hello.'});
-    expect(text(reply)?.trim()).toBeTruthy();
+    expect(text(reply)).toMatch(/hello/i);
   }, 60_000);
 
   it('answers about an image sent with a text prompt', async () => {
@@ -88,7 +88,7 @@ describe('Gemini requests against recorded API traffic', () => {
         {text: 'What color is this image? Answer in one word.'},
       ],
     });
-    expect(text(reply)?.trim()).toBeTruthy();
+    expect(text(reply)).toMatch(/red/i);
   }, 60_000);
 
   it('answers about an image sent on its own', async () => {
@@ -97,7 +97,7 @@ describe('Gemini requests against recorded API traffic', () => {
       base64: RED_PNG,
       mimeType: 'image/png',
     });
-    expect(text(reply)?.trim()).toBeTruthy();
+    expect(text(reply)).toMatch(/red/i);
   }, 60_000);
 
   it('returns the tool call the model asks for', async () => {
@@ -162,6 +162,6 @@ describe('Gemini requests against recorded API traffic', () => {
         ),
     ]);
     await ai.stopLiveSession();
-    expect(transcript.join('').trim()).toBeTruthy();
+    expect(transcript.join('')).toMatch(/hello/i);
   }, 60_000);
 });
