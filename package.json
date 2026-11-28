@@ -150,6 +150,8 @@
     "shell-quote": "^1.11.0",
     "@sparkjsdev/radix": {
       "fsevents": "npm:@preact/signals-core@^1.14.0"
-    }
+    },
+    "axios": "1.21.0",
+    "tar": "7.5.22"
   }
 }
