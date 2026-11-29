@@ -3,11 +3,13 @@ import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
 import type {MeshBasicNodeMaterial} from 'three/webgpu';
 
 import {XRDeviceCamera} from '../../camera/XRDeviceCamera.js';
+import {StreamState} from '../../video/VideoStream.js';
 import {isWebGPURenderer, type WebGLOrWebGPURenderer} from '../RendererTypes';
 
 // Use a small canvas since a full size canvas can consume a lot of memory and
 // cause toDataUrl to be slow.
 const DEFAULT_CANVAS_WIDTH = 640;
+const DEFAULT_CAMERA_WAIT_TIMEOUT_MS = 5000;
 
 function flipBufferVertically(
   buffer: Uint8Array,
@@ -42,16 +44,52 @@ function isArrayRenderTarget(target: THREE.RenderTarget | null) {
   return target?.texture.isArrayTexture === true;
 }
 
-class PendingScreenshotRequest {
-  constructor(
-    public resolve: (value: string) => void,
-    public reject: (reason?: Error) => void,
-    public overlayOnCamera: boolean
-  ) {}
-}
+export type ScreenshotRequestOptions = {
+  /**
+   * Optional timeout in milliseconds when waiting for the device camera to load
+   * for `overlayOnCamera: true` requests. Defaults to 5000ms.
+   */
+  cameraTimeoutMs?: number;
+  /**
+   * Optional callback invoked synchronously at the exact frame the screenshot
+   * render occurs, immediately before `renderSceneFn()`. Useful for capturing
+   * camera/scene metadata aligned with the rendered screenshot pixels.
+   */
+  onCapture?: () => void;
+};
+
+type PendingScreenshotRequest = {
+  resolve: (value: string) => void;
+  reject: (reason?: Error) => void;
+  requestedAtMs: number;
+  cameraTimeoutMs: number;
+  onCapture?: () => void;
+};
+
+type CaptureChannelState =
+  | {
+      kind: 'idle';
+      queued: PendingScreenshotRequest[];
+    }
+  | {
+      kind: 'capturing';
+      generation: number;
+      inFlight: PendingScreenshotRequest[];
+      queued: PendingScreenshotRequest[];
+    };
+
+type SynthesizerLifecycleState = 'active' | 'disposed';
+
+type RenderTargetDimensions = {
+  width: number;
+  height: number;
+};
 
 export class ScreenshotSynthesizer {
-  private pendingScreenshotRequests: PendingScreenshotRequest[] = [];
+  private lifecycleState: SynthesizerLifecycleState = 'active';
+  private generation = 0;
+  private virtualChannel: CaptureChannelState = {kind: 'idle', queued: []};
+  private overlayChannel: CaptureChannelState = {kind: 'idle', queued: []};
   private virtualCanvas?: HTMLCanvasElement;
   private virtualBuffer = new Uint8Array();
   // Smaller resolution render target than the main render target.
@@ -65,66 +103,223 @@ export class ScreenshotSynthesizer {
     camera: THREE.Camera;
   };
   private renderTargetWidth = DEFAULT_CANVAS_WIDTH;
-  private virtualCaptureInFlight = false;
-  private virtualRealCaptureInFlight = false;
 
   onAfterRender(
     renderer: WebGLOrWebGPURenderer,
     renderSceneFn: () => void,
     deviceCamera?: XRDeviceCamera
   ) {
-    if (this.pendingScreenshotRequests.length == 0) {
+    if (this.lifecycleState === 'disposed') {
       return;
     }
 
-    const haveVirtualOnlyRequests = this.pendingScreenshotRequests.every(
-      (request) => !request.overlayOnCamera
-    );
-    if (haveVirtualOnlyRequests && !this.virtualCaptureInFlight) {
-      this.virtualCaptureInFlight = true;
-      this.createVirtualImageDataURL(renderer, renderSceneFn)
-        .then((virtualImageDataUrl) => {
-          this.resolveVirtualOnlyRequests(virtualImageDataUrl);
-        })
-        .catch((error: Error) => {
-          this.rejectVirtualOnlyRequests(error);
-        })
-        .finally(() => {
-          this.virtualCaptureInFlight = false;
-        });
-    }
-
-    const haveVirtualAndRealReqeusts = this.pendingScreenshotRequests.some(
-      (request) => request.overlayOnCamera
-    );
-    if (
-      haveVirtualAndRealReqeusts &&
-      deviceCamera &&
-      !this.virtualRealCaptureInFlight
-    ) {
-      this.virtualRealCaptureInFlight = true;
-      this.createVirtualRealImageDataURL(renderer, renderSceneFn, deviceCamera)
-        .then((virtualRealImageDataUrl) => {
-          if (virtualRealImageDataUrl) {
-            this.resolveVirtualRealRequests(virtualRealImageDataUrl);
-          }
-        })
-        .catch((error: Error) => {
-          this.rejectVirtualRealRequests(error);
-        })
-        .finally(() => {
-          this.virtualRealCaptureInFlight = false;
-        });
-    } else if (haveVirtualAndRealReqeusts && !deviceCamera) {
-      this.rejectVirtualRealRequests(new Error('No device camera provided'));
-    }
+    this.processVirtualChannel(renderer, renderSceneFn);
+    this.processOverlayChannel(renderer, renderSceneFn, deviceCamera);
   }
 
-  private async createVirtualImageDataURL(
+  private processVirtualChannel(
     renderer: WebGLOrWebGPURenderer,
     renderSceneFn: () => void
   ) {
-    const mainRenderTarget = renderer.getRenderTarget();
+    if (
+      this.virtualChannel.kind !== 'idle' ||
+      this.virtualChannel.queued.length === 0
+    ) {
+      return;
+    }
+
+    const generation = ++this.generation;
+    const inFlight = this.virtualChannel.queued;
+    this.virtualChannel = {
+      kind: 'capturing',
+      generation,
+      inFlight,
+      queued: [],
+    };
+
+    this.createVirtualImageDataURL(renderer, renderSceneFn, () => {
+      this.invokeOnCaptureCallbacks(inFlight);
+    })
+      .then((virtualImageDataUrl) => {
+        this.finishChannelCapture(
+          'virtual',
+          generation,
+          inFlight,
+          virtualImageDataUrl
+        );
+      })
+      .catch((error: unknown) => {
+        this.failChannelCapture(
+          'virtual',
+          generation,
+          inFlight,
+          error instanceof Error ? error : new Error(String(error))
+        );
+      });
+  }
+
+  private processOverlayChannel(
+    renderer: WebGLOrWebGPURenderer,
+    renderSceneFn: () => void,
+    deviceCamera?: XRDeviceCamera
+  ) {
+    if (
+      this.overlayChannel.kind !== 'idle' ||
+      this.overlayChannel.queued.length === 0
+    ) {
+      return;
+    }
+
+    if (!deviceCamera) {
+      const queued = this.overlayChannel.queued;
+      this.overlayChannel = {kind: 'idle', queued: []};
+      this.rejectRequests(queued, new Error('No device camera provided'));
+      return;
+    }
+
+    if (!deviceCamera.loaded) {
+      if (
+        deviceCamera.state === StreamState.ERROR ||
+        deviceCamera.state === StreamState.NO_DEVICES_FOUND
+      ) {
+        const queued = this.overlayChannel.queued;
+        this.overlayChannel = {kind: 'idle', queued: []};
+        this.rejectRequests(
+          queued,
+          new Error(`Device camera is unavailable (${deviceCamera.state})`)
+        );
+        return;
+      }
+
+      const now = performance.now();
+      const remaining: PendingScreenshotRequest[] = [];
+      const expired: PendingScreenshotRequest[] = [];
+      for (const request of this.overlayChannel.queued) {
+        if (now - request.requestedAtMs >= request.cameraTimeoutMs) {
+          expired.push(request);
+        } else {
+          remaining.push(request);
+        }
+      }
+      this.overlayChannel = {kind: 'idle', queued: remaining};
+      if (expired.length > 0) {
+        this.rejectRequests(
+          expired,
+          new Error('Timed out waiting for device camera to load')
+        );
+      } else {
+        console.debug('Waiting for device camera to be loaded');
+      }
+      return;
+    }
+
+    const generation = ++this.generation;
+    const inFlight = this.overlayChannel.queued;
+    this.overlayChannel = {
+      kind: 'capturing',
+      generation,
+      inFlight,
+      queued: [],
+    };
+
+    this.createVirtualRealImageDataURL(
+      renderer,
+      renderSceneFn,
+      deviceCamera,
+      () => {
+        this.invokeOnCaptureCallbacks(inFlight);
+      }
+    )
+      .then((virtualRealImageDataUrl) => {
+        this.finishChannelCapture(
+          'overlay',
+          generation,
+          inFlight,
+          virtualRealImageDataUrl
+        );
+      })
+      .catch((error: unknown) => {
+        this.failChannelCapture(
+          'overlay',
+          generation,
+          inFlight,
+          error instanceof Error ? error : new Error(String(error))
+        );
+      });
+  }
+
+  private invokeOnCaptureCallbacks(requests: PendingScreenshotRequest[]) {
+    for (const request of requests) {
+      request.onCapture?.();
+    }
+  }
+
+  private finishChannelCapture(
+    channelName: 'virtual' | 'overlay',
+    generation: number,
+    inFlight: PendingScreenshotRequest[],
+    imageDataUrl: string
+  ) {
+    const channel =
+      channelName === 'virtual' ? this.virtualChannel : this.overlayChannel;
+    if (
+      this.lifecycleState === 'disposed' ||
+      channel.kind !== 'capturing' ||
+      channel.generation !== generation
+    ) {
+      return;
+    }
+    const nextState: CaptureChannelState = {
+      kind: 'idle',
+      queued: channel.queued,
+    };
+    if (channelName === 'virtual') {
+      this.virtualChannel = nextState;
+    } else {
+      this.overlayChannel = nextState;
+    }
+    for (const request of inFlight) {
+      request.resolve(imageDataUrl);
+    }
+  }
+
+  private failChannelCapture(
+    channelName: 'virtual' | 'overlay',
+    generation: number,
+    inFlight: PendingScreenshotRequest[],
+    error: Error
+  ) {
+    const channel =
+      channelName === 'virtual' ? this.virtualChannel : this.overlayChannel;
+    if (
+      this.lifecycleState === 'disposed' ||
+      channel.kind !== 'capturing' ||
+      channel.generation !== generation
+    ) {
+      return;
+    }
+    const nextState: CaptureChannelState = {
+      kind: 'idle',
+      queued: channel.queued,
+    };
+    if (channelName === 'virtual') {
+      this.virtualChannel = nextState;
+    } else {
+      this.overlayChannel = nextState;
+    }
+    this.rejectRequests(inFlight, error);
+  }
+
+  private rejectRequests(requests: PendingScreenshotRequest[], error: Error) {
+    for (const request of requests) {
+      request.reject(error);
+    }
+  }
+
+  private computeRenderTargetDimensions(
+    renderer: WebGLOrWebGPURenderer,
+    mainRenderTarget: THREE.RenderTarget | null
+  ): RenderTargetDimensions {
     const isRenderingStereo =
       renderer.xr.isPresenting && renderer.xr.getCamera().cameras.length == 2;
     const mainRenderTargetSize = new THREE.Vector2();
@@ -137,19 +332,40 @@ export class ScreenshotSynthesizer {
       isRenderingStereo && !isArrayRenderTarget(mainRenderTarget)
         ? mainRenderTargetSize.x / 2
         : mainRenderTargetSize.x;
-    const scaledHeight = Math.round(
-      mainRenderTargetSize.y *
-        (this.renderTargetWidth / mainRenderTargetSingleViewWidth)
+    const scaledHeight = Math.max(
+      1,
+      Math.round(
+        mainRenderTargetSize.y *
+          (this.renderTargetWidth /
+            Math.max(1, mainRenderTargetSingleViewWidth))
+      )
+    );
+    return {
+      width: this.renderTargetWidth,
+      height: scaledHeight,
+    };
+  }
+
+  private async createVirtualImageDataURL(
+    renderer: WebGLOrWebGPURenderer,
+    renderSceneFn: () => void,
+    onCapture: () => void
+  ): Promise<string> {
+    const mainRenderTarget = renderer.getRenderTarget();
+    const {width, height} = this.computeRenderTargetDimensions(
+      renderer,
+      mainRenderTarget
     );
     if (
       !this.virtualRenderTarget ||
-      this.virtualRenderTarget.width != this.renderTargetWidth
+      this.virtualRenderTarget.width !== width ||
+      this.virtualRenderTarget.height !== height
     ) {
       this.virtualRenderTarget?.dispose();
       this.virtualRenderTarget = this.createRenderTarget(
         renderer,
-        this.renderTargetWidth,
-        scaledHeight
+        width,
+        height
       );
     }
     const xrIsPresenting = renderer.xr.isPresenting;
@@ -159,6 +375,7 @@ export class ScreenshotSynthesizer {
       setXrPresenting(renderer, false);
       renderer.clearColor();
       renderer.clearDepth();
+      onCapture();
       renderSceneFn();
     } finally {
       try {
@@ -177,6 +394,9 @@ export class ScreenshotSynthesizer {
     }
     const buffer = this.virtualBuffer;
     await this.readRenderTargetInto(renderer, virtualRenderTarget, buffer);
+    if (this.lifecycleState === 'disposed') {
+      throw new Error('ScreenshotSynthesizer has been disposed');
+    }
     const canvas =
       this.virtualCanvas ||
       (this.virtualCanvas = document.createElement('canvas'));
@@ -195,77 +415,48 @@ export class ScreenshotSynthesizer {
     return canvas.toDataURL();
   }
 
-  private resolveVirtualOnlyRequests(virtualImageDataUrl: string) {
-    let remainingRequests = 0;
-    for (let i = 0; i < this.pendingScreenshotRequests.length; i++) {
-      const request = this.pendingScreenshotRequests[i];
-      if (!request.overlayOnCamera) {
-        request.resolve(virtualImageDataUrl);
-      } else {
-        this.pendingScreenshotRequests[remainingRequests++] = request;
-      }
-    }
-    this.pendingScreenshotRequests.length = remainingRequests;
-  }
-
-  private rejectVirtualOnlyRequests(error: Error) {
-    let remainingRequests = 0;
-    for (let i = 0; i < this.pendingScreenshotRequests.length; i++) {
-      const request = this.pendingScreenshotRequests[i];
-      if (!request.overlayOnCamera) {
-        request.reject(error);
-      } else {
-        this.pendingScreenshotRequests[remainingRequests++] = request;
-      }
-    }
-    this.pendingScreenshotRequests.length = remainingRequests;
-  }
-
   private async createVirtualRealImageDataURL(
     renderer: WebGLOrWebGPURenderer,
     renderSceneFn: () => void,
-    deviceCamera: XRDeviceCamera
-  ) {
-    if (!deviceCamera.loaded) {
-      console.debug('Waiting for device camera to be loaded');
-      return null;
-    }
-    const mainRenderTarget = renderer.getRenderTarget();
-    const isRenderingStereo =
-      renderer.xr.isPresenting && renderer.xr.getCamera().cameras.length == 2;
-    const mainRenderTargetSize = new THREE.Vector2();
-    if (mainRenderTarget) {
-      mainRenderTargetSize.set(mainRenderTarget.width, mainRenderTarget.height);
-    } else {
-      renderer.getSize(mainRenderTargetSize);
-    }
-    const mainRenderTargetSingleViewWidth =
-      isRenderingStereo && !isArrayRenderTarget(mainRenderTarget)
-        ? mainRenderTargetSize.x / 2
-        : mainRenderTargetSize.x;
-    const scaledHeight = Math.round(
-      mainRenderTargetSize.y *
-        (this.renderTargetWidth / mainRenderTargetSingleViewWidth)
-    );
-    if (
-      !this.virtualRealRenderTarget ||
-      this.virtualRealRenderTarget.height != scaledHeight
-    ) {
-      this.virtualRealRenderTarget?.dispose();
-      this.virtualRealRenderTarget = this.createRenderTarget(
-        renderer,
-        this.renderTargetWidth,
-        scaledHeight
-      );
-    }
-
-    const renderTarget = this.virtualRealRenderTarget;
+    deviceCamera: XRDeviceCamera,
+    onCapture: () => void
+  ): Promise<string> {
+    // Prepare the WebGPU quad BEFORE sampling or borrowing renderer state so
+    // an async module load never restores a stale render target from an earlier
+    // frame.
     let webgpuQuad:
       | Awaited<ReturnType<ScreenshotSynthesizer['getWebGPUQuad']>>
       | undefined;
     if (isWebGPURenderer(renderer)) {
       webgpuQuad = await this.getWebGPUQuad();
+      if (this.lifecycleState === 'disposed') {
+        throw new Error('ScreenshotSynthesizer has been disposed');
+      }
     }
+
+    if (!deviceCamera.loaded) {
+      throw new Error('Device camera is no longer loaded');
+    }
+
+    const mainRenderTarget = renderer.getRenderTarget();
+    const {width, height} = this.computeRenderTargetDimensions(
+      renderer,
+      mainRenderTarget
+    );
+    if (
+      !this.virtualRealRenderTarget ||
+      this.virtualRealRenderTarget.width !== width ||
+      this.virtualRealRenderTarget.height !== height
+    ) {
+      this.virtualRealRenderTarget?.dispose();
+      this.virtualRealRenderTarget = this.createRenderTarget(
+        renderer,
+        width,
+        height
+      );
+    }
+
+    const renderTarget = this.virtualRealRenderTarget;
     const xrIsPresenting = renderer.xr.isPresenting;
     const autoClearColor = renderer.autoClearColor;
     try {
@@ -282,6 +473,7 @@ export class ScreenshotSynthesizer {
       }
       renderer.autoClearColor = false;
       try {
+        onCapture();
         renderSceneFn();
       } finally {
         renderer.autoClearColor = autoClearColor;
@@ -306,6 +498,9 @@ export class ScreenshotSynthesizer {
     }
     const buffer = this.virtualRealBuffer;
     await this.readRenderTargetInto(renderer, renderTarget, buffer);
+    if (this.lifecycleState === 'disposed') {
+      throw new Error('ScreenshotSynthesizer has been disposed');
+    }
     const canvas =
       this.virtualRealCanvas ||
       (this.virtualRealCanvas = document.createElement('canvas'));
@@ -322,32 +517,6 @@ export class ScreenshotSynthesizer {
     );
     context.putImageData(imageData, 0, 0);
     return canvas.toDataURL();
-  }
-
-  private resolveVirtualRealRequests(virtualRealImageDataUrl: string) {
-    let remainingRequests = 0;
-    for (let i = 0; i < this.pendingScreenshotRequests.length; i++) {
-      const request = this.pendingScreenshotRequests[i];
-      if (request.overlayOnCamera) {
-        request.resolve(virtualRealImageDataUrl);
-      } else {
-        this.pendingScreenshotRequests[remainingRequests++] = request;
-      }
-    }
-    this.pendingScreenshotRequests.length = remainingRequests;
-  }
-
-  private rejectVirtualRealRequests(error: Error) {
-    let remainingRequests = 0;
-    for (let i = 0; i < this.pendingScreenshotRequests.length; i++) {
-      const request = this.pendingScreenshotRequests[i];
-      if (request.overlayOnCamera) {
-        request.reject(error);
-      } else {
-        this.pendingScreenshotRequests[remainingRequests++] = request;
-      }
-    }
-    this.pendingScreenshotRequests.length = remainingRequests;
   }
 
   private createRenderTarget(
@@ -444,13 +613,76 @@ export class ScreenshotSynthesizer {
    * Requests a screenshot from the scene as a DataURL.
    * @param overlayOnCamera - If true, overlays the image on a camera image
    *     without any projection or aspect ratio correction.
+   * @param options - Optional request settings (camera wait timeout, capture
+   *     synchronization hook).
    * @returns Promise which returns the screenshot as a data uri.
    */
-  async getScreenshot(overlayOnCamera = false): Promise<string> {
-    return new Promise<string>((resolve, reject) => {
-      this.pendingScreenshotRequests.push(
-        new PendingScreenshotRequest(resolve, reject, overlayOnCamera)
+  async getScreenshot(
+    overlayOnCamera = false,
+    options: ScreenshotRequestOptions = {}
+  ): Promise<string> {
+    if (this.lifecycleState === 'disposed') {
+      return Promise.reject(
+        new Error('ScreenshotSynthesizer has been disposed')
       );
+    }
+    return new Promise<string>((resolve, reject) => {
+      const request: PendingScreenshotRequest = {
+        resolve,
+        reject,
+        requestedAtMs: performance.now(),
+        cameraTimeoutMs:
+          options.cameraTimeoutMs ?? DEFAULT_CAMERA_WAIT_TIMEOUT_MS,
+        onCapture: options.onCapture,
+      };
+      if (overlayOnCamera) {
+        this.overlayChannel.queued.push(request);
+      } else {
+        this.virtualChannel.queued.push(request);
+      }
     });
+  }
+
+  dispose() {
+    if (this.lifecycleState === 'disposed') {
+      return;
+    }
+    this.lifecycleState = 'disposed';
+    this.generation++;
+
+    const error = new Error('ScreenshotSynthesizer has been disposed');
+    const pending: PendingScreenshotRequest[] = [];
+    if (this.virtualChannel.kind === 'capturing') {
+      pending.push(...this.virtualChannel.inFlight);
+    }
+    pending.push(...this.virtualChannel.queued);
+    if (this.overlayChannel.kind === 'capturing') {
+      pending.push(...this.overlayChannel.inFlight);
+    }
+    pending.push(...this.overlayChannel.queued);
+
+    this.virtualChannel = {kind: 'idle', queued: []};
+    this.overlayChannel = {kind: 'idle', queued: []};
+    this.rejectRequests(pending, error);
+
+    this.virtualRenderTarget?.dispose();
+    this.virtualRenderTarget = undefined;
+    this.virtualRealRenderTarget?.dispose();
+    this.virtualRealRenderTarget = undefined;
+
+    if (this.fullScreenQuad) {
+      (this.fullScreenQuad.material as THREE.Material).dispose();
+      this.fullScreenQuad.dispose();
+      this.fullScreenQuad = undefined;
+    }
+
+    if (this.webgpuQuad) {
+      this.webgpuQuad.mesh.geometry.dispose();
+      this.webgpuQuad.mesh.material.dispose();
+      this.webgpuQuad = undefined;
+    }
+
+    this.virtualCanvas = undefined;
+    this.virtualRealCanvas = undefined;
   }
 }

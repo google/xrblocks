@@ -19,11 +19,29 @@ import {
 import {createSetOfMarkContext} from './som/SetOfMarkBuilder';
 import {createVisibleObjectsContext} from './visible-objects/VisibleObjectsBuilder';
 
-type ContextSnapshot = {
+type RequestSnapshot = {
   semanticInternal?: SemanticTreeInternal;
   visibleObjects?: VisibleObjectsContext;
   som?: SetOfMarkContext;
 };
+
+type CapturedCameraFrame = {
+  projectionMatrix: THREE.Matrix4;
+  matrixWorldInverse: THREE.Matrix4;
+  semanticInternal: SemanticTreeInternal;
+  visibleObjects: VisibleObjectsContext;
+};
+
+type SceneDetectorLifecycleState =
+  | {kind: 'uninitialized'}
+  | {
+      kind: 'ready';
+      generation: number;
+      inFlight: Map<string, Promise<SceneContextDetectionResult>>;
+      continuousPromise: Promise<SemanticTree> | null;
+      latestSemanticInternal: SemanticTreeInternal | null;
+    }
+  | {kind: 'disposed'};
 
 export type SceneContextDetectionOptions = {
   semanticTree?: boolean;
@@ -55,18 +73,10 @@ export class SceneDetector extends Script {
   private interaction?: Interaction;
   private deviceCamera?: XRDeviceCamera;
   private registry = new SemanticIdRegistry();
-  private snapshot: ContextSnapshot | null = null;
-  private snapshotPromise: Promise<ContextSnapshot> | null = null;
   private activeClients = new Set<object>();
-  private currentDetectionPromise: Promise<SemanticTree> | null = null;
-  private currentVisibleObjectsPromise: Promise<VisibleObjectsContext> | null =
-    null;
-  private currentSetOfMarkPromise: Promise<SetOfMarkContext> | null = null;
-  private currentContextPromise: Promise<SceneContextDetectionResult> | null =
-    null;
-  private currentContextRequestKey = '';
   private lastContinuousDetectionStartedAtMs = -Infinity;
-  private disposed = false;
+  private generation = 0;
+  private state: SceneDetectorLifecycleState = {kind: 'uninitialized'};
 
   /**
    * The latest semantic tree produced by scene context detection.
@@ -107,8 +117,13 @@ export class SceneDetector extends Script {
     this.simulationTimer = simulationTimer;
     this.interaction = interaction;
     this.deviceCamera = deviceCamera ?? this.deviceCamera;
-    this.snapshot = null;
-    this.disposed = false;
+    this.state = {
+      kind: 'ready',
+      generation: ++this.generation,
+      inFlight: new Map(),
+      continuousPromise: null,
+      latestSemanticInternal: null,
+    };
   }
 
   setDeviceCamera(deviceCamera: XRDeviceCamera | undefined) {
@@ -116,10 +131,16 @@ export class SceneDetector extends Script {
   }
 
   resolveNodeObject(nodeId: string): THREE.Object3D | undefined {
-    return this.snapshot?.semanticInternal?.nodeObjects.get(nodeId);
+    if (this.state.kind !== 'ready') {
+      return undefined;
+    }
+    return this.state.latestSemanticInternal?.nodeObjects.get(nodeId);
   }
 
   start(client: object): void {
+    if (this.state.kind !== 'ready') {
+      return;
+    }
     if (!this.options.enabled || !this.options.scene.enabled) {
       console.warn(
         'Cannot start scene context detection: scene context is not enabled.'
@@ -131,7 +152,7 @@ export class SceneDetector extends Script {
     }
     this.activeClients.add(client);
     if (this.activeClients.size === 1) {
-      this.runContinuousDetection();
+      this.triggerContinuousDetection();
     }
   }
 
@@ -143,12 +164,16 @@ export class SceneDetector extends Script {
     if (!this.shouldRunContinuous()) {
       return;
     }
-    this.runContinuousDetection();
+    this.triggerContinuousDetection();
   }
 
   shouldRunContinuous(now = performance.now()) {
-    if (this.activeClients.size === 0 || this.currentDetectionPromise) {
-      return;
+    if (
+      this.state.kind !== 'ready' ||
+      this.activeClients.size === 0 ||
+      this.state.continuousPromise !== null
+    ) {
+      return false;
     }
 
     const pollingIntervalMs = this.options.scene.pollingIntervalMs;
@@ -156,62 +181,46 @@ export class SceneDetector extends Script {
       pollingIntervalMs > 0 &&
       now - this.lastContinuousDetectionStartedAtMs < pollingIntervalMs
     ) {
-      return;
+      return false;
     }
 
     return true;
   }
 
   runDetection(): Promise<SemanticTree> {
-    if (this.currentDetectionPromise) {
-      return this.currentDetectionPromise;
+    const readyState = this.assertReadyState();
+    if (readyState instanceof Error) {
+      return Promise.reject(readyState);
     }
     if (this.activeClients.size > 0) {
-      this.runContinuousDetection();
-      return this.currentDetectionPromise!;
+      return this.runContinuousDetection();
     }
-    this.currentDetectionPromise = this.runContextDetection({
+    return this.runContextDetection({
       semanticTree: true,
-    })
-      .then((result) => result.semanticTree!)
-      .finally(() => {
-        this.currentDetectionPromise = null;
-      });
-    return this.currentDetectionPromise;
+    }).then((result) => result.semanticTree!);
   }
 
   runVisibleObjectsDetection(): Promise<VisibleObjectsContext> {
-    if (this.currentVisibleObjectsPromise) {
-      return this.currentVisibleObjectsPromise;
+    const readyState = this.assertReadyState();
+    if (readyState instanceof Error) {
+      return Promise.reject(readyState);
     }
-    this.currentVisibleObjectsPromise = this.runContextDetection({
+    return this.runContextDetection({
       semanticTree: false,
       visibleObjects: true,
-    })
-      .then((result) => result.visibleObjects!)
-      .finally(() => {
-        this.currentVisibleObjectsPromise = null;
-      });
-    return this.currentVisibleObjectsPromise;
+    }).then((result) => result.visibleObjects!);
   }
 
   runSetOfMarkDetection(): Promise<SetOfMarkContext> {
-    if (this.currentSetOfMarkPromise) {
-      return this.currentSetOfMarkPromise;
+    const readyState = this.assertReadyState();
+    if (readyState instanceof Error) {
+      return Promise.reject(readyState);
     }
-    this.currentSetOfMarkPromise = this.runContextDetection(
-      {
-        semanticTree: false,
-        visibleObjects: true,
-        setOfMark: true,
-      },
-      {preserveVisibleObjects: true}
-    )
-      .then((result) => result.setOfMark!)
-      .finally(() => {
-        this.currentSetOfMarkPromise = null;
-      });
-    return this.currentSetOfMarkPromise;
+    return this.runContextDetection({
+      semanticTree: false,
+      visibleObjects: true,
+      setOfMark: true,
+    }).then((result) => result.setOfMark!);
   }
 
   runContextDetection(
@@ -219,180 +228,271 @@ export class SceneDetector extends Script {
       semanticTree: true,
       visibleObjects: true,
       setOfMark: true,
-    },
-    snapshotOptions: {preserveVisibleObjects?: boolean} = {}
+    }
   ): Promise<SceneContextDetectionResult> {
-    const request = {
+    const readyState = this.assertReadyState();
+    if (readyState instanceof Error) {
+      return Promise.reject(readyState);
+    }
+
+    const request: Required<SceneContextDetectionOptions> = {
       semanticTree: options.semanticTree !== false,
       visibleObjects: options.visibleObjects === true,
       setOfMark: options.setOfMark === true,
     };
-    const requestKey = JSON.stringify({
-      ...request,
-      preserveVisibleObjects: snapshotOptions.preserveVisibleObjects === true,
-    });
-    if (
-      this.currentContextPromise &&
-      this.currentContextRequestKey === requestKey
-    ) {
-      return this.currentContextPromise;
+    const requestKey = `${Number(request.semanticTree)}:${Number(request.visibleObjects)}:${Number(request.setOfMark)}`;
+    const existing = readyState.inFlight.get(requestKey);
+    if (existing) {
+      return existing;
     }
-    this.beginSnapshot(snapshotOptions);
-    this.currentContextRequestKey = requestKey;
-    this.currentContextPromise = this.detectSceneContext(request).finally(
-      () => {
-        this.currentContextPromise = null;
-        this.currentContextRequestKey = '';
+
+    const generation = readyState.generation;
+    const snapshot: RequestSnapshot = {};
+    const promise = this.detectSceneContext(
+      request,
+      snapshot,
+      generation
+    ).finally(() => {
+      if (
+        this.state.kind === 'ready' &&
+        this.state.generation === generation &&
+        this.state.inFlight.get(requestKey) === promise
+      ) {
+        this.state.inFlight.delete(requestKey);
       }
-    );
-    return this.currentContextPromise;
+    });
+    readyState.inFlight.set(requestKey, promise);
+    return promise;
   }
 
-  private runContinuousDetection(): Promise<SemanticTree> | null {
-    if (this.currentDetectionPromise) {
-      return this.currentDetectionPromise;
+  private triggerContinuousDetection() {
+    this.runContinuousDetection().catch((error: unknown) => {
+      if (this.state.kind === 'ready') {
+        console.warn('Continuous scene context detection failed:', error);
+      }
+    });
+  }
+
+  private runContinuousDetection(): Promise<SemanticTree> {
+    const readyState = this.assertReadyState();
+    if (readyState instanceof Error) {
+      return Promise.reject(readyState);
+    }
+    if (readyState.continuousPromise) {
+      return readyState.continuousPromise;
     }
 
+    const generation = readyState.generation;
     this.lastContinuousDetectionStartedAtMs = performance.now();
-    this.currentDetectionPromise = this.runContextDetection({
+    const promise = this.runContextDetection({
       semanticTree: true,
       visibleObjects: this.options.scene.visibleObjects.enabled,
       setOfMark: this.options.scene.som.enabled,
     })
-      .then((result) => result.semanticTree!)
       .then((result) => {
-        this.tree = result;
-        return result;
+        this.assertActiveGeneration(generation);
+        const tree = result.semanticTree!;
+        this.tree = tree;
+        return tree;
       })
       .finally(() => {
-        this.currentDetectionPromise = null;
+        if (
+          this.state.kind === 'ready' &&
+          this.state.generation === generation &&
+          this.state.continuousPromise === promise
+        ) {
+          this.state.continuousPromise = null;
+        }
       });
-    return this.currentDetectionPromise;
+    readyState.continuousPromise = promise;
+    return promise;
+  }
+
+  private assertReadyState() {
+    if (this.state.kind === 'disposed') {
+      return new Error('SceneDetector has been disposed');
+    }
+    if (this.state.kind === 'uninitialized') {
+      return new Error('SceneDetector has not been initialized');
+    }
+    return this.state;
+  }
+
+  private assertActiveGeneration(generation: number) {
+    if (this.state.kind !== 'ready' || this.state.generation !== generation) {
+      throw new Error('SceneDetector has been disposed');
+    }
+    return this.state;
   }
 
   private async detectSceneContext(
-    options: Required<SceneContextDetectionOptions>
+    options: Required<SceneContextDetectionOptions>,
+    snapshot: RequestSnapshot,
+    generation: number
   ): Promise<SceneContextDetectionResult> {
-    if (this.disposed) {
-      return {};
-    }
+    this.assertActiveGeneration(generation);
+
     const result: SceneContextDetectionResult = {};
     if (options.semanticTree) {
-      result.semanticTree = await this.getSemanticTree();
-      if (this.disposed) {
-        return {};
-      }
+      result.semanticTree = await this.getSemanticTree(snapshot, generation);
+      this.assertActiveGeneration(generation);
       this.tree = result.semanticTree;
     }
-    if (options.visibleObjects || options.setOfMark) {
-      result.visibleObjects = await this.getVisibleObjectsContext();
-      if (this.disposed) {
-        return {};
-      }
-    }
     if (options.setOfMark) {
-      result.setOfMark = await this.getSetOfMarkContext();
-      if (this.disposed) {
-        return {};
+      result.setOfMark = await this.getSetOfMarkContext(snapshot, generation);
+      this.assertActiveGeneration(generation);
+      if (options.visibleObjects) {
+        result.visibleObjects = snapshot.visibleObjects;
       }
+    } else if (options.visibleObjects) {
+      result.visibleObjects = await this.getVisibleObjectsContext(
+        snapshot,
+        generation
+      );
+      this.assertActiveGeneration(generation);
     }
-    return this.disposed ? {} : result;
+    return result;
   }
 
-  private beginSnapshot(options: {preserveVisibleObjects?: boolean} = {}) {
-    if (options.preserveVisibleObjects && this.snapshot?.visibleObjects) {
-      this.snapshot.som = undefined;
-      return;
-    }
-    this.snapshot = {};
+  private buildRequestSemanticInternal(): SemanticTreeInternal {
+    return buildSemanticTree({
+      scene: this.scene,
+      registry: this.registry,
+      capturedAt: this.getCaptureTimeMs(),
+      interaction: this.interaction,
+    });
   }
 
-  private async getSemanticTree(): Promise<SemanticTree> {
-    const snapshot = await this.getSnapshot();
-    return snapshot.semanticInternal!.tree;
+  private async getSemanticTree(
+    snapshot: RequestSnapshot,
+    generation: number
+  ): Promise<SemanticTree> {
+    const semanticInternal = await this.ensureSemanticInternal(
+      snapshot,
+      generation
+    );
+    return semanticInternal.tree;
+  }
+
+  private async ensureSemanticInternal(
+    snapshot: RequestSnapshot,
+    generation: number
+  ): Promise<SemanticTreeInternal> {
+    if (snapshot.semanticInternal) {
+      return snapshot.semanticInternal;
+    }
+    await Promise.resolve();
+    const readyState = this.assertActiveGeneration(generation);
+    const semanticInternal = this.buildRequestSemanticInternal();
+    snapshot.semanticInternal = semanticInternal;
+    readyState.latestSemanticInternal = semanticInternal;
+    return semanticInternal;
   }
 
   private async getVisibleObjectsContext(
+    snapshot: RequestSnapshot,
+    generation: number,
     camera = this.camera
   ): Promise<VisibleObjectsContext> {
-    const snapshot = await this.getSnapshot();
+    const semanticInternal = await this.ensureSemanticInternal(
+      snapshot,
+      generation
+    );
     if (!snapshot.visibleObjects) {
       snapshot.visibleObjects = createVisibleObjectsContext({
         scene: this.scene,
         camera,
-        semanticTree: snapshot.semanticInternal!,
+        semanticTree: semanticInternal,
         occlusionOpacityThreshold:
           this.options.scene.visibleObjects.occlusionOpacityThreshold,
       });
     }
-    if (!this.disposed) {
-      this.visibleObjects = snapshot.visibleObjects;
-    }
+    this.assertActiveGeneration(generation);
+    this.visibleObjects = snapshot.visibleObjects;
     return snapshot.visibleObjects;
   }
 
-  private async getSetOfMarkContext(): Promise<SetOfMarkContext> {
-    const snapshot = await this.getSnapshot();
-    if (!snapshot.som) {
-      const camera = this.camera;
-      camera.updateMatrixWorld(true);
-      camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
-      const projectionMatrix = camera.projectionMatrix.clone();
-      const matrixWorldInverse = camera.matrixWorldInverse.clone();
-      const visibleObjects = await this.getVisibleObjectsContext(camera);
-      const overlayOnCamera = this.deviceCamera?.loaded === true;
-      const screenshot =
-        await this.screenshotSynthesizer.getScreenshot(overlayOnCamera);
-      snapshot.som = await createSetOfMarkContext({
-        tree: visibleObjects,
-        image: screenshot,
-        nodeObjects: snapshot.semanticInternal!.nodeObjects,
-        registry: this.registry,
-        projectionMatrix,
-        matrixWorldInverse,
-      });
-    }
-    if (!this.disposed) {
-      this.setOfMark = snapshot.som;
-    }
-    return snapshot.som;
+  private captureCameraFrame(): CapturedCameraFrame {
+    const camera = this.camera;
+    camera.updateMatrixWorld(true);
+    camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+    const projectionMatrix = camera.projectionMatrix.clone();
+    const matrixWorldInverse = camera.matrixWorldInverse.clone();
+    const semanticInternal = this.buildRequestSemanticInternal();
+    const visibleObjects = createVisibleObjectsContext({
+      scene: this.scene,
+      camera,
+      semanticTree: semanticInternal,
+      occlusionOpacityThreshold:
+        this.options.scene.visibleObjects.occlusionOpacityThreshold,
+    });
+    return {
+      projectionMatrix,
+      matrixWorldInverse,
+      semanticInternal,
+      visibleObjects,
+    };
   }
 
-  private async getSnapshot(): Promise<ContextSnapshot> {
-    if (this.snapshot?.semanticInternal) {
-      return this.snapshot;
+  private async getSetOfMarkContext(
+    snapshot: RequestSnapshot,
+    generation: number
+  ): Promise<SetOfMarkContext> {
+    if (snapshot.som) {
+      return snapshot.som;
     }
-    if (this.snapshotPromise) {
-      return this.snapshotPromise;
-    }
-    this.snapshotPromise = Promise.resolve()
-      .then(() => {
-        const snapshot = this.snapshot ?? {};
-        snapshot.semanticInternal = buildSemanticTree({
-          scene: this.scene,
-          registry: this.registry,
-          capturedAt: this.getCaptureTimeMs(),
-          interaction: this.interaction,
-        });
-        this.snapshot = snapshot;
-        return snapshot;
-      })
-      .finally(() => {
-        this.snapshotPromise = null;
-      });
-    return this.snapshotPromise;
+    this.assertActiveGeneration(generation);
+
+    // Capture the camera projection, view matrix, and visible objects at the
+    // exact frame the screenshot renders so 2D marks align with the image even
+    // if the camera moves between requesting and rendering the frame.
+    let capturedFrame: CapturedCameraFrame | null = null;
+    const overlayOnCamera = this.deviceCamera?.loaded === true;
+    const screenshot = await this.screenshotSynthesizer.getScreenshot(
+      overlayOnCamera,
+      {
+        onCapture: () => {
+          if (
+            this.state.kind === 'ready' &&
+            this.state.generation === generation
+          ) {
+            capturedFrame = this.captureCameraFrame();
+          }
+        },
+      }
+    );
+    const readyState = this.assertActiveGeneration(generation);
+
+    // Fallback for mocked ScreenshotSynthesizer implementations that do not
+    // invoke `options.onCapture`.
+    const frame: CapturedCameraFrame =
+      capturedFrame ?? this.captureCameraFrame();
+    snapshot.semanticInternal = frame.semanticInternal;
+    snapshot.visibleObjects = frame.visibleObjects;
+    readyState.latestSemanticInternal = frame.semanticInternal;
+    this.visibleObjects = frame.visibleObjects;
+
+    const som = await createSetOfMarkContext({
+      tree: frame.visibleObjects,
+      image: screenshot,
+      nodeObjects: frame.semanticInternal.nodeObjects,
+      registry: this.registry,
+      projectionMatrix: frame.projectionMatrix,
+      matrixWorldInverse: frame.matrixWorldInverse,
+    });
+    this.assertActiveGeneration(generation);
+    snapshot.som = som;
+    this.setOfMark = som;
+    return som;
   }
 
   override dispose() {
-    this.disposed = true;
+    if (this.state.kind === 'disposed') {
+      return;
+    }
+    this.state = {kind: 'disposed'};
+    this.generation++;
     this.activeClients.clear();
-    this.snapshot = null;
-    this.snapshotPromise = null;
-    this.currentDetectionPromise = null;
-    this.currentVisibleObjectsPromise = null;
-    this.currentSetOfMarkPromise = null;
-    this.currentContextPromise = null;
-    this.currentContextRequestKey = '';
     this.tree = null;
     this.visibleObjects = null;
     this.setOfMark = null;
