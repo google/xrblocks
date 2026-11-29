@@ -62,11 +62,40 @@ type IndexedScriptHook =
   | GlobalScriptHook
   | 'onObjectManipulate';
 
-interface PendingInitialization {
-  readonly script: Script;
+type ManagerLifecycleState =
+  | {readonly kind: 'active'}
+  | {readonly kind: 'disposing'; readonly promise: Promise<void>}
+  | {readonly kind: 'disposed'; readonly promise: Promise<void>};
+
+type PresentationState =
+  | {readonly kind: 'idle'}
+  | {readonly kind: 'xr'; readonly session: XRSession}
+  | {readonly kind: 'simulator'};
+
+type InitializingScriptState = {
+  readonly kind: 'initializing';
+  readonly generation: number;
   promise: Promise<void>;
   connection: 'connected' | 'disconnected' | 'reconnected';
-}
+};
+
+type ActiveScriptState = {
+  readonly kind: 'active';
+  readonly generation: number;
+  notifiedXRSession?: XRSession;
+  notifiedSimulator: boolean;
+};
+
+type FailedScriptState = {
+  readonly kind: 'failed';
+  readonly generation: number;
+  readonly error: Error;
+};
+
+type ScriptState =
+  | InitializingScriptState
+  | ActiveScriptState
+  | FailedScriptState;
 
 type TargetDispatch = {
   [Hook in TargetedInteractionHook]: (
@@ -157,19 +186,12 @@ export class ScriptsManager
   extends THREE.EventDispatcher<ScriptsManagerEventMap>
   implements InteractionCallbackDispatch
 {
-  private readonly activeScripts = new Set<Script>();
+  private readonly scriptStates = new Map<Script, ScriptState>();
   private readonly hookScripts = new Map<IndexedScriptHook, Set<Script>>();
-  private readonly pendingInitializations = new Map<
-    Script,
-    PendingInitialization
-  >();
-  private readonly seenScripts = new Set<Script>();
-  private readonly interactionCandidates = new Set<THREE.Object3D>();
-  private readonly failedScripts = new Set<Script>();
-  private readonly syncPromises: Promise<void>[] = [];
-  private readonly traversalStack: THREE.Object3D[] = [];
-  private disposed = false;
-  private disposalPromise?: Promise<void>;
+  private interactionCandidates = new Set<THREE.Object3D>();
+  private lifecycle: ManagerLifecycleState = {kind: 'active'};
+  private presentation: PresentationState = {kind: 'idle'};
+  private nextGeneration = 1;
 
   /** Whether to catch all exceptions thrown by developer scripts. */
   catchExceptions = true;
@@ -309,71 +331,119 @@ export class ScriptsManager
    * @returns A promise which resolves when the script is initialized.
    */
   initScript(script: Script): Promise<void> {
-    if (this.disposed) {
+    if (this.lifecycle.kind !== 'active') {
       return Promise.reject(new Error('ScriptsManager has been disposed.'));
     }
-    if (this.activeScripts.has(script)) return SCRIPT_READY;
-    if (this.failedScripts.has(script)) return SCRIPT_READY;
 
-    const pending = this.pendingInitializations.get(script);
-    if (pending) {
-      if (pending.connection === 'disconnected') {
-        pending.connection = 'reconnected';
+    const existing = this.scriptStates.get(script);
+    if (existing) {
+      if (existing.kind === 'active') return SCRIPT_READY;
+      if (existing.kind === 'failed') return Promise.reject(existing.error);
+      if (existing.connection === 'disconnected') {
+        existing.connection = 'reconnected';
       }
-      return pending.promise;
+      return existing.promise;
     }
 
-    const entry: PendingInitialization = {
-      script,
+    const entry: InitializingScriptState = {
+      kind: 'initializing',
+      generation: this.nextGeneration++,
       promise: SCRIPT_READY,
       connection: 'connected',
     };
-    entry.promise = SCRIPT_READY.then(() => this.finishInitialization(entry));
-    this.pendingInitializations.set(script, entry);
+    entry.promise = SCRIPT_READY.then(() =>
+      this.finishInitialization(script, entry)
+    );
+    this.scriptStates.set(script, entry);
     return entry.promise;
   }
 
   private async finishInitialization(
-    entry: PendingInitialization
+    script: Script,
+    entry: InitializingScriptState
   ): Promise<void> {
-    let failed = false;
-    let initializationError: unknown;
+    let initializationError: Error | undefined;
+    let activatedState: ActiveScriptState | undefined;
     try {
       try {
-        await this.initScriptFunction(entry.script);
+        await this.initScriptFunction(script);
       } catch (error: unknown) {
-        failed = true;
-        initializationError = error;
-        console.error(
-          `An error occurred in script ${entry.script.name || entry.script.constructor.name} [init]:`,
-          error
-        );
-        if (entry.connection === 'connected') {
-          this.failedScripts.add(entry.script);
-        }
+        initializationError =
+          error instanceof Error ? error : new Error(String(error));
+        this.handleException(initializationError, script, 'init');
       }
 
-      if (entry.connection !== 'connected') {
-        this.disposeScript(entry.script);
-      } else if (!failed) {
-        this.activeScripts.add(entry.script);
-        this.failedScripts.delete(entry.script);
-        this.indexScript(entry.script);
+      if (
+        this.lifecycle.kind !== 'active' ||
+        entry.connection !== 'connected'
+      ) {
+        this.disposeScript(script);
+      } else if (initializationError !== undefined) {
+        this.scriptStates.set(script, {
+          kind: 'failed',
+          generation: entry.generation,
+          error: initializationError,
+        });
+      } else {
+        activatedState = {
+          kind: 'active',
+          generation: entry.generation,
+          notifiedSimulator: false,
+        };
+        this.scriptStates.set(script, activatedState);
+        this.indexScript(script);
       }
     } finally {
-      if (this.pendingInitializations.get(entry.script) === entry) {
-        this.pendingInitializations.delete(entry.script);
+      if (this.scriptStates.get(script) === entry) {
+        this.scriptStates.delete(script);
       }
     }
 
-    if (entry.connection === 'reconnected') {
-      await this.initScript(entry.script);
+    if (activatedState) {
+      this.replayPresentationState(script, activatedState);
       return;
     }
+
+    if (
+      this.lifecycle.kind === 'active' &&
+      entry.connection === 'reconnected'
+    ) {
+      await this.initScript(script);
+      return;
+    }
+
     if (initializationError !== undefined) {
-      throw initializationError instanceof Error
-        ? initializationError
-        : new Error(String(initializationError));
+      throw initializationError;
+    }
+  }
+
+  private replayPresentationState(
+    script: Script,
+    activeState: ActiveScriptState
+  ): void {
+    if (
+      this.lifecycle.kind !== 'active' ||
+      this.scriptStates.get(script) !== activeState
+    ) {
+      return;
+    }
+    if (this.presentation.kind === 'xr') {
+      const {session} = this.presentation;
+      if (activeState.notifiedXRSession === session) return;
+      activeState.notifiedXRSession = session;
+      if (this.hasIndexedHook(script, 'onXRSessionStarted')) {
+        this.callTargeted([script], 'onXRSessionStarted', (target) =>
+          target.onXRSessionStarted(session)
+        );
+      }
+    } else if (this.presentation.kind === 'simulator') {
+      if (activeState.notifiedSimulator) return;
+      activeState.notifiedSimulator = true;
+      if (this.hasIndexedHook(script, 'onSimulatorStarted')) {
+        this.callTargeted([script], 'onSimulatorStarted', (target) =>
+          target.onSimulatorStarted()
+        );
+      }
     }
   }
 
@@ -384,45 +454,54 @@ export class ScriptsManager
    * @param script - The script to uninitialize.
    */
   uninitScript(script: Script): void {
-    const pending = this.pendingInitializations.get(script);
-    if (pending) {
-      pending.connection = 'disconnected';
+    const state = this.scriptStates.get(script);
+    if (!state) return;
+
+    if (state.kind === 'initializing') {
+      state.connection = 'disconnected';
       return;
     }
-    if (!this.activeScripts.delete(script)) return;
-    this.unindexScript(script);
+
+    this.scriptStates.delete(script);
+    if (state.kind === 'active') {
+      this.unindexScript(script);
+    }
     this.disposeScript(script);
   }
 
   /** Disposes every Script generation and prevents further initialization. */
   dispose(): Promise<void> {
-    if (this.disposalPromise) return this.disposalPromise;
-
-    this.disposed = true;
-    for (const pending of this.pendingInitializations.values()) {
-      pending.connection = 'disconnected';
+    if (this.lifecycle.kind !== 'active') {
+      return this.lifecycle.promise;
     }
 
-    const scripts = new Set([...this.activeScripts, ...this.failedScripts]);
-    const pending = [...this.pendingInitializations.values()].map(
-      (entry) => entry.promise
-    );
-    this.activeScripts.clear();
-    this.failedScripts.clear();
-    this.hookScripts.clear();
-    this.seenScripts.clear();
-    this.interactionCandidates.clear();
-    this.syncPromises.length = 0;
+    const scriptsToDispose = new Set<Script>();
+    const pending: Promise<void>[] = [];
+    for (const [script, state] of this.scriptStates) {
+      if (state.kind === 'initializing') {
+        state.connection = 'disconnected';
+        pending.push(state.promise);
+      } else {
+        scriptsToDispose.add(script);
+        this.scriptStates.delete(script);
+      }
+    }
 
-    this.disposalPromise = Promise.resolve().then(() =>
-      this.finishDisposal(scripts, pending)
+    this.hookScripts.clear();
+    this.interactionCandidates = new Set();
+    this.presentation = {kind: 'idle'};
+
+    const disposalPromise: Promise<void> = Promise.resolve().then(() =>
+      this.finishDisposal(scriptsToDispose, pending, disposalPromise)
     );
-    return this.disposalPromise;
+    this.lifecycle = {kind: 'disposing', promise: disposalPromise};
+    return disposalPromise;
   }
 
   private async finishDisposal(
     scripts: ReadonlySet<Script>,
-    pending: readonly Promise<void>[]
+    pending: readonly Promise<void>[],
+    disposalPromise: Promise<void>
   ): Promise<void> {
     let firstError: unknown;
     for (const script of scripts) {
@@ -434,10 +513,13 @@ export class ScriptsManager
     }
 
     const pendingResults = await Promise.allSettled(pending);
-    for (const result of pendingResults) {
-      if (result.status === 'rejected') firstError ??= result.reason;
+    if (!this.catchExceptions) {
+      for (const result of pendingResults) {
+        if (result.status === 'rejected') firstError ??= result.reason;
+      }
     }
-    this.pendingInitializations.clear();
+    this.scriptStates.clear();
+    this.lifecycle = {kind: 'disposed', promise: disposalPromise};
 
     if (firstError !== undefined) throw firstError;
   }
@@ -465,32 +547,31 @@ export class ScriptsManager
     if (firstError) throw firstError;
   }
 
-  /** Helper for scene traversal to avoid closure allocation. */
-  private checkScript = (object: THREE.Object3D): void => {
-    if (
-      object.xb?.manipulation ||
-      getSemanticControl(object) ||
-      this.hasTargetHandler(object, 'direct-touch')
-    ) {
-      this.interactionCandidates.add(object);
-    }
-    if ((object as MaybeScript).isXRScript) {
-      const script = object as Script;
-      this.seenScripts.add(script);
-      if (!this.activeScripts.has(script) && !this.failedScripts.has(script)) {
-        this.syncPromises.push(this.initScript(script));
-      }
-    }
-  };
-
-  private scanScene(scene: THREE.Scene): void {
-    const stack = this.traversalStack;
-    stack.length = 0;
-    stack.push(scene);
+  private scanScene(
+    scene: THREE.Scene,
+    seenScripts: Set<Script>,
+    nextInteractionCandidates: Set<THREE.Object3D>,
+    syncPromises: Promise<void>[]
+  ): void {
+    const stack: THREE.Object3D[] = [scene];
     while (stack.length > 0) {
       const object = stack.pop()!;
       if (object.userData.xrblocksPrivate === true) continue;
-      this.checkScript(object);
+      if (
+        object.xb?.manipulation ||
+        getSemanticControl(object) ||
+        this.hasTargetHandler(object, 'direct-touch')
+      ) {
+        nextInteractionCandidates.add(object);
+      }
+      if ((object as MaybeScript).isXRScript) {
+        const script = object as Script;
+        seenScripts.add(script);
+        const state = this.scriptStates.get(script);
+        if (state?.kind !== 'active' && state?.kind !== 'failed') {
+          syncPromises.push(this.initScript(script));
+        }
+      }
       for (let index = object.children.length - 1; index >= 0; index--) {
         stack.push(object.children[index]);
       }
@@ -505,33 +586,34 @@ export class ScriptsManager
   syncScriptsWithScene(
     scene: THREE.Scene
   ): Promise<PromiseSettledResult<void>[]> {
-    if (this.disposed) {
+    if (this.lifecycle.kind !== 'active') {
       return Promise.reject(new Error('ScriptsManager has been disposed.'));
     }
-    this.seenScripts.clear();
-    this.interactionCandidates.clear();
-    this.syncPromises.length = 0;
-    this.scanScene(scene);
 
-    for (const script of this.activeScripts) {
-      if (!this.seenScripts.has(script)) this.uninitScript(script);
+    const seenScripts = new Set<Script>();
+    const nextInteractionCandidates = new Set<THREE.Object3D>();
+    const syncPromises: Promise<void>[] = [];
+    this.scanScene(scene, seenScripts, nextInteractionCandidates, syncPromises);
+    this.interactionCandidates = nextInteractionCandidates;
+
+    const toUninit: Array<{script: Script; generation: number}> = [];
+    for (const [script, state] of this.scriptStates) {
+      if (seenScripts.has(script)) continue;
+      if (state.kind === 'initializing') {
+        syncPromises.push(state.promise);
+      }
+      toUninit.push({script, generation: state.generation});
     }
-    for (const script of this.pendingInitializations.keys()) {
-      if (this.seenScripts.has(script)) continue;
-      const pending = this.pendingInitializations.get(script);
-      if (pending) this.syncPromises.push(pending.promise);
+
+    for (const {script, generation} of toUninit) {
+      if (this.lifecycle.kind !== 'active') break;
+      if (this.scriptStates.get(script)?.generation !== generation) continue;
       this.uninitScript(script);
     }
-    for (const script of [...this.failedScripts]) {
-      if (!this.seenScripts.has(script)) {
-        this.failedScripts.delete(script);
-        this.disposeScript(script);
-      }
-    }
 
-    return this.syncPromises.length === 0
+    return syncPromises.length === 0
       ? NO_SCRIPT_CHANGES
-      : Promise.allSettled(this.syncPromises);
+      : Promise.allSettled(syncPromises);
   }
 
   callSelecting = (event: SelectEvent): void => {
@@ -591,19 +673,75 @@ export class ScriptsManager
   };
 
   onXRSessionStarted = (session: XRSession): void => {
-    this.callHook('onXRSessionStarted', (script) =>
-      script.onXRSessionStarted(session)
-    );
+    if (this.lifecycle.kind !== 'active') return;
+    this.presentation = {kind: 'xr', session};
+
+    const snapshot = [...this.scriptStates.entries()];
+    for (const [script, state] of snapshot) {
+      if (this.lifecycle.kind !== 'active') return;
+      if (
+        this.scriptStates.get(script) !== state ||
+        state.kind !== 'active' ||
+        state.notifiedXRSession === session
+      ) {
+        continue;
+      }
+      state.notifiedXRSession = session;
+      if (this.hasIndexedHook(script, 'onXRSessionStarted')) {
+        this.callTargeted([script], 'onXRSessionStarted', (target) =>
+          target.onXRSessionStarted(session)
+        );
+      }
+    }
   };
 
   onXRSessionEnded = (): void => {
-    this.callHook('onXRSessionEnded', (script) => script.onXRSessionEnded());
+    if (this.lifecycle.kind !== 'active') return;
+    if (this.presentation.kind !== 'xr') return;
+    const endedSession = this.presentation.session;
+    this.presentation = {kind: 'idle'};
+
+    const snapshot = [...this.scriptStates.entries()];
+    for (const [script, state] of snapshot) {
+      if (this.lifecycle.kind !== 'active') return;
+      if (
+        this.scriptStates.get(script) !== state ||
+        state.kind !== 'active' ||
+        state.notifiedXRSession !== endedSession
+      ) {
+        continue;
+      }
+      state.notifiedXRSession = undefined;
+      if (this.hasIndexedHook(script, 'onXRSessionEnded')) {
+        this.callTargeted([script], 'onXRSessionEnded', (target) =>
+          target.onXRSessionEnded()
+        );
+      }
+    }
   };
 
   onSimulatorStarted = (): void => {
-    this.callHook('onSimulatorStarted', (script) =>
-      script.onSimulatorStarted()
-    );
+    if (this.lifecycle.kind !== 'active') return;
+    if (this.presentation.kind === 'simulator') return;
+    this.presentation = {kind: 'simulator'};
+
+    const snapshot = [...this.scriptStates.entries()];
+    for (const [script, state] of snapshot) {
+      if (this.lifecycle.kind !== 'active') return;
+      if (
+        this.scriptStates.get(script) !== state ||
+        state.kind !== 'active' ||
+        state.notifiedSimulator
+      ) {
+        continue;
+      }
+      state.notifiedSimulator = true;
+      if (this.hasIndexedHook(script, 'onSimulatorStarted')) {
+        this.callTargeted([script], 'onSimulatorStarted', (target) =>
+          target.onSimulatorStarted()
+        );
+      }
+    }
   };
 
   private callHook(
@@ -611,7 +749,11 @@ export class ScriptsManager
     callback: (script: Script) => void
   ): void {
     const scripts = this.hookScripts.get(hook);
-    if (scripts) this.callTargeted(scripts, hook, callback);
+    if (!scripts || scripts.size === 0) return;
+    for (const script of [...scripts]) {
+      if (this.scriptStates.get(script)?.kind !== 'active') continue;
+      this.callTargeted([script], hook, callback);
+    }
   }
 
   private hasOverriddenHook(script: Script, hook: IndexedScriptHook): boolean {
