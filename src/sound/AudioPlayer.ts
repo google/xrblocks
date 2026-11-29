@@ -10,12 +10,31 @@ export interface AudioPlayerOptions {
   category?: string;
 }
 
+export type AudioPlayerState =
+  | {kind: 'idle'}
+  | {
+      kind: 'initializing';
+      generation: number;
+      audioContext: AudioContext;
+      gainNode: GainNode;
+      resumePromise: Promise<void>;
+    }
+  | {
+      kind: 'ready';
+      generation: number;
+      audioContext: AudioContext;
+      gainNode: GainNode;
+      activeSources: Set<AudioBufferSourceNode>;
+      nextStartTime: number;
+    }
+  | {kind: 'disposed'};
+
 export class AudioPlayer extends Script {
   private options: AudioPlayerOptions = {};
-  private audioContext?: AudioContext;
+  private state: AudioPlayerState = {kind: 'idle'};
+  private contextGeneration = 0;
+  private playbackGeneration = 0;
   private audioQueue: AudioBuffer[] = [];
-  private nextStartTime = 0;
-  private gainNode?: GainNode;
   private categoryVolumes?: CategoryVolumes;
   private volume = 1.0;
   private category = 'speech';
@@ -26,6 +45,22 @@ export class AudioPlayer extends Script {
     this.options = {sampleRate: 24000, channelCount: 1, ...options};
     if (options.category) {
       this.category = options.category;
+    }
+  }
+
+  getState(): AudioPlayerState['kind'] {
+    return this.state.kind;
+  }
+
+  getSampleRate(): number {
+    return this.options.sampleRate ?? 24000;
+  }
+
+  setSampleRate(sampleRate: number) {
+    if (this.options.sampleRate === sampleRate) return;
+    this.options.sampleRate = sampleRate;
+    if (this.state.kind === 'initializing' || this.state.kind === 'ready') {
+      this.stop();
     }
   }
 
@@ -51,49 +86,132 @@ export class AudioPlayer extends Script {
    * Public so CoreSound can update it when master volume changes
    */
   updateGainNodeVolume() {
-    if (this.gainNode && this.categoryVolumes) {
+    if (this.state.kind !== 'initializing' && this.state.kind !== 'ready') {
+      return;
+    }
+    const {gainNode} = this.state;
+    if (this.categoryVolumes) {
       const effectiveVolume = this.categoryVolumes.getEffectiveVolume(
         this.category,
         this.volume
       );
-      this.gainNode.gain.value = effectiveVolume;
-    } else if (this.gainNode) {
-      this.gainNode.gain.value = this.volume;
+      gainNode.gain.value = effectiveVolume;
+    } else {
+      gainNode.gain.value = this.volume;
     }
   }
 
-  async initializeAudioContext() {
-    if (!this.audioContext) {
-      this.audioContext = new AudioContext({
-        sampleRate: this.options.sampleRate,
-      });
-      this.nextStartTime = this.audioContext.currentTime;
+  async initializeAudioContext(): Promise<void> {
+    if (this.state.kind === 'disposed') return;
 
-      // Create gain node for volume control
-      this.gainNode = this.audioContext.createGain();
-      this.gainNode.connect(this.audioContext.destination);
+    if (this.state.kind === 'initializing') {
+      await this.state.resumePromise;
+      return;
+    }
+
+    if (this.state.kind === 'ready') {
+      const {audioContext, generation} = this.state;
+      if (audioContext.state === 'suspended') {
+        await audioContext.resume();
+        if (
+          this.state.kind !== 'ready' ||
+          this.state.generation !== generation
+        ) {
+          return;
+        }
+      }
+      return;
+    }
+
+    const generation = ++this.contextGeneration;
+    const audioContext = new AudioContext({
+      sampleRate: this.options.sampleRate,
+    });
+    const gainNode = audioContext.createGain();
+    gainNode.connect(audioContext.destination);
+
+    if (audioContext.state === 'suspended') {
+      const resumePromise = audioContext
+        .resume()
+        .then(() => {
+          if (
+            this.state.kind === 'initializing' &&
+            this.state.generation === generation
+          ) {
+            this.state = {
+              kind: 'ready',
+              generation,
+              audioContext,
+              gainNode,
+              activeSources: new Set(),
+              nextStartTime: audioContext.currentTime,
+            };
+            this.updateGainNodeVolume();
+          } else if (audioContext.state !== 'closed') {
+            audioContext.close();
+          }
+        })
+        .catch((error) => {
+          if (
+            this.state.kind === 'initializing' &&
+            this.state.generation === generation
+          ) {
+            if (audioContext.state !== 'closed') {
+              audioContext.close();
+            }
+            this.state = {kind: 'idle'};
+          }
+          throw error;
+        });
+
+      this.state = {
+        kind: 'initializing',
+        generation,
+        audioContext,
+        gainNode,
+        resumePromise,
+      };
       this.updateGainNodeVolume();
+      await resumePromise;
+      return;
     }
 
-    // Ensure audio context is running (not suspended)
-    if (this.audioContext.state === 'suspended') {
-      await this.audioContext.resume();
-    }
+    this.state = {
+      kind: 'ready',
+      generation,
+      audioContext,
+      gainNode,
+      activeSources: new Set(),
+      nextStartTime: audioContext.currentTime,
+    };
+    this.updateGainNodeVolume();
   }
 
   async playAudioChunk(base64AudioData: string) {
-    if (!base64AudioData) return;
+    if (!base64AudioData || this.state.kind === 'disposed') return;
 
+    const playbackGeneration = this.playbackGeneration;
     await this.initializeAudioContext();
+
+    if (
+      this.state.kind !== 'ready' ||
+      this.playbackGeneration !== playbackGeneration
+    ) {
+      return;
+    }
+
     const arrayBuffer = this.base64ToArrayBuffer(base64AudioData);
-    const audioBuffer = this.audioContext!.createBuffer(
+    const frameCount = Math.floor(arrayBuffer.byteLength / 2);
+    if (frameCount === 0) return;
+
+    const audioBuffer = this.state.audioContext.createBuffer(
       this.options.channelCount!,
-      arrayBuffer.byteLength / 2,
+      frameCount,
       this.options.sampleRate!
     );
 
     const channelData = audioBuffer.getChannelData(0);
-    const int16View = new Int16Array(arrayBuffer);
+    const int16View = new Int16Array(arrayBuffer, 0, frameCount);
 
     for (let i = 0; i < int16View.length; i++) {
       channelData[i] = int16View[i] / 32768.0;
@@ -104,35 +222,71 @@ export class AudioPlayer extends Script {
   }
 
   private scheduleAudioBuffers() {
+    if (this.state.kind !== 'ready') return;
+    const readyState = this.state;
+    const playbackGeneration = this.playbackGeneration;
+
     while (
       this.audioQueue.length > 0 &&
-      this.nextStartTime <=
-        this.audioContext!.currentTime + this.scheduleAheadTime
+      readyState.nextStartTime <=
+        readyState.audioContext.currentTime + this.scheduleAheadTime
     ) {
       const audioBuffer = this.audioQueue.shift()!;
-      const currentTime = this.audioContext!.currentTime;
-      const startTime = Math.max(this.nextStartTime, currentTime);
+      const currentTime = readyState.audioContext.currentTime;
+      const startTime = Math.max(readyState.nextStartTime, currentTime);
 
-      const source = this.audioContext!.createBufferSource();
+      const source = readyState.audioContext.createBufferSource();
       source.buffer = audioBuffer;
 
       // Connect through gain node for volume control
-      source.connect(this.gainNode || this.audioContext!.destination);
-      source.onended = () => this.scheduleAudioBuffers();
+      source.connect(readyState.gainNode);
+      readyState.activeSources.add(source);
+      source.onended = () => {
+        readyState.activeSources.delete(source);
+        source.disconnect();
+        if (
+          this.state === readyState &&
+          this.playbackGeneration === playbackGeneration
+        ) {
+          this.scheduleAudioBuffers();
+        }
+      };
 
       // Start playback
       source.start(startTime);
 
-      this.nextStartTime = startTime + audioBuffer.duration;
+      readyState.nextStartTime = startTime + audioBuffer.duration;
     }
   }
 
-  clearQueue() {
-    this.audioQueue = [];
+  private stopActiveSources(activeSources: Set<AudioBufferSourceNode>) {
+    for (const source of activeSources) {
+      source.onended = null;
+      try {
+        source.stop();
+      } catch {
+        // Ignore if source already ended or was never started
+      }
+      source.disconnect();
+    }
+    activeSources.clear();
   }
 
-  getIsPlaying() {
-    return this.nextStartTime > this.audioContext!.currentTime;
+  clearQueue() {
+    this.playbackGeneration++;
+    this.audioQueue = [];
+    if (this.state.kind === 'ready') {
+      this.stopActiveSources(this.state.activeSources);
+      this.state.nextStartTime = this.state.audioContext.currentTime;
+    }
+  }
+
+  getIsPlaying(): boolean {
+    if (this.state.kind !== 'ready') return false;
+    return (
+      this.state.activeSources.size > 0 ||
+      this.state.nextStartTime > this.state.audioContext.currentTime
+    );
   }
 
   getQueueLength() {
@@ -149,21 +303,33 @@ export class AudioPlayer extends Script {
   }
 
   stop() {
-    this.clearQueue();
-    if (this.audioContext) {
-      this.audioContext.close();
-      this.audioContext = undefined;
-      this.gainNode = undefined;
-      this.nextStartTime = 0; // Reset timing
+    if (this.state.kind === 'idle' || this.state.kind === 'disposed') {
+      return;
     }
+    this.playbackGeneration++;
+    this.contextGeneration++;
+    this.audioQueue = [];
+    if (this.state.kind === 'ready') {
+      this.stopActiveSources(this.state.activeSources);
+      if (this.state.audioContext.state !== 'closed') {
+        this.state.audioContext.close();
+      }
+    } else if (this.state.kind === 'initializing') {
+      if (this.state.audioContext.state !== 'closed') {
+        this.state.audioContext.close();
+      }
+    }
+    this.state = {kind: 'idle'};
   }
 
   static isSupported() {
     return !!('AudioContext' in window);
   }
 
-  dispose() {
+  override dispose() {
+    if (this.state.kind === 'disposed') return;
     this.stop();
+    this.state = {kind: 'disposed'};
     super.dispose();
   }
 }

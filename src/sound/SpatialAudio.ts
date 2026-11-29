@@ -20,17 +20,27 @@ export interface PlaySoundOptions {
   onEnded?: () => void;
 }
 
-interface ActiveSound {
-  audio: THREE.PositionalAudio;
-  target: THREE.Object3D;
-  options: PlaySoundOptions;
-}
+export type SpatialSoundEntry =
+  | {
+      kind: 'loading';
+      target: THREE.Object3D;
+      options: PlaySoundOptions;
+    }
+  | {
+      kind: 'playing';
+      audio: THREE.PositionalAudio;
+      target: THREE.Object3D;
+      options: PlaySoundOptions;
+    };
+
+export type SpatialAudioState = {kind: 'active'} | {kind: 'disposed'};
 
 export class SpatialAudio extends Script {
   private audioLoader = new THREE.AudioLoader();
   private soundLibrary = spatialSoundLibrary;
-  // Stores { audio: PositionalAudio, target: Object3D } by id
-  private activeSounds = new Map<number, ActiveSound>();
+  private state: SpatialAudioState = {kind: 'active'};
+  // Stores loading or playing sound entries by id
+  private activeSounds = new Map<number, SpatialSoundEntry>();
 
   private specificVolume = 1.0;
   private category = 'sfx' as const;
@@ -42,6 +52,10 @@ export class SpatialAudio extends Script {
     private categoryVolumes: CategoryVolumes
   ) {
     super();
+  }
+
+  getState(): SpatialAudioState['kind'] {
+    return this.state.kind;
   }
 
   /**
@@ -60,6 +74,9 @@ export class SpatialAudio extends Script {
     targetObject: THREE.Object3D,
     options: PlaySoundOptions = {}
   ) {
+    if (this.state.kind === 'disposed') {
+      return null;
+    }
     if (!this.listener || !this.audioLoader || !targetObject) {
       console.error(
         'SpatialAudio not properly initialized or targetObject missing.'
@@ -74,8 +91,6 @@ export class SpatialAudio extends Script {
     }
 
     const soundId = ++soundIdCounter;
-    const specificVolume =
-      options.volume !== undefined ? options.volume : this.specificVolume;
     const loop = options.loop || false;
     const refDistance =
       options.refDistance !== undefined
@@ -86,14 +101,28 @@ export class SpatialAudio extends Script {
         ? options.rolloffFactor
         : this.defaultRolloffFactor;
 
+    this.activeSounds.set(soundId, {
+      kind: 'loading',
+      target: targetObject,
+      options,
+    });
+
     console.log(`SpatialAudio: Loading sound "${soundKey}" (${soundPath})`);
 
     this.audioLoader.load(
       soundPath,
       (buffer) => {
+        if (this.state.kind === 'disposed') {
+          return;
+        }
+        const entry = this.activeSounds.get(soundId);
+        if (!entry || entry.kind !== 'loading') {
+          return;
+        }
         console.log(`SpatialAudio: Successfully loaded "${soundKey}"`);
         if (!this.listener) {
           console.error('SpatialAudio: Listener lost during load.');
+          this.activeSounds.delete(soundId);
           return;
         }
         const audio = new THREE.PositionalAudio(this.listener);
@@ -102,6 +131,8 @@ export class SpatialAudio extends Script {
         audio.setRefDistance(refDistance);
         audio.setRolloffFactor(rolloffFactor);
 
+        const specificVolume =
+          options.volume !== undefined ? options.volume : this.specificVolume;
         const effectiveVolume = this.categoryVolumes.getEffectiveVolume(
           this.category,
           specificVolume
@@ -110,14 +141,18 @@ export class SpatialAudio extends Script {
 
         targetObject.add(audio);
         this.activeSounds.set(soundId, {
-          audio: audio,
+          kind: 'playing',
+          audio,
           target: targetObject,
-          options: options,
+          options,
         });
 
         // Set up cleanup for non-looping sounds
         if (!loop) {
           audio.onEnded = () => {
+            if (!this.activeSounds.has(soundId)) {
+              return;
+            }
             console.log(
               `SpatialAudio: Sound "${soundKey}" (ID: ${soundId}) ended.`
             );
@@ -166,9 +201,6 @@ export class SpatialAudio extends Script {
     const soundData = this.activeSounds.get(soundId);
     if (soundData) {
       console.log(`SpatialAudio: Stopping sound ID: ${soundId}`);
-      if (soundData.audio.isPlaying) {
-        soundData.audio.stop();
-      }
       this._cleanupSound(soundId);
     } else {
       console.warn(`SpatialAudio: Sound ID ${soundId} not found for stopping.`);
@@ -181,7 +213,12 @@ export class SpatialAudio extends Script {
    */
   private _cleanupSound(soundId: number) {
     const soundData = this.activeSounds.get(soundId);
-    if (soundData) {
+    if (!soundData) {
+      return;
+    }
+    this.activeSounds.delete(soundId);
+    if (soundData.kind === 'playing') {
+      soundData.audio.onEnded = () => {};
       if (soundData.audio.isPlaying) {
         try {
           soundData.audio.stop();
@@ -189,12 +226,12 @@ export class SpatialAudio extends Script {
           // continue regardless of error
         }
       }
+      soundData.audio.disconnect();
       if (soundData.target && soundData.audio.parent === soundData.target) {
         soundData.target.remove(soundData.audio);
       }
-      this.activeSounds.delete(soundId);
-      console.log(`SpatialAudio: Cleaned up sound ID: ${soundId}`);
     }
+    console.log(`SpatialAudio: Cleaned up sound ID: ${soundId}`);
   }
 
   /**
@@ -221,6 +258,7 @@ export class SpatialAudio extends Script {
       } active sounds.`
     );
     this.activeSounds.forEach((soundData) => {
+      if (soundData.kind !== 'playing') return;
       const specificVolume =
         soundData.options.volume !== undefined
           ? soundData.options.volume
@@ -233,12 +271,17 @@ export class SpatialAudio extends Script {
     });
   }
 
-  destroy() {
-    console.log('SpatialAudio Destroying...');
+  override dispose() {
+    if (this.state.kind === 'disposed') {
+      return;
+    }
+    console.log('SpatialAudio Disposing...');
+    this.state = {kind: 'disposed'};
     const idsToStop = Array.from(this.activeSounds.keys());
-    idsToStop.forEach((id) => this.stopSound(id));
+    idsToStop.forEach((id) => this._cleanupSound(id));
 
     this.activeSounds.clear();
-    console.log('SpatialAudio Destroyed.');
+    console.log('SpatialAudio Disposed.');
+    super.dispose();
   }
 }

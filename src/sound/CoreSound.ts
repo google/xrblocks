@@ -27,7 +27,7 @@ export class CoreSound extends Script {
   audioPlayer!: AudioPlayer;
   options!: SoundOptions;
 
-  init({
+  override init({
     camera,
     soundOptions,
   }: {
@@ -100,7 +100,7 @@ export class CoreSound extends Script {
     options: {streamToAI?: boolean; accumulate?: boolean} = {}
   ) {
     const {streamToAI = true, accumulate = false} = options;
-    if (streamToAI && this.speechRecognizer?.isListening) {
+    if (streamToAI && this.speechRecognizer?.isActive) {
       console.log('Disabling SpeechRecognizer while streaming audio.');
       this.speechRecognizer.stop();
     }
@@ -153,21 +153,14 @@ export class CoreSound extends Script {
     this.audioListener?.setAIStreaming(enabled);
   }
 
-  isAIStreamingEnabled() {
-    return this.audioListener?.aiService !== null;
+  isAIStreamingEnabled(): boolean {
+    return this.audioListener?.aiService !== undefined;
   }
 
   async playAIAudio(base64AudioData: string) {
     // Gemini Live API outputs audio at 24kHz
     // Only recreate AudioContext if sample rate needs to change
-    const currentRate = this.audioPlayer['options'].sampleRate;
-    if (currentRate !== 24000) {
-      this.audioPlayer['options'].sampleRate = 24000;
-      // Only stop if context exists and is different sample rate
-      if (this.audioPlayer['audioContext']) {
-        this.audioPlayer.stop(); // Reset context with new sample rate
-      }
-    }
+    this.audioPlayer.setSampleRate(24000);
     await this.audioPlayer.playAudioChunk(base64AudioData);
   }
 
@@ -175,8 +168,8 @@ export class CoreSound extends Script {
     this.audioPlayer?.clearQueue();
   }
 
-  isAIAudioPlaying() {
-    return this.audioPlayer?.getIsPlaying();
+  isAIAudioPlaying(): boolean {
+    return this.audioPlayer?.getIsPlaying() ?? false;
   }
 
   /**
@@ -186,9 +179,8 @@ export class CoreSound extends Script {
     if (!audioBuffer) return;
 
     // Update sample rate if needed
-    if (sampleRate && sampleRate !== this.audioPlayer['options'].sampleRate) {
-      this.audioPlayer['options'].sampleRate = sampleRate;
-      this.audioPlayer.stop(); // Reset context with new sample rate
+    if (sampleRate) {
+      this.audioPlayer.setSampleRate(sampleRate);
     }
 
     // Convert ArrayBuffer to base64
@@ -202,8 +194,8 @@ export class CoreSound extends Script {
     await this.audioPlayer.playAudioChunk(base64Audio);
   }
 
-  isAudioEnabled() {
-    return this.audioListener?.getIsCapturing();
+  isAudioEnabled(): boolean {
+    return this.audioListener?.getIsCapturing() ?? false;
   }
 
   getLatestAudioBuffer() {
@@ -226,13 +218,15 @@ export class CoreSound extends Script {
     this.categoryVolumes.isMuted = false;
   }
 
-  destroy() {
-    this.backgroundMusic?.destroy();
-    this.spatialAudio?.destroy();
-    this.speechRecognizer?.destroy();
-    this.speechSynthesizer?.destroy();
+  override dispose() {
+    this.backgroundMusic?.dispose();
+    this.spatialAudio?.dispose();
+    this.speechRecognizer?.dispose();
+    this.speechSynthesizer?.dispose();
     this.audioListener?.dispose();
     this.audioPlayer?.dispose();
+    this.soundSynthesizer?.dispose();
     this.listener?.parent?.remove(this.listener);
+    super.dispose();
   }
 }

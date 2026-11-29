@@ -15,15 +15,25 @@ const musicLibrary = {
   menuDismiss: MUSIC_LIBRARY_PATH + 'MenuDismiss.opus',
 } as const;
 
+export type BackgroundMusicState =
+  | {kind: 'idle'}
+  | {kind: 'loading'; generation: number; category: string}
+  | {
+      kind: 'playing';
+      generation: number;
+      audio: THREE.Audio;
+      category: string;
+    }
+  | {kind: 'disposed'};
+
 class BackgroundMusic extends Script {
   private audioLoader = new THREE.AudioLoader();
 
-  private currentAudio: THREE.Audio | null = null;
-  private isPlaying = false;
+  private state: BackgroundMusicState = {kind: 'idle'};
+  private generation = 0;
   private musicLibrary = musicLibrary;
 
   private specificVolume = 0.5;
-  private musicCategory = 'music';
 
   constructor(
     private listener: THREE.AudioListener,
@@ -32,15 +42,23 @@ class BackgroundMusic extends Script {
     super();
   }
 
+  getState(): BackgroundMusicState['kind'] {
+    return this.state.kind;
+  }
+
+  getIsPlaying(): boolean {
+    return this.state.kind === 'playing';
+  }
+
   // Set the volume for this instance of BackgroundMusic
   setVolume(level: number) {
     this.specificVolume = THREE.MathUtils.clamp(level, 0.0, 1.0);
-    if (this.currentAudio && this.isPlaying && this.categoryVolumes) {
+    if (this.state.kind === 'playing' && this.categoryVolumes) {
       const effectiveVolume = this.categoryVolumes.getEffectiveVolume(
-        this.musicCategory,
+        this.state.category,
         this.specificVolume
       );
-      this.currentAudio.setVolume(effectiveVolume);
+      this.state.audio.setVolume(effectiveVolume);
       console.log(
         `BackgroundMusic volume updated to: ${
           effectiveVolume
@@ -50,6 +68,9 @@ class BackgroundMusic extends Script {
   }
 
   playMusic(musicKey: keyof typeof musicLibrary, category = 'music') {
+    if (this.state.kind === 'disposed') {
+      return;
+    }
     if (!this.categoryVolumes || !this.listener || !this.audioLoader) {
       console.error('BackgroundMusic not properly initialized.');
       return;
@@ -63,22 +84,27 @@ class BackgroundMusic extends Script {
 
     this.stopMusic();
     console.log(`BackgroundMusic: Loading sound: ${soundPath}`);
-    this.musicCategory = category;
+    const generation = ++this.generation;
+    this.state = {kind: 'loading', generation, category};
 
     const listener = this.listener;
 
     this.audioLoader.load(
       soundPath,
       (buffer) => {
+        if (
+          this.state.kind !== 'loading' ||
+          this.state.generation !== generation
+        ) {
+          return;
+        }
         console.log(`BackgroundMusic: Successfully loaded ${soundPath}`);
         const audio = new THREE.Audio(listener);
         audio.setBuffer(buffer);
-        audio.setLoop(
-          this.musicCategory === 'music' || this.musicCategory === 'ambient'
-        );
+        audio.setLoop(category === 'music' || category === 'ambient');
 
         const effectiveVolume = this.categoryVolumes.getEffectiveVolume(
-          this.musicCategory,
+          category,
           this.specificVolume
         );
         audio.setVolume(effectiveVolume);
@@ -89,12 +115,9 @@ class BackgroundMusic extends Script {
         );
 
         audio.play();
-        this.currentAudio = audio;
-        this.isPlaying = true;
+        this.state = {kind: 'playing', generation, audio, category};
         console.log(
-          `BackgroundMusic: Playing "${musicKey}" in category "${
-            this.musicCategory
-          }"`
+          `BackgroundMusic: Playing "${musicKey}" in category "${category}"`
         );
       },
       (xhr) => {
@@ -110,24 +133,39 @@ class BackgroundMusic extends Script {
           `BackgroundMusic: Error loading sound ${soundPath}:`,
           error
         );
-        this.currentAudio = null;
-        this.isPlaying = false;
+        if (
+          this.state.kind === 'loading' &&
+          this.state.generation === generation
+        ) {
+          this.state = {kind: 'idle'};
+        }
       }
     );
   }
 
   stopMusic() {
-    if (this.currentAudio && this.isPlaying) {
-      console.log('BackgroundMusic: Stopping current audio.');
-      this.currentAudio.stop();
+    if (this.state.kind === 'disposed' || this.state.kind === 'idle') {
+      return;
     }
-    this.currentAudio = null;
-    this.isPlaying = false;
+    this.generation++;
+    if (this.state.kind === 'playing') {
+      console.log('BackgroundMusic: Stopping current audio.');
+      if (this.state.audio.isPlaying) {
+        this.state.audio.stop();
+      }
+      this.state.audio.disconnect();
+    }
+    this.state = {kind: 'idle'};
   }
 
-  destroy() {
-    console.log('BackgroundMusic Destroying...');
+  override dispose() {
+    if (this.state.kind === 'disposed') {
+      return;
+    }
+    console.log('BackgroundMusic Disposing...');
     this.stopMusic();
+    this.state = {kind: 'disposed'};
+    super.dispose();
   }
 }
 

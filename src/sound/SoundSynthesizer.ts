@@ -26,22 +26,39 @@ export const SOUND_PRESETS = {
   ],
 } as const;
 
+export type SoundSynthesizerState =
+  | {kind: 'idle'}
+  | {kind: 'ready'; audioContext: AudioContext}
+  | {kind: 'disposed'};
+
 export class SoundSynthesizer extends Script {
-  audioContext?: AudioContext;
-  isInitialized = false;
+  private state: SoundSynthesizerState = {kind: 'idle'};
+  private pendingTimers = new Set<ReturnType<typeof setTimeout>>();
   debug = false;
+
+  get audioContext(): AudioContext | undefined {
+    return this.state.kind === 'ready' ? this.state.audioContext : undefined;
+  }
+
+  get isInitialized(): boolean {
+    return this.state.kind === 'ready';
+  }
 
   /**
    * Initializes the AudioContext.
    */
-  private _initAudioContext() {
-    if (!this.isInitialized) {
-      this.audioContext = new AudioContext();
-      this.isInitialized = true;
+  private _initAudioContext(): AudioContext | undefined {
+    if (this.state.kind === 'disposed') {
+      return undefined;
+    }
+    if (this.state.kind === 'idle') {
+      const audioContext = new AudioContext();
+      this.state = {kind: 'ready', audioContext};
       if (this.debug) {
         console.log('SoundSynthesizer: AudioContext initialized.');
       }
     }
+    return this.state.audioContext;
   }
 
   /**
@@ -58,30 +75,30 @@ export class SoundSynthesizer extends Script {
     volume: number,
     waveformType: OscillatorType
   ) {
-    this._initAudioContext(); // Initialize context on first interaction
+    if (this.state.kind === 'disposed') {
+      return;
+    }
+    const audioContext = this._initAudioContext(); // Initialize context on first interaction
 
-    if (!this.audioContext) {
+    if (!audioContext) {
       console.error(
         'SoundSynthesizer: AudioContext not available. Cannot play tone.'
       );
       return;
     }
 
-    const oscillator = this.audioContext.createOscillator();
+    const oscillator = audioContext.createOscillator();
     oscillator.type = waveformType;
-    oscillator.frequency.setValueAtTime(
-      frequency,
-      this.audioContext.currentTime
-    );
-    const gainNode = this.audioContext.createGain();
-    gainNode.gain.setValueAtTime(volume, this.audioContext.currentTime);
+    oscillator.frequency.setValueAtTime(frequency, audioContext.currentTime);
+    const gainNode = audioContext.createGain();
+    gainNode.gain.setValueAtTime(volume, audioContext.currentTime);
     oscillator.connect(gainNode);
-    gainNode.connect(this.audioContext.destination);
+    gainNode.connect(audioContext.destination);
     oscillator.start();
 
     // Stop the sound after the specified duration with a slight fade out to
     // prevent clicks
-    const stopTime = this.audioContext.currentTime + duration;
+    const stopTime = audioContext.currentTime + duration;
     const fadeOutTime = Math.max(0.01, duration * 0.1); // Fade out over 10% of duration, min 0.01s
 
     gainNode.gain.exponentialRampToValueAtTime(0.00001, stopTime - fadeOutTime);
@@ -96,6 +113,9 @@ export class SoundSynthesizer extends Script {
    *     if present, otherwise uses this).
    */
   playPresetTone(presetName: keyof typeof SOUND_PRESETS, volume = 0.5) {
+    if (this.state.kind === 'disposed') {
+      return;
+    }
     const preset = SOUND_PRESETS[presetName];
 
     if (!preset) {
@@ -110,7 +130,11 @@ export class SoundSynthesizer extends Script {
     } else {
       // Handle multi-tone sequences
       preset.forEach((toneConfig) => {
-        setTimeout(() => {
+        const timerId = setTimeout(() => {
+          this.pendingTimers.delete(timerId);
+          if (this.state.kind === 'disposed') {
+            return;
+          }
           this.playTone(
             toneConfig.frequency,
             toneConfig.duration,
@@ -118,7 +142,26 @@ export class SoundSynthesizer extends Script {
             toneConfig.waveformType
           );
         }, toneConfig.delay || 0);
+        this.pendingTimers.add(timerId);
       });
     }
+  }
+
+  override dispose() {
+    if (this.state.kind === 'disposed') {
+      return;
+    }
+    for (const timerId of this.pendingTimers) {
+      clearTimeout(timerId);
+    }
+    this.pendingTimers.clear();
+    if (
+      this.state.kind === 'ready' &&
+      this.state.audioContext.state !== 'closed'
+    ) {
+      this.state.audioContext.close();
+    }
+    this.state = {kind: 'disposed'};
+    super.dispose();
   }
 }

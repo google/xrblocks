@@ -10,6 +10,19 @@ export interface AudioListenerOptions {
   autoGainControl?: boolean;
 }
 
+export type AudioListenerState =
+  | {kind: 'idle'}
+  | {kind: 'starting'; generation: number; promise: Promise<void>}
+  | {
+      kind: 'capturing';
+      generation: number;
+      stream: MediaStream;
+      audioContext: AudioContext;
+      sourceNode: MediaStreamAudioSourceNode;
+      processorNode: AudioWorkletNode;
+    }
+  | {kind: 'disposed'};
+
 function arrayBufferToBase64(buffer: ArrayBuffer) {
   const bytes = new Uint8Array(buffer);
   let binary = '';
@@ -22,11 +35,8 @@ function arrayBufferToBase64(buffer: ArrayBuffer) {
 export class AudioListener extends Script {
   static dependencies = {registry: Registry};
   private options: AudioListenerOptions;
-  private audioStream?: MediaStream;
-  audioContext?: AudioContext;
-  private sourceNode?: MediaStreamAudioSourceNode;
-  private processorNode?: AudioWorkletNode;
-  private isCapturing = false;
+  private state: AudioListenerState = {kind: 'idle'};
+  private generation = 0;
   private latestAudioBuffer: ArrayBuffer | null = null;
   private accumulatedChunks: ArrayBuffer[] = [];
   private isAccumulating = false;
@@ -47,6 +57,16 @@ export class AudioListener extends Script {
     };
   }
 
+  get audioContext(): AudioContext | undefined {
+    return this.state.kind === 'capturing'
+      ? this.state.audioContext
+      : undefined;
+  }
+
+  getState(): AudioListenerState['kind'] {
+    return this.state.kind;
+  }
+
   /**
    * Init the AudioListener.
    */
@@ -54,14 +74,20 @@ export class AudioListener extends Script {
     this.registry = registry;
   }
 
-  async startCapture(
+  startCapture(
     callbacks: {
       onAudioData?: (audioBuffer: ArrayBuffer) => void;
       onError?: (error: Error) => void;
       accumulate?: boolean;
     } = {}
-  ) {
-    if (this.isCapturing) return;
+  ): Promise<void> {
+    if (this.state.kind === 'capturing' || this.state.kind === 'disposed') {
+      return Promise.resolve();
+    }
+    if (this.state.kind === 'starting') {
+      return this.state.promise;
+    }
+
     this.onAudioData = callbacks.onAudioData;
     this.onError = callbacks.onError;
     this.isAccumulating = callbacks.accumulate || false;
@@ -70,69 +96,150 @@ export class AudioListener extends Script {
       this.accumulatedChunks = [];
     }
 
-    try {
-      await this.setupAudioCapture();
-      this.isCapturing = true;
-    } catch (error) {
-      console.error('Failed to start audio capture:', error);
-      this.onError?.(error as Error);
-      this.cleanup();
-    }
+    const generation = ++this.generation;
+    const promise = this.setupAudioCapture(generation);
+    this.state = {kind: 'starting', generation, promise};
+    return promise;
   }
 
   stopCapture() {
-    if (!this.isCapturing) return;
-    this.cleanup();
-    this.isCapturing = false;
-  }
-
-  async setupAudioCapture() {
-    this.audioStream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: this.options.echoCancellation,
-        noiseSuppression: this.options.noiseSuppression,
-        autoGainControl: this.options.autoGainControl,
-      },
-      video: false,
-    });
-
-    const actualSampleRate = this.audioStream
-      .getAudioTracks()[0]
-      .getSettings().sampleRate;
-    this.audioContext = new AudioContext({sampleRate: actualSampleRate});
-    await this.setupAudioWorklet();
-
-    this.sourceNode = this.audioContext.createMediaStreamSource(
-      this.audioStream
-    );
-    this.processorNode = new AudioWorkletNode(
-      this.audioContext,
-      'audio-capture-processor'
-    );
-
-    this.processorNode.port.onmessage = (event) => {
-      if (event.data.type === 'audioData') {
-        this.latestAudioBuffer = event.data.data;
-
-        // Accumulate chunks if requested
-        if (this.isAccumulating) {
-          this.accumulatedChunks.push(event.data.data);
-        }
-
-        this.onAudioData?.(event.data.data);
-        this.streamToAI(event.data.data);
-      }
-    };
-
-    // Check if the AudioContext is running, resume if necessary
-    if (this.audioContext.state === 'suspended') {
-      await this.audioContext.resume();
+    if (this.state.kind === 'idle' || this.state.kind === 'disposed') {
+      return;
     }
-
-    this.sourceNode.connect(this.processorNode);
+    this.generation++;
+    if (this.state.kind === 'capturing') {
+      this.releaseResources(
+        this.state.stream,
+        this.state.audioContext,
+        this.state.sourceNode,
+        this.state.processorNode
+      );
+    }
+    this.resetStateData();
+    this.state = {kind: 'idle'};
   }
 
-  private async setupAudioWorklet() {
+  private isStaleStart(generation: number): boolean {
+    return (
+      this.state.kind !== 'starting' || this.state.generation !== generation
+    );
+  }
+
+  private releaseResources(
+    stream?: MediaStream,
+    audioContext?: AudioContext,
+    sourceNode?: MediaStreamAudioSourceNode,
+    processorNode?: AudioWorkletNode
+  ) {
+    if (processorNode) {
+      processorNode.port.onmessage = null;
+      processorNode.disconnect();
+    }
+    sourceNode?.disconnect();
+    if (audioContext && audioContext.state !== 'closed') {
+      audioContext.close();
+    }
+    stream?.getTracks().forEach((track) => track.stop());
+  }
+
+  private resetStateData() {
+    this.onAudioData = undefined;
+    this.onError = undefined;
+    this.latestAudioBuffer = null;
+    this.accumulatedChunks = [];
+    this.isAccumulating = false;
+    this.aiService = undefined;
+  }
+
+  private async setupAudioCapture(generation: number): Promise<void> {
+    let stream: MediaStream | undefined;
+    let audioContext: AudioContext | undefined;
+    let sourceNode: MediaStreamAudioSourceNode | undefined;
+    let processorNode: AudioWorkletNode | undefined;
+
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: this.options.echoCancellation,
+          noiseSuppression: this.options.noiseSuppression,
+          autoGainControl: this.options.autoGainControl,
+        },
+        video: false,
+      });
+
+      if (this.isStaleStart(generation)) {
+        this.releaseResources(stream);
+        return;
+      }
+
+      const actualSampleRate = stream
+        .getAudioTracks()[0]
+        ?.getSettings().sampleRate;
+      audioContext = new AudioContext({sampleRate: actualSampleRate});
+      await this.setupAudioWorklet(audioContext);
+
+      if (this.isStaleStart(generation)) {
+        this.releaseResources(stream, audioContext);
+        return;
+      }
+
+      sourceNode = audioContext.createMediaStreamSource(stream);
+      processorNode = new AudioWorkletNode(
+        audioContext,
+        'audio-capture-processor'
+      );
+
+      processorNode.port.onmessage = (event) => {
+        if (
+          this.state.kind !== 'capturing' ||
+          this.state.generation !== generation
+        ) {
+          return;
+        }
+        if (event.data.type === 'audioData') {
+          this.latestAudioBuffer = event.data.data;
+
+          // Accumulate chunks if requested
+          if (this.isAccumulating) {
+            this.accumulatedChunks.push(event.data.data);
+          }
+
+          this.onAudioData?.(event.data.data);
+          this.streamToAI(event.data.data);
+        }
+      };
+
+      // Check if the AudioContext is running, resume if necessary
+      if (audioContext.state === 'suspended') {
+        await audioContext.resume();
+      }
+
+      if (this.isStaleStart(generation)) {
+        this.releaseResources(stream, audioContext, sourceNode, processorNode);
+        return;
+      }
+
+      sourceNode.connect(processorNode);
+      this.state = {
+        kind: 'capturing',
+        generation,
+        stream,
+        audioContext,
+        sourceNode,
+        processorNode,
+      };
+    } catch (error) {
+      this.releaseResources(stream, audioContext, sourceNode, processorNode);
+      if (!this.isStaleStart(generation)) {
+        console.error('Failed to start audio capture:', error);
+        this.onError?.(error as Error);
+        this.resetStateData();
+        this.state = {kind: 'idle'};
+      }
+    }
+  }
+
+  private async setupAudioWorklet(audioContext: AudioContext) {
     const processorCode = `
       class AudioCaptureProcessor extends AudioWorkletProcessor {
         process(inputs, outputs, parameters) {
@@ -153,15 +260,20 @@ export class AudioListener extends Script {
 
     const blob = new Blob([processorCode], {type: 'application/javascript'});
     const processorURL = URL.createObjectURL(blob);
-    await this.audioContext!.audioWorklet.addModule(processorURL);
-    URL.revokeObjectURL(processorURL);
+    try {
+      await audioContext.audioWorklet.addModule(processorURL);
+    } finally {
+      URL.revokeObjectURL(processorURL);
+    }
   }
 
   streamToAI(audioBuffer: ArrayBuffer) {
-    if (!this.aiService?.sendRealtimeInput) return;
+    if (this.state.kind !== 'capturing' || !this.aiService?.sendRealtimeInput) {
+      return;
+    }
     const base64Audio = arrayBufferToBase64(audioBuffer);
     const actualSampleRate =
-      this.audioContext?.sampleRate || this.options.sampleRate;
+      this.state.audioContext.sampleRate || this.options.sampleRate;
     this.aiService.sendRealtimeInput({
       audio: {
         data: base64Audio,
@@ -171,26 +283,12 @@ export class AudioListener extends Script {
   }
 
   setAIStreaming(enabled: boolean) {
-    this.aiService = enabled ? this.registry.get(AI) : undefined;
+    if (this.state.kind === 'disposed') return;
+    this.aiService = enabled ? this.registry?.get(AI) : undefined;
   }
 
   cleanup() {
-    this.processorNode?.disconnect();
-    this.sourceNode?.disconnect();
-    if (this.audioContext && this.audioContext.state !== 'closed') {
-      this.audioContext.close();
-    }
-    this.audioStream?.getTracks().forEach((track) => track.stop());
-    this.processorNode = undefined;
-    this.sourceNode = undefined;
-    this.audioContext = undefined;
-    this.audioStream = undefined;
-    this.onAudioData = undefined;
-    this.onError = undefined;
-    this.latestAudioBuffer = null;
-    this.accumulatedChunks = [];
-    this.isAccumulating = false;
-    this.aiService = undefined;
+    this.stopCapture();
   }
 
   static isSupported() {
@@ -198,7 +296,7 @@ export class AudioListener extends Script {
   }
 
   getIsCapturing() {
-    return this.isCapturing;
+    return this.state.kind === 'capturing';
   }
 
   getLatestAudioBuffer() {
@@ -245,8 +343,19 @@ export class AudioListener extends Script {
     return this.accumulatedChunks.length;
   }
 
-  dispose() {
-    this.stopCapture();
+  override dispose() {
+    if (this.state.kind === 'disposed') return;
+    this.generation++;
+    if (this.state.kind === 'capturing') {
+      this.releaseResources(
+        this.state.stream,
+        this.state.audioContext,
+        this.state.sourceNode,
+        this.state.processorNode
+      );
+    }
+    this.resetStateData();
+    this.state = {kind: 'disposed'};
     super.dispose();
   }
 }
