@@ -17,6 +17,15 @@ type ActionKey = {
 
 type KeyDefinition = CharacterKey | ActionKey;
 
+type NativeKeyboardState =
+  | {readonly kind: 'released'}
+  | {
+      readonly kind: 'suppressed';
+      readonly field: xb.UITextInput;
+      readonly release: () => void;
+    }
+  | {readonly kind: 'disposed'};
+
 export interface KeyboardOptions extends Omit<xb.UIPanelOptions, 'children'> {
   value?: string;
   /** Binds every key to one text field instead of the standalone buffer. */
@@ -112,9 +121,9 @@ export class Keyboard<
 
   private _value: string;
   private _input?: xb.UITextInput;
-  private suppressedInput?: xb.UITextInput;
-  private releaseNativeKeyboard?: () => void;
-  private disposed = false;
+  private nativeKeyboardState: NativeKeyboardState = {kind: 'released'};
+  private nativeKeyboardGeneration = 0;
+  private readonly watchedAncestors = new Set<THREE.Object3D>();
   private shiftActive = false;
   private capsLockActive = false;
   private characterButtons: Array<{
@@ -159,8 +168,7 @@ export class Keyboard<
     this._value = value;
     this.onValueChange = onValueChange;
     this.onSubmit = onSubmit;
-    this.addEventListener('added', this.syncNativeKeyboard);
-    this.addEventListener('removed', this.syncNativeKeyboard);
+    this.refreshAncestorWatchers();
     if (open !== undefined) this.open = open;
     this.input = input;
 
@@ -201,10 +209,13 @@ export class Keyboard<
   }
 
   override dispose(): void {
-    this.disposed = true;
-    this.removeEventListener('added', this.syncNativeKeyboard);
-    this.removeEventListener('removed', this.syncNativeKeyboard);
-    this.syncNativeKeyboard();
+    const previous = this.nativeKeyboardState;
+    this.nativeKeyboardGeneration++;
+    this.nativeKeyboardState = {kind: 'disposed'};
+    this.clearAncestorWatchers();
+    if (previous.kind === 'suppressed') {
+      previous.release();
+    }
     super.dispose();
   }
 
@@ -270,20 +281,66 @@ export class Keyboard<
     }
   }
 
+  private readonly handleHierarchyChange = (): void => {
+    if (this.nativeKeyboardState.kind === 'disposed') return;
+    this.refreshAncestorWatchers();
+    this.syncNativeKeyboard();
+  };
+
+  private refreshAncestorWatchers(): void {
+    this.clearAncestorWatchers();
+    if (this.nativeKeyboardState.kind === 'disposed') return;
+    const watch = (node: THREE.Object3D) => {
+      this.watchedAncestors.add(node);
+      node.addEventListener('added', this.handleHierarchyChange);
+      node.addEventListener('removed', this.handleHierarchyChange);
+    };
+    watch(this);
+    for (let node = this.parent; node; node = node.parent) {
+      watch(node);
+    }
+  }
+
+  private clearAncestorWatchers(): void {
+    for (const node of this.watchedAncestors) {
+      node.removeEventListener('added', this.handleHierarchyChange);
+      node.removeEventListener('removed', this.handleHierarchyChange);
+    }
+    this.watchedAncestors.clear();
+  }
+
   private syncNativeKeyboard = (): void => {
+    const state = this.nativeKeyboardState;
+    if (state.kind === 'disposed') return;
     const field =
-      !this.disposed && this._input && this.isConnectedAndVisible()
-        ? this._input
-        : undefined;
-    if (field === this.suppressedInput) return;
-    const release = this.releaseNativeKeyboard;
-    this.releaseNativeKeyboard = undefined;
-    this.suppressedInput = field;
-    release?.();
-    if (!field || this.suppressedInput !== field) return;
-    const acquired = field.suppressNativeKeyboard();
-    if (this.suppressedInput === field) this.releaseNativeKeyboard = acquired;
-    else acquired();
+      this._input && this.isConnectedAndVisible() ? this._input : undefined;
+    if (
+      (state.kind === 'released' && !field) ||
+      (state.kind === 'suppressed' && state.field === field)
+    ) {
+      return;
+    }
+    const token = ++this.nativeKeyboardGeneration;
+    if (state.kind === 'suppressed') {
+      this.nativeKeyboardState = {kind: 'released'};
+      state.release();
+    }
+    if (
+      !field ||
+      this.nativeKeyboardGeneration !== token ||
+      this.nativeKeyboardState.kind === 'disposed'
+    ) {
+      return;
+    }
+    const release = field.suppressNativeKeyboard();
+    if (
+      this.nativeKeyboardGeneration === token &&
+      this.nativeKeyboardState.kind !== 'disposed'
+    ) {
+      this.nativeKeyboardState = {kind: 'suppressed', field, release};
+    } else {
+      release();
+    }
   };
 
   private isConnectedAndVisible(): boolean {

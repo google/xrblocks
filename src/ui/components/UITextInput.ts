@@ -177,7 +177,7 @@ export class UITextInput<
       kind: 'input',
       isDisabled: () => this._disabled || !this.ready,
       activate: () => {
-        if (this.ready && !this._disabled) this.binding!.focus();
+        if (this.ready && !this._disabled) this.binding?.focus();
       },
       begin: (input) => this.binding?.begin?.(input),
       update: (input) => this.binding?.update?.(input),

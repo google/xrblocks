@@ -32,10 +32,19 @@ const openDropdowns = new Map<UIDropdown, () => void>();
  * a scene object, or empty space closes the list without choosing an option.
  */
 export function closeDropdownsOutside(target?: THREE.Object3D): void {
-  for (const [dropdown, close] of openDropdowns) {
+  for (const [dropdown, close] of [...openDropdowns]) {
     if (!objectIsDescendantOf(target, dropdown)) close();
   }
 }
+
+type DropdownState =
+  | {readonly kind: 'closed'}
+  | {
+      readonly kind: 'open';
+      revealPending: boolean;
+      readonly unwatchAncestors: () => void;
+    }
+  | {readonly kind: 'disposed'};
 
 /**
  * A button that shows the selected option and opens a list of options below
@@ -51,10 +60,9 @@ export class UIDropdown<
   onChange?: (value: string) => void;
   private _value?: string;
   private _disabled: boolean;
-  private _open = false;
+  private state: DropdownState = {kind: 'closed'};
   private readonly rows: readonly UIDropdownOption[];
   private readonly list: UIScrollView;
-  private revealPending = false;
 
   constructor({
     ariaLabel,
@@ -94,12 +102,11 @@ export class UIDropdown<
       children: [...this.rows],
     });
     super.add(this.list);
-    this.addEventListener('removed', this.close);
 
     registerSemanticControl(this, {
       kind: 'button',
       isDisabled: () => this._disabled,
-      activate: () => this.setOpen(!this._open),
+      activate: () => this.setOpen(this.state.kind !== 'open'),
     });
   }
 
@@ -128,7 +135,7 @@ export class UIDropdown<
 
   /** Whether the option list is showing. */
   get open(): boolean {
-    return this._open;
+    return this.state.kind === 'open';
   }
 
   override add(..._objects: THREE.Object3D[]): this {
@@ -141,13 +148,14 @@ export class UIDropdown<
 
   /** Closes a hidden list and scrolls an open one to the chosen option. */
   override update(): void {
-    if (!this._open) return;
+    if (this.state.kind !== 'open') return;
     if (!isVisibleInTree(this)) this.close();
     else this.revealChosen();
   }
 
   override dispose(): void {
     this.close();
+    this.state = {kind: 'disposed'};
     super.dispose();
   }
 
@@ -164,20 +172,36 @@ export class UIDropdown<
   private readonly close = (): void => this.setOpen(false);
 
   private setOpen(open: boolean): void {
-    if (open === this._open) return;
-    this._open = open;
-    this.list.visible = open;
-    this.revealPending = open;
-    this.revealChosen();
-    if (open) openDropdowns.set(this, this.close);
-    else openDropdowns.delete(this);
+    if (this.state.kind === 'disposed') return;
+    const isOpen = this.state.kind === 'open';
+    if (open === isOpen) return;
+    if (open) {
+      const unwatchAncestors = watchAncestorDetachment(this, this.close);
+      this.state = {kind: 'open', revealPending: true, unwatchAncestors};
+      this.list.visible = true;
+      openDropdowns.set(this, this.close);
+      this.revealChosen();
+    } else {
+      if (this.state.kind === 'open') {
+        this.state.unwatchAncestors();
+      }
+      this.state = {kind: 'closed'};
+      this.list.visible = false;
+      openDropdowns.delete(this);
+    }
     this.markUIDirty();
   }
 
   /** Scrolls the chosen option into view once the open list has a layout. */
   private revealChosen(): void {
-    if (!this.revealPending || !this.list.ready) return;
-    this.revealPending = false;
+    if (
+      this.state.kind !== 'open' ||
+      !this.state.revealPending ||
+      !this.list.ready
+    ) {
+      return;
+    }
+    this.state.revealPending = false;
     const row = this.rows.find((row) => row.value === this._value);
     if (row) this.list.reveal(row);
   }
@@ -282,4 +306,48 @@ function isVisibleInTree(object: THREE.Object3D): boolean {
     if (!node.visible) return false;
   }
   return true;
+}
+
+function watchAncestorDetachment(
+  target: THREE.Object3D,
+  onDetached: () => void
+): () => void {
+  const watched = new Set<THREE.Object3D>();
+  let active = true;
+
+  const clear = () => {
+    for (const node of watched) {
+      node.removeEventListener('removed', handleRemoved);
+      node.removeEventListener('added', handleAdded);
+    }
+    watched.clear();
+  };
+
+  const refresh = () => {
+    clear();
+    if (!active) return;
+    for (let node: THREE.Object3D | null = target; node; node = node.parent) {
+      watched.add(node);
+      node.addEventListener('removed', handleRemoved);
+      node.addEventListener('added', handleAdded);
+    }
+  };
+
+  const handleRemoved = () => {
+    if (!active) return;
+    active = false;
+    clear();
+    onDetached();
+  };
+
+  const handleAdded = () => {
+    refresh();
+  };
+
+  refresh();
+  return () => {
+    if (!active) return;
+    active = false;
+    clear();
+  };
 }

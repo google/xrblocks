@@ -54,6 +54,8 @@ export interface UIMount {
   present(stateFor: UIPresentationStateFor): void;
   update(deltaSeconds: number): void;
   validate(): readonly UIValidationIssue[];
+  /** Marks physical hit mappings dirty so the next commit returns them again. */
+  invalidateHitMappings?(): void;
   setActive?(active: boolean): void;
   dispose(): void;
 }

@@ -9,7 +9,7 @@ import {getSemanticControl} from '../../interaction/SemanticControl';
 import {updatePanelBackfaceVisibility} from './PanelBackfaceVisibility';
 import {ensureWebGPUUIMaterials} from './PanelMaterialFactory';
 import {closeDropdownsOutside} from '../components/UIDropdown';
-import {setUIValidator, ui} from '../UI';
+import {registerUIValidator, ui} from '../UI';
 import {collectUIRoots, getUIElementKind, type UIElement} from '../UIElement';
 import type {
   CursorFlags,
@@ -24,21 +24,45 @@ import {
   type UIValidationReport,
 } from '../UIValidation';
 
+type MountConnectionState =
+  | {
+      readonly kind: 'connected';
+      unregisterHits: (() => void)[];
+      visible: boolean;
+      lastMappings?: readonly UIHitMapping[];
+      needsHitReregistration: boolean;
+    }
+  | {
+      readonly kind: 'disconnected';
+      lastMappings?: readonly UIHitMapping[];
+    };
+
 interface MountRecord {
   readonly root: UIElement;
   readonly mount: UIMount;
-  unregisterHits: (() => void)[];
-  visible: boolean;
-  connected: boolean;
+  state: MountConnectionState;
   order: number;
 }
 
 type BackendState =
-  | {kind: 'idle'}
-  | {kind: 'loading'; promise: Promise<UIBackend>}
-  | {kind: 'ready'; backend: UIBackend}
-  | {kind: 'failed'; error: unknown}
-  | {kind: 'disposed'};
+  | {readonly kind: 'idle'}
+  | {
+      readonly kind: 'loading';
+      readonly generation: number;
+      readonly attempt: number;
+      readonly promise: Promise<UIBackend>;
+    }
+  | {readonly kind: 'ready'; readonly backend: UIBackend}
+  | {
+      readonly kind: 'failed';
+      readonly error: unknown;
+      readonly attempts: number;
+      readonly nextRetryAt: number;
+    }
+  | {readonly kind: 'disposed'};
+
+const BASE_BACKEND_RETRY_DELAY_MS = 500;
+const MAX_BACKEND_RETRY_DELAY_MS = 16_000;
 
 export type UIBackendLoader = () => Promise<UIBackendModule>;
 
@@ -55,6 +79,8 @@ export class UIRenderer {
   private readonly connectedRoots = new Set<UIElement>();
   private readonly viewport = {width: 0, height: 0};
   private backendState: BackendState = {kind: 'idle'};
+  private loadGeneration = 0;
+  private unregisterValidator?: () => void;
   private renderer?: SupportedRenderer;
   private publicScene?: THREE.Scene;
 
@@ -78,20 +104,23 @@ export class UIRenderer {
     scene: THREE.Scene,
     renderer: SupportedRenderer
   ): Promise<void> {
+    if (this.isDisposed()) return;
     this.publicScene = scene;
     this.renderer = renderer;
-    setUIValidator(this.validate);
+    this.unregisterValidator?.();
+    this.unregisterValidator = registerUIValidator(this.validate);
     scene.add(this.privateRoot);
     const roots = this.collectConnectedRoots();
     if (roots.length === 0) return;
     let backend: UIBackend;
     try {
-      backend = await this.loadBackend();
+      backend = await this.loadBackend(/* forceRetry= */ true);
     } catch (cause) {
-      if (cause === STALE_UI_LOAD || this.backendState.kind === 'disposed') {
+      if (cause === STALE_UI_LOAD || this.isDisposed()) {
         return;
       }
-      setUIValidator(undefined);
+      this.unregisterValidator?.();
+      this.unregisterValidator = undefined;
       this.privateRoot.removeFromParent();
       this.publicScene = undefined;
       this.renderer = undefined;
@@ -118,8 +147,8 @@ export class UIRenderer {
     for (let order = 0; order < roots.length; order++) {
       const root = roots[order];
       const record = this.mounts.get(root);
-      if (record && !record.connected) {
-        record.connected = true;
+      if (record && record.state.kind === 'disconnected') {
+        this.reconnect(record);
       }
       if (record && record.order !== order) {
         record.order = order;
@@ -127,7 +156,11 @@ export class UIRenderer {
     }
     if (roots.length === 0) return;
 
-    if (this.backendState.kind === 'idle') {
+    const shouldLoadBackend =
+      this.backendState.kind === 'idle' ||
+      (this.backendState.kind === 'failed' &&
+        Date.now() >= this.backendState.nextRetryAt);
+    if (shouldLoadBackend) {
       const loadingRoots = [...roots];
       void this.loadBackend().catch((error) => {
         if (error === STALE_UI_LOAD || this.backendState.kind === 'disposed') {
@@ -153,7 +186,7 @@ export class UIRenderer {
   /** Presents Interaction state resolved from the current hit geometry. */
   present(): void {
     for (const record of this.mounts.values()) {
-      if (!record.connected) continue;
+      if (record.state.kind !== 'connected') continue;
       record.mount.present(this.presentationStateFor);
     }
   }
@@ -166,6 +199,7 @@ export class UIRenderer {
   dispose(): void {
     this.interaction.setSelectionFocusHandler();
     const backendState = this.backendState;
+    this.loadGeneration++;
     this.backendState = {kind: 'disposed'};
     for (const root of [...this.mounts.keys()]) this.unmount(root);
     if (backendState.kind === 'ready') backendState.backend.dispose();
@@ -173,29 +207,50 @@ export class UIRenderer {
     this.connectedRoots.clear();
     this.viewport.width = 0;
     this.viewport.height = 0;
-    setUIValidator(undefined);
+    this.unregisterValidator?.();
+    this.unregisterValidator = undefined;
     this.privateRoot.removeFromParent();
     this.publicScene = undefined;
     this.renderer = undefined;
   }
 
-  private async loadBackend(): Promise<UIBackend> {
+  private isDisposed(): boolean {
+    return this.backendState.kind === 'disposed';
+  }
+
+  private async loadBackend(forceRetry = false): Promise<UIBackend> {
     const state = this.backendState;
     if (state.kind === 'ready') return state.backend;
     if (state.kind === 'loading') return state.promise;
-    if (state.kind === 'failed') throw state.error;
     if (state.kind === 'disposed') throw STALE_UI_LOAD;
+    let attempt = 1;
+    if (state.kind === 'failed') {
+      if (!forceRetry && Date.now() < state.nextRetryAt) {
+        throw state.error;
+      }
+      attempt = state.attempts + 1;
+    }
 
-    const promise = Promise.resolve().then(() => this.createBackend());
-    this.backendState = {kind: 'loading', promise};
+    const generation = ++this.loadGeneration;
+    const promise = Promise.resolve().then(() =>
+      this.createBackend(generation, attempt)
+    );
+    this.backendState = {kind: 'loading', generation, attempt, promise};
     return promise;
   }
 
-  private async createBackend(): Promise<UIBackend> {
+  private async createBackend(
+    generation: number,
+    attempt: number
+  ): Promise<UIBackend> {
     try {
       const module = await this.loader();
       const backend = module.createUIBackend();
-      if (this.backendState.kind !== 'loading' || !this.renderer) {
+      if (
+        this.backendState.kind !== 'loading' ||
+        this.backendState.generation !== generation ||
+        !this.renderer
+      ) {
         backend.dispose();
         throw STALE_UI_LOAD;
       }
@@ -216,8 +271,21 @@ export class UIRenderer {
       this.backendState = {kind: 'ready', backend};
       return backend;
     } catch (error) {
-      if (error !== STALE_UI_LOAD && this.backendState.kind === 'loading') {
-        this.backendState = {kind: 'failed', error};
+      if (
+        error !== STALE_UI_LOAD &&
+        this.backendState.kind === 'loading' &&
+        this.backendState.generation === generation
+      ) {
+        const retryDelayMs = Math.min(
+          BASE_BACKEND_RETRY_DELAY_MS * 2 ** (attempt - 1),
+          MAX_BACKEND_RETRY_DELAY_MS
+        );
+        this.backendState = {
+          kind: 'failed',
+          error,
+          attempts: attempt,
+          nextRetryAt: Date.now() + retryDelayMs,
+        };
       }
       throw error;
     }
@@ -229,28 +297,46 @@ export class UIRenderer {
     this.mounts.set(root, {
       root,
       mount,
-      unregisterHits: [],
-      visible: effectiveVisible(root),
-      connected: true,
+      state: {
+        kind: 'connected',
+        unregisterHits: [],
+        visible: effectiveVisible(root),
+        needsHitReregistration: false,
+      },
       order,
     });
   }
 
   private disconnect(root: UIElement): void {
     const record = this.mounts.get(root);
-    if (!record || !record.connected) return;
-    record.connected = false;
+    if (!record || record.state.kind !== 'connected') return;
+    const {unregisterHits, lastMappings} = record.state;
+    record.state = {kind: 'disconnected', lastMappings};
     record.mount.object.visible = false;
     record.mount.setActive?.(false);
+    record.mount.invalidateHitMappings?.();
     this.interaction.cancelObject(root, 'removed');
-    for (const unregister of record.unregisterHits) unregister();
-    record.unregisterHits = [];
+    for (const unregister of unregisterHits) unregister();
+  }
+
+  private reconnect(record: MountRecord): void {
+    if (record.state.kind !== 'disconnected') return;
+    record.mount.invalidateHitMappings?.();
+    record.state = {
+      kind: 'connected',
+      unregisterHits: [],
+      visible: effectiveVisible(record.root),
+      lastMappings: record.state.lastMappings,
+      needsHitReregistration: true,
+    };
   }
 
   private unmount(root: UIElement): void {
     const record = this.mounts.get(root);
     if (!record) return;
-    for (const unregister of record.unregisterHits) unregister();
+    if (record.state.kind === 'connected') {
+      for (const unregister of record.state.unregisterHits) unregister();
+    }
     record.mount.object.removeFromParent();
     record.mount.dispose();
     this.mounts.delete(root);
@@ -262,12 +348,12 @@ export class UIRenderer {
     // A field may have moved out of any root, including a disconnected one.
     for (const record of this.mounts.values()) record.mount.prepareCommit?.();
     for (const record of this.mounts.values()) {
-      if (!record.connected) continue;
+      if (record.state.kind !== 'connected') continue;
       const visible = effectiveVisible(record.root);
-      if (record.visible && !visible) {
+      if (record.state.visible && !visible) {
         this.interaction.cancelObject(record.root, 'hidden');
       }
-      record.visible = visible;
+      record.state.visible = visible;
       record.mount.object.visible = visible;
       record.mount.setActive?.(visible);
       syncRootTransform(record.root, record.mount.object, camera);
@@ -276,13 +362,20 @@ export class UIRenderer {
         this.viewport,
         record.order
       );
-      if (mappings) {
-        for (const unregister of record.unregisterHits) unregister();
-        record.unregisterHits.length = 0;
+      const effectiveMappings =
+        mappings ??
+        (record.state.needsHitReregistration
+          ? record.state.lastMappings
+          : undefined);
+      if (effectiveMappings) {
+        for (const unregister of record.state.unregisterHits) unregister();
+        record.state.unregisterHits.length = 0;
         const overlay = getUIElementKind(record.root) === 'overlay';
-        for (const mapping of mappings) {
-          record.unregisterHits.push(this.registerHit(mapping, overlay));
+        for (const mapping of effectiveMappings) {
+          record.state.unregisterHits.push(this.registerHit(mapping, overlay));
         }
+        record.state.lastMappings = effectiveMappings;
+        record.state.needsHitReregistration = false;
       }
       record.mount.update(deltaSeconds);
       // Panel back faces are backface-culled (0 px) whenever the camera is in
@@ -347,9 +440,11 @@ export class UIRenderer {
     }
     const records = root
       ? [this.mounts.get(root)].filter(
-          (record): record is MountRecord => record?.connected === true
+          (record): record is MountRecord => record?.state.kind === 'connected'
         )
-      : [...this.mounts.values()].filter((record) => record.connected);
+      : [...this.mounts.values()].filter(
+          (record) => record.state.kind === 'connected'
+        );
     if (root && records.length === 0) {
       return createUIValidationReport(true, [
         {

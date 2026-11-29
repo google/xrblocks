@@ -14,7 +14,12 @@ import {
 } from './UIValidation';
 
 type UIValidator = (root?: UIElement) => UIValidationReport;
-let activeValidator: UIValidator | undefined;
+type ValidatorRegistration = {
+  readonly token: number;
+  readonly validator: UIValidator;
+};
+let nextValidatorToken = 1;
+let activeValidator: ValidatorRegistration | undefined;
 
 /** Lightweight global UI settings. It does not load the rendering backend. */
 export class UI {
@@ -43,7 +48,7 @@ export class UI {
   /** Validates the latest completed layout for one UI root or all UI roots. */
   validate(root?: UIElement): UIValidationReport {
     return (
-      activeValidator?.(root) ??
+      activeValidator?.validator(root) ??
       createUIValidationReport(false, [
         {
           code: 'not-ready',
@@ -63,7 +68,16 @@ export class UI {
 
 export const ui = new UI();
 
-/** Installs the active renderer's mounted-layout validator. */
-export function setUIValidator(validator: UIValidator | undefined): void {
-  activeValidator = validator;
+/**
+ * Installs the active renderer's mounted-layout validator and returns a
+ * generation-guarded disposer that only clears this registration.
+ */
+export function registerUIValidator(validator: UIValidator): () => void {
+  const token = nextValidatorToken++;
+  activeValidator = {token, validator};
+  return () => {
+    if (activeValidator?.token === token) {
+      activeValidator = undefined;
+    }
+  };
 }

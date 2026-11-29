@@ -43,8 +43,7 @@ export class TextInputEditor {
   readonly element: HTMLInputElement | HTMLTextAreaElement;
   private readonly host: TextInputHost;
   private readonly listeners: Array<[string, EventListener]> = [];
-  private available = true;
-  private disposed = false;
+  private lifecycle: 'available' | 'unavailable' | 'disposed' = 'available';
   private composing = false;
   private nativeKeyboardSuppressed = false;
   private anchor?: number;
@@ -86,8 +85,8 @@ export class TextInputEditor {
    * Clipping alone is not an unmounted state.
    */
   sync(available = true): void {
-    if (this.disposed) return;
-    this.available = available;
+    if (this.lifecycle === 'disposed') return;
+    this.lifecycle = available ? 'available' : 'unavailable';
     const element = this.element;
     if (!available) {
       this.releaseFocus();
@@ -108,15 +107,14 @@ export class TextInputEditor {
   }
 
   dispose(): void {
-    if (this.disposed) return;
+    if (this.lifecycle === 'disposed') return;
     this.releaseFocus();
     for (const [type, listener] of this.listeners) {
       this.element.removeEventListener(type, listener);
     }
     this.listeners.length = 0;
     this.element.remove();
-    this.disposed = true;
-    this.available = false;
+    this.lifecycle = 'disposed';
     editors.delete(this);
     if (focusedEditor === this) setFocusedEditor(undefined);
     this.host.unbind();
@@ -174,11 +172,11 @@ export class TextInputEditor {
           );
         }
       },
-      applyOptions: () => this.sync(this.available),
+      applyOptions: () => this.sync(this.lifecycle === 'available'),
       getSelection: () => this.getSelection(),
       setSelectionRange: (start, end, direction) =>
         this.setSelectionRange(start, end, direction),
-      focus: () => this.focusElement(),
+      focus: () => void this.focusElement(),
       blur: () => this.element.blur(),
       insertText: (text) => void this.replaceSelection(text),
       pressKey: (key, modifiers) => this.pressKey(key, modifiers),
@@ -191,7 +189,7 @@ export class TextInputEditor {
   }
 
   private isReady(): boolean {
-    return !this.disposed && this.available && this.presentation.isReady();
+    return this.lifecycle === 'available' && this.presentation.isReady();
   }
 
   private canFocus(): boolean {
@@ -315,8 +313,7 @@ export class TextInputEditor {
       this.element.blur();
       return true;
     }
-    next.focusElement();
-    return true;
+    return next.focusElement();
   }
 
   private beginPointer(input: SemanticControlInput): void {
@@ -395,11 +392,10 @@ export class TextInputEditor {
     return true;
   }
 
-  private focusElement(): void {
+  private focusElement(): boolean {
+    if (!this.canFocus()) return false;
     this.element.focus();
-    if (document.activeElement !== this.element) {
-      throw new Error('The browser did not focus the text field.');
-    }
+    return document.activeElement === this.element;
   }
 }
 

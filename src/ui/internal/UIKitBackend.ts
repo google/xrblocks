@@ -274,6 +274,10 @@ class UIKitMount implements UIMount {
     this.object.clear();
   }
 
+  invalidateHitMappings(): void {
+    this.hitMappingsChanged = true;
+  }
+
   setActive(active: boolean): void {
     this.binding?.setActive(active);
   }

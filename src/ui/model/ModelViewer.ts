@@ -37,6 +37,17 @@ const ROTATION_PROXY_MAX_PADDING = 0.05;
 
 type LoadedSplatContent = SplatMesh | RadixSplatObject;
 
+type ModelContentState =
+  | {readonly kind: 'empty'}
+  | {readonly kind: 'loading'; readonly generation: number}
+  | {
+      readonly kind: 'loaded';
+      readonly contentRoot: THREE.Object3D;
+      readonly gltf?: GLTF;
+      readonly splatObject?: LoadedSplatContent;
+    }
+  | {readonly kind: 'disposed'};
+
 export type ModelViewerOrigin = 'bottom-center' | 'center' | 'source';
 
 export interface ModelSource {
@@ -133,9 +144,7 @@ export class ModelViewer extends Script {
 
   private timer?: THREE.Timer;
   private animationMixer?: THREE.AnimationMixer;
-  private gltf?: GLTF;
-  private splatObject?: LoadedSplatContent;
-  private contentRoot?: THREE.Object3D;
+  private contentState: ModelContentState = {kind: 'empty'};
   private depth?: Depth;
   private interaction?: Interaction;
   private scene?: THREE.Scene;
@@ -144,7 +153,6 @@ export class ModelViewer extends Script {
   private platform?: ModelViewerPlatform;
   private rotationHitSurface?: RotationHitSurface;
   private loadGeneration = 0;
-  private acceptingLoads = true;
 
   constructor({
     origin = 'bottom-center',
@@ -197,12 +205,13 @@ export class ModelViewer extends Script {
     registry: Registry;
     timer: THREE.Timer;
   }): Promise<void> {
+    if (this.contentState.kind === 'disposed') return;
     this.clearHitRegistrations();
     if (this.depth && this.depth !== depth) {
       this.unregisterOcclusionShaders(this.depth);
     }
 
-    this.acceptingLoads = true;
+    const generation = this.loadGeneration;
     this.depth = depth;
     this.interaction = interaction;
     this.scene = scene;
@@ -213,7 +222,14 @@ export class ModelViewer extends Script {
     for (const shader of this.occludableShaders) {
       depth.occludableShaders.add(shader);
     }
-    if (this.splatObject) await this.registerSplatRendererIfNeeded();
+    if (this.contentState.kind === 'loaded' && this.contentState.splatObject) {
+      await this.registerSplatRendererIfNeeded(
+        this.contentState.splatObject,
+        generation
+      );
+      if (!this.isModelLoadCurrent(generation)) return;
+    }
+    if (!this.isModelLoadCurrent(generation)) return;
     this.syncInteractionSurfaces();
   }
 
@@ -245,7 +261,7 @@ export class ModelViewer extends Script {
     this.beginModelLoad();
     const bounds = getGroupBoundingBox([content]);
     alignOrigin(content, bounds, this.origin);
-    this.contentRoot = content;
+    this.contentState = {kind: 'loaded', contentRoot: content};
     this.boundingBox.copy(bounds);
     this.visualRoot.add(content);
     this.finishModelLoad();
@@ -281,9 +297,9 @@ export class ModelViewer extends Script {
   }
 
   override dispose(): void {
-    this.acceptingLoads = false;
     this.loadGeneration++;
     this.releaseLoadedModel();
+    this.contentState = {kind: 'disposed'};
     this.hoveringControllers.clear();
     this.depth = undefined;
     this.interaction = undefined;
@@ -298,11 +314,19 @@ export class ModelViewer extends Script {
     source: ModelSource,
     generation: number
   ): Promise<void> {
-    const gltf = await this.loader.loadGLTF({
-      path: source.path,
-      url: source.url,
-      renderer: this.renderer,
-    });
+    let gltf: GLTF;
+    try {
+      gltf = await this.loader.loadGLTF({
+        path: source.path,
+        url: source.url,
+        renderer: this.renderer,
+      });
+    } catch (error) {
+      if (this.isModelLoadCurrent(generation)) {
+        this.contentState = {kind: 'empty'};
+      }
+      throw error;
+    }
     if (!this.isModelLoadCurrent(generation)) {
       disposeObjectTree(gltf.scene);
       throw this.staleModelLoadError();
@@ -312,8 +336,7 @@ export class ModelViewer extends Script {
     const bounds = getGroupBoundingBox([gltf.scene]);
     alignOrigin(gltf.scene, bounds, this.origin);
 
-    this.gltf = gltf;
-    this.contentRoot = gltf.scene;
+    this.contentState = {kind: 'loaded', contentRoot: gltf.scene, gltf};
     this.boundingBox.copy(bounds);
     this.visualRoot.add(gltf.scene);
     this.setupAnimations(gltf);
@@ -324,10 +347,18 @@ export class ModelViewer extends Script {
     source: ModelSource,
     generation: number
   ): Promise<void> {
-    const splatObject = await this.loader.loadSplat({
-      url: source.url,
-      renderer: this.renderer,
-    });
+    let splatObject: Awaited<ReturnType<ModelLoader['loadSplat']>>;
+    try {
+      splatObject = await this.loader.loadSplat({
+        url: source.url,
+        renderer: this.renderer,
+      });
+    } catch (error) {
+      if (this.isModelLoadCurrent(generation)) {
+        this.contentState = {kind: 'empty'};
+      }
+      throw error;
+    }
     if (!this.isModelLoadCurrent(generation)) {
       splatObject.dispose();
       throw this.staleModelLoadError();
@@ -346,12 +377,28 @@ export class ModelViewer extends Script {
     }
     alignOrigin(root, bounds, this.origin);
 
-    this.splatObject = splatObject;
-    this.contentRoot = root;
+    try {
+      await this.registerSplatRendererIfNeeded(splatObject, generation);
+    } catch (error) {
+      splatObject.dispose();
+      root.clear();
+      if (this.isModelLoadCurrent(generation)) {
+        this.contentState = {kind: 'empty'};
+      }
+      throw error;
+    }
+    if (!this.isModelLoadCurrent(generation)) {
+      splatObject.dispose();
+      root.clear();
+      throw this.staleModelLoadError();
+    }
+
+    this.contentState = {kind: 'loaded', contentRoot: root, splatObject};
     this.boundingBox.copy(bounds);
     this.visualRoot.add(root);
-    await this.registerSplatRendererIfNeeded(generation);
-    this.assertModelLoadCurrent(generation);
+    if (splatObject instanceof RadixSplatObject) {
+      this.registry?.get(RadixSplatManager)?.sync();
+    }
     this.finishModelLoad();
   }
 
@@ -373,7 +420,7 @@ export class ModelViewer extends Script {
     this.clearHitRegistrations();
     this.replaceRotationHitSurface();
     this.replacePlatform();
-    if (!this.contentRoot) return;
+    if (this.contentState.kind !== 'loaded') return;
 
     const config = normalizeManipulationConfig(this.xb?.manipulation);
 
@@ -438,10 +485,12 @@ export class ModelViewer extends Script {
   }
 
   private applyShadows(): void {
-    this.contentRoot?.traverse((object) => {
-      object.castShadow = this.castShadow;
-      object.receiveShadow = this.receiveShadow;
-    });
+    if (this.contentState.kind === 'loaded') {
+      this.contentState.contentRoot.traverse((object) => {
+        object.castShadow = this.castShadow;
+        object.receiveShadow = this.receiveShadow;
+      });
+    }
     if (this.platform) {
       this.platform.castShadow = false;
       this.platform.receiveShadow = false;
@@ -449,9 +498,9 @@ export class ModelViewer extends Script {
   }
 
   private applyOcclusion(): void {
-    if (!this.gltf) return;
+    if (this.contentState.kind !== 'loaded' || !this.contentState.gltf) return;
 
-    this.gltf.scene.traverse((object) => {
+    this.contentState.gltf.scene.traverse((object) => {
       const mesh = object as THREE.Mesh;
       if (!mesh.isMesh) return;
       mesh.layers.enable(OCCLUDABLE_ITEMS_LAYER);
@@ -493,14 +542,15 @@ export class ModelViewer extends Script {
    * shared `SparkRenderer` (`@sparkjsdev/spark` on classic `THREE.WebGLRenderer`).
    */
   private async registerSplatRendererIfNeeded(
-    generation = this.loadGeneration
+    splatObject: LoadedSplatContent,
+    generation: number
   ): Promise<void> {
-    if (!this.splatObject || !this.scene || !this.registry) {
+    if (!this.scene || !this.registry) {
       return;
     }
 
-    if (this.splatObject instanceof RadixSplatObject) {
-      await this.registry.get(RadixSplatManager)?.register(this.splatObject);
+    if (splatObject instanceof RadixSplatObject) {
+      await this.registry.get(RadixSplatManager)?.register(splatObject);
       return;
     }
 
@@ -516,20 +566,20 @@ export class ModelViewer extends Script {
   }
 
   private beginModelLoad(): number {
-    if (!this.acceptingLoads) {
+    if (this.contentState.kind === 'disposed') {
       throw new Error('ModelViewer cannot load content after disposal.');
     }
     const generation = ++this.loadGeneration;
     this.releaseLoadedModel();
+    this.contentState = {kind: 'loading', generation};
     return generation;
   }
 
   private isModelLoadCurrent(generation: number): boolean {
-    return this.acceptingLoads && generation === this.loadGeneration;
-  }
-
-  private assertModelLoadCurrent(generation: number): void {
-    if (!this.isModelLoadCurrent(generation)) throw this.staleModelLoadError();
+    return (
+      this.contentState.kind !== 'disposed' &&
+      generation === this.loadGeneration
+    );
   }
 
   private staleModelLoadError(): Error {
@@ -543,25 +593,27 @@ export class ModelViewer extends Script {
     this.unregisterOcclusionShaders();
     this.occludableShaders.clear();
 
+    const loaded =
+      this.contentState.kind === 'loaded' ? this.contentState : undefined;
     this.animationMixer?.stopAllAction();
-    if (this.animationMixer && this.gltf) {
-      this.animationMixer.uncacheRoot(this.gltf.scene);
+    if (this.animationMixer && loaded?.gltf) {
+      this.animationMixer.uncacheRoot(loaded.gltf.scene);
     }
     this.animationMixer = undefined;
     this.animationActions.length = 0;
 
-    if (this.gltf) {
-      this.gltf.scene.removeFromParent();
-      disposeObjectTree(this.gltf.scene);
-      this.gltf = undefined;
+    if (loaded?.gltf) {
+      loaded.gltf.scene.removeFromParent();
+      disposeObjectTree(loaded.gltf.scene);
     }
-    if (this.splatObject) {
-      this.splatObject.removeFromParent();
-      this.splatObject.dispose();
-      this.splatObject = undefined;
+    if (loaded?.splatObject) {
+      loaded.splatObject.removeFromParent();
+      loaded.splatObject.dispose();
     }
-    this.contentRoot?.removeFromParent();
-    this.contentRoot = undefined;
+    loaded?.contentRoot.removeFromParent();
+    if (this.contentState.kind !== 'disposed') {
+      this.contentState = {kind: 'empty'};
+    }
     this.boundingBox.makeEmpty();
   }
 }
