@@ -77,6 +77,26 @@ export type CoreLifecycleState =
   | 'disposing'
   | 'disposed';
 
+export type CorePresentationMode =
+  | 'idle'
+  | 'starting-xr'
+  | 'xr-active'
+  | 'starting-simulator'
+  | 'simulator-active';
+
+type CorePresentationState =
+  | {kind: 'idle'}
+  | {kind: 'starting-xr'; generation: number; session: XRSession}
+  | {kind: 'xr-active'; generation: number; session: XRSession}
+  | {
+      kind: 'starting-simulator';
+      generation: number;
+      promise: Promise<Simulator>;
+    }
+  | {kind: 'simulator-active'; simulator?: Simulator};
+
+type CoreClockState = 'running' | 'paused' | 'stepping';
+
 type SimulatorModule = typeof import('../simulator/Simulator.js');
 type SimulatorLoader = () => Promise<SimulatorModule>;
 const EPSILON = 1e-9;
@@ -173,10 +193,35 @@ export class Core {
   private additiveDisplaySimulation?: AdditiveDisplaySimulation;
   private shouldAutostartSimulator = false;
   private hasWarnedAboutInvalidFoveationLevel = false;
+  private disposedBuiltInScripts = new WeakSet<Script>();
+
+  private presentationState: CorePresentationState = {kind: 'idle'};
+  private xrSessionGeneration = 0;
+  private simulatorStartGeneration = 0;
+
+  /** Current presentation mode of Core (mutually exclusive XR vs simulator). */
+  get presentationMode(): CorePresentationMode {
+    return this.presentationState.kind;
+  }
 
   /** Whether the XR simulator is currently active. */
-  simulatorRunning = false;
-  private startingSimulator?: Promise<Simulator>;
+  get simulatorRunning(): boolean {
+    return this.presentationState.kind === 'simulator-active';
+  }
+
+  set simulatorRunning(running: boolean) {
+    if (running) {
+      if (this.presentationState.kind === 'idle') {
+        this.presentationState = {
+          kind: 'simulator-active',
+          simulator: this.simulator,
+        };
+      }
+    } else if (this.presentationState.kind === 'simulator-active') {
+      this.presentationState = {kind: 'idle'};
+    }
+  }
+
   private onBeforeWebXRSessionStart = (event: {session: XRSession}) => {
     if (this.options?.framebufferScaleFactor === 'native') {
       const gpuBindingCtor = (
@@ -207,12 +252,14 @@ export class Core {
   };
   private onWebXRUnsupported = () => {
     if (!this.options.enableSimulator) return;
-    this.xrButton?.domElement.remove();
+    const button = this.xrButton;
+    this.xrButton = undefined;
+    button?.dispose();
     this.shouldAutostartSimulator = true;
   };
 
-  private _isPaused = false;
-  private isSteppingFrame = false;
+  private clockState: CoreClockState = 'running';
+  private needsTimerResync = true;
   private manualStepTime = 0;
   private _renderer?: SupportedRenderer;
   options!: Options;
@@ -262,7 +309,7 @@ export class Core {
   }
 
   get isPaused() {
-    return this._isPaused;
+    return this.clockState === 'paused';
   }
 
   get elapsedTime() {
@@ -279,24 +326,39 @@ export class Core {
     return this.lifecycleState;
   }
 
+  private syncTimerWithoutDelta(timestampMs: number) {
+    const savedTimescale = this.timer.getTimescale();
+    this.timer.setTimescale(0);
+    this.timer.update(timestampMs);
+    this.timer.setTimescale(savedTimescale);
+  }
+
   pause() {
-    this._isPaused = true;
+    if (this.clockState === 'paused') return;
+    this.clockState = 'paused';
     this.simulationTimer.pause();
   }
 
   resume() {
-    this._isPaused = false;
+    if (this.clockState !== 'paused') return;
+    this.clockState = 'running';
+    this.needsTimerResync = true;
   }
 
   stepFrame(dtMs = 16.67) {
-    if (this.isSteppingFrame) {
+    if (this.clockState === 'stepping') {
       throw new Error(
         'Core.stepFrame() cannot be called while already stepping.'
       );
     }
 
-    this.isSteppingFrame = true;
+    const previousClockState = this.clockState;
+    this.clockState = 'stepping';
     try {
+      if (this.needsTimerResync) {
+        this.syncTimerWithoutDelta(this.manualStepTime);
+        this.needsTimerResync = false;
+      }
       const scaledDtMs = dtMs * this.timer.getTimescale();
       this.simulationTimer.step(dtMs, this.timer.getTimescale());
       this.manualStepTime += dtMs;
@@ -313,7 +375,10 @@ export class Core {
         }
       }
     } finally {
-      this.isSteppingFrame = false;
+      this.clockState = previousClockState;
+      if (previousClockState === 'running') {
+        this.needsTimerResync = true;
+      }
     }
   }
 
@@ -351,6 +416,7 @@ export class Core {
     this.scriptsManager.beforeDispose = (script) =>
       this.interaction.cancelObject(script, 'removed');
     this.scriptsManager.afterDispose = (script) => {
+      this.disposedBuiltInScripts.add(script);
       if (isUIElement(script)) this.uiRenderer.release(script);
     };
 
@@ -392,9 +458,13 @@ export class Core {
     let firstError: unknown;
     const cleanups: Array<() => void | Promise<void>> = [
       () => {
+        loadingSpinnerManager.hideSpinner();
+        this.xrSessionGeneration++;
         this._environmentBlendMode = undefined;
         this.additiveDisplaySimulation?.dispose();
         this.additiveDisplaySimulation = undefined;
+        this.xrReferenceSpaceCache.dispose();
+        this.timer.dispose();
       },
       () => {
         if (this.physicsInterval === undefined) return;
@@ -418,15 +488,45 @@ export class Core {
       },
       () => this.disposeWebXRSessionManager(),
       async () => {
-        try {
-          await this.startingSimulator;
-        } catch {
-          // Startup observes the disposing lifecycle and cleans up its runtime.
+        if (this.presentationState.kind === 'starting-simulator') {
+          try {
+            await this.presentationState.promise;
+          } catch {
+            // Startup observes the disposing lifecycle and cleans up its runtime.
+          }
         }
       },
       () => this.scriptsManager.dispose(),
       () => {
-        this.simulatorRunning = false;
+        this.presentationState = {kind: 'idle'};
+        this.simulator = undefined;
+      },
+      () => {
+        const transition = this.transition;
+        this.transition = undefined;
+        if (transition && !this.disposedBuiltInScripts.has(transition)) {
+          transition.dispose();
+        }
+      },
+      () => {
+        if (!this.disposedBuiltInScripts.has(this.sound)) {
+          this.sound.dispose();
+        }
+      },
+      () => {
+        if (!this.disposedBuiltInScripts.has(this.world)) {
+          this.world.dispose();
+        }
+      },
+      () => {
+        if (!this.disposedBuiltInScripts.has(this.context)) {
+          this.context.dispose();
+        }
+      },
+      () => {
+        if (!this.disposedBuiltInScripts.has(this.ai)) {
+          this.ai.dispose();
+        }
       },
       () => this.interaction.clear(),
       () => this.uiRenderer.dispose(),
@@ -475,6 +575,9 @@ export class Core {
     }
 
     this.lifecycleState = 'disposed';
+    if (Core.instance === this) {
+      Core.instance = undefined;
+    }
     if (firstError !== undefined) throw firstError;
   }
 
@@ -540,6 +643,7 @@ export class Core {
     try {
       await this.initialize(options);
     } catch (error) {
+      loadingSpinnerManager.hideSpinner();
       markDebugFailed(this, error);
       if (this.lifecycleState === 'initializing') {
         try {
@@ -738,29 +842,29 @@ export class Core {
       this.context.setDeviceCamera(this.deviceCamera);
     }
 
-    const webXRRequiredFeatures: string[] = options.webxrRequiredFeatures;
-    const webXROptionalFeatures: string[] = options.webxrOptionalFeatures;
+    const webXRRequiredFeatures: string[] = [...options.webxrRequiredFeatures];
+    const webXROptionalFeatures: string[] = [...options.webxrOptionalFeatures];
+    const addUnique = (features: string[], feature: string) => {
+      if (!features.includes(feature)) {
+        features.push(feature);
+      }
+    };
     // The space the scene is drawn in has to be granted, and an app that sets
     // webxrOptionalFeatures itself would otherwise drop it and fail to start.
-    if (!webXROptionalFeatures.includes(options.referenceSpaceType)) {
-      webXROptionalFeatures.push(options.referenceSpaceType);
-    }
-    if (
-      isWebGPUBackendActive(this.renderer) &&
-      !webXROptionalFeatures.includes('webgpu')
-    ) {
-      webXROptionalFeatures.push('webgpu');
+    addUnique(webXROptionalFeatures, options.referenceSpaceType);
+    if (isWebGPUBackendActive(this.renderer)) {
+      addUnique(webXROptionalFeatures, 'webgpu');
     }
     // Use camera-access when the browser supports it.
     if (options.deviceCamera?.enabled) {
-      webXROptionalFeatures.push('camera-access');
+      addUnique(webXROptionalFeatures, 'camera-access');
     }
     this.webXRSettings.requiredFeatures = webXRRequiredFeatures;
     this.webXRSettings.optionalFeatures = webXROptionalFeatures;
     // Sets up depth.
     if (options.depth.enabled) {
-      webXRRequiredFeatures.push('depth-sensing');
-      webXRRequiredFeatures.push('local-floor');
+      addUnique(webXRRequiredFeatures, 'depth-sensing');
+      addUnique(webXRRequiredFeatures, 'local-floor');
       this.webXRSettings.depthSensing = {
         usagePreference: options.depth.usagePreference,
         dataFormatPreference: options.depth.dataFormatPreference,
@@ -784,7 +888,7 @@ export class Core {
       }
     }
     if (options.hands.enabled) {
-      webXROptionalFeatures.push('hand-tracking');
+      addUnique(webXROptionalFeatures, 'hand-tracking');
       this.user.hands = new Hands(this.input.hands);
       if (options.gestures.enabled) {
         this.poseEstimation = options.gestures.poseEstimator;
@@ -798,24 +902,24 @@ export class Core {
     // browsers lacking one of them still enter the immersive session instead
     // of rejecting it outright; the subsystems no-op when the data is absent.
     if (options.world.planes.enabled) {
-      webXROptionalFeatures.push('plane-detection');
+      addUnique(webXROptionalFeatures, 'plane-detection');
     }
     if (options.world.meshes.enabled) {
-      webXROptionalFeatures.push('mesh-detection');
+      addUnique(webXROptionalFeatures, 'mesh-detection');
     }
     // Composition layers are optional too: without the feature the layer
     // classes simply never appear and each layer falls back to being drawn
     // into the scene.
     if (options.layers.enabled) {
-      webXROptionalFeatures.push('layers');
+      addUnique(webXROptionalFeatures, 'layers');
     }
     if (options.world.anchors.enabled) {
-      webXROptionalFeatures.push('anchors');
+      addUnique(webXROptionalFeatures, 'anchors');
     }
 
     // Sets up lighting.
     if (options.lighting.enabled) {
-      webXROptionalFeatures.push('light-estimation');
+      addUnique(webXROptionalFeatures, 'light-estimation');
       this.lighting = new Lighting();
       this.lighting.init(
         options.lighting,
@@ -848,6 +952,9 @@ export class Core {
         this.webXRSettings,
         options.xrSessionMode,
         options.fallbackToVR
+      );
+      this.webXRSessionManager.setSessionAcceptanceGate(
+        () => this.isLifecycleActive() && this.presentationState.kind === 'idle'
       );
       this.registry.register(this.webXRSessionManager, WebXRSessionManager);
       this.webXRSessionManager.addEventListener(
@@ -957,17 +1064,27 @@ export class Core {
    * @param frame - The WebXR frame object, if in an XR session.
    */
   private update = (time: number, frame: XRFrame) => {
-    if (this._isPaused && !this.isSteppingFrame) {
+    if (this.clockState === 'paused') {
       return;
     }
 
     this.manualStepTime = Math.max(this.manualStepTime, time);
-    if (!this.isSteppingFrame) {
+    if (this.clockState !== 'stepping') {
       this.simulationTimer.update(time, this.timer.getTimescale());
+      if (this.needsTimerResync) {
+        this.syncTimerWithoutDelta(time);
+        this.needsTimerResync = false;
+      } else {
+        this.timer.update(time);
+      }
+    } else {
+      this.timer.update(time);
     }
-    this.timer.update(time);
     const deltaSeconds = this.timer.getDelta();
-    if (this.simulatorRunning) {
+    if (
+      this.presentationState.kind === 'simulator-active' &&
+      !this.renderer.xr.isPresenting
+    ) {
       this.simulator?.simulatorUpdate();
     }
     this.depth.update(frame);
@@ -1030,7 +1147,7 @@ export class Core {
    * corresponding physics update on all active scripts.
    */
   private physicsStep = () => {
-    if (this._isPaused && !this.isSteppingFrame) {
+    if (this.clockState === 'paused') {
       return;
     }
 
@@ -1054,6 +1171,18 @@ export class Core {
    */
   private async onXRSessionStarted(session: XRSession) {
     if (!this.isLifecycleActive()) return;
+    if (
+      this.presentationState.kind === 'starting-simulator' ||
+      this.presentationState.kind === 'simulator-active'
+    ) {
+      console.warn(
+        'Ignoring XR session start because the simulator is active or starting.'
+      );
+      return;
+    }
+
+    const generation = ++this.xrSessionGeneration;
+    this.presentationState = {kind: 'starting-xr', generation, session};
     this._environmentBlendMode = session?.environmentBlendMode;
     if (session) {
       this.applyXRSessionRenderingOptions(session);
@@ -1069,8 +1198,25 @@ export class Core {
     }
     if (this.options.deviceCamera?.enabled) {
       await this.deviceCamera!.init();
-      if (!this.isLifecycleActive()) return;
+      if (
+        !this.isLifecycleActive() ||
+        this.presentationState.kind !== 'starting-xr' ||
+        this.presentationState.generation !== generation
+      ) {
+        this.deviceCamera?.onXRSessionEnded();
+        return;
+      }
     }
+
+    if (
+      !this.isLifecycleActive() ||
+      this.presentationState.kind !== 'starting-xr' ||
+      this.presentationState.generation !== generation
+    ) {
+      return;
+    }
+
+    this.presentationState = {kind: 'xr-active', generation, session};
     this.scriptsManager.onXRSessionStarted(session);
     if (session) {
       this.additiveDisplaySimulation?.onXRSessionStarted(session);
@@ -1118,15 +1264,58 @@ export class Core {
     }
   }
 
+  private hasActiveOrPendingXRSession(): boolean {
+    if (
+      this.presentationState.kind === 'starting-xr' ||
+      this.presentationState.kind === 'xr-active'
+    ) {
+      return true;
+    }
+    const xrState = this.webXRSessionManager?.state;
+    if (
+      xrState === 'requesting' ||
+      xrState === 'attaching' ||
+      xrState === 'active' ||
+      xrState === 'ending'
+    ) {
+      return true;
+    }
+    return this.isRendererPresenting();
+  }
+
+  private isRendererPresenting(): boolean {
+    return this._renderer?.xr.isPresenting === true;
+  }
+
   startSimulator = async (): Promise<Simulator> => {
     this.assertLifecycleActive('start the simulator');
-    if (this.simulatorRunning && this.simulator) return this.simulator;
-    if (this.startingSimulator) return this.startingSimulator;
+    if (this.presentationState.kind === 'simulator-active' && this.simulator) {
+      return this.simulator;
+    }
+    if (this.presentationState.kind === 'starting-simulator') {
+      return this.presentationState.promise;
+    }
+    if (this.hasActiveOrPendingXRSession()) {
+      throw new Error(
+        'Cannot start the simulator while a WebXR session is starting or active.'
+      );
+    }
 
     this.xrButton?.setSimulatorStarting(true);
-    this.startingSimulator = (async () => {
+    const startGeneration = ++this.simulatorStartGeneration;
+    const isCurrentSimulatorStart = () =>
+      this.presentationState.kind === 'starting-simulator' &&
+      this.presentationState.generation === startGeneration &&
+      !this.isRendererPresenting();
+
+    const startupPromise: Promise<Simulator> = (async () => {
       const {Simulator} = await this.simulatorLoader();
       this.assertLifecycleActive('load the simulator runtime');
+      if (!isCurrentSimulatorStart()) {
+        throw new Error(
+          'Simulator startup aborted because presentation mode changed.'
+        );
+      }
       const simulator = new Simulator(
         this.renderSceneCallback,
         this.renderer as WebGLOrWebGPURenderer
@@ -1138,9 +1327,14 @@ export class Core {
         this.xrSystemsGroup.add(simulator);
         await this.scriptsManager.initScript(simulator);
         this.assertLifecycleActive('finish simulator startup');
+        if (!isCurrentSimulatorStart()) {
+          throw new Error(
+            'Simulator startup aborted because presentation mode changed.'
+          );
+        }
         this.simulator = simulator;
         this.registry.register(simulator);
-        this.onSimulatorStarted();
+        this.onSimulatorStarted(simulator);
         this.xrButton?.dispose();
         this.xrButton = undefined;
         return simulator;
@@ -1158,10 +1352,23 @@ export class Core {
       }
     })();
 
+    this.presentationState = {
+      kind: 'starting-simulator',
+      generation: startGeneration,
+      promise: startupPromise,
+    };
+
     try {
-      return await this.startingSimulator;
+      return await startupPromise;
+    } catch (error) {
+      if (
+        this.presentationState.kind === 'starting-simulator' &&
+        this.presentationState.generation === startGeneration
+      ) {
+        this.presentationState = {kind: 'idle'};
+      }
+      throw error;
     } finally {
-      this.startingSimulator = undefined;
       this.xrButton?.setSimulatorStarting(false);
     }
   };
@@ -1171,11 +1378,27 @@ export class Core {
    * scripts.
    */
   private onXRSessionEnded = () => {
+    const previousState = this.presentationState;
+    const wasXRActive = previousState.kind === 'xr-active';
+    const endedSession =
+      previousState.kind === 'starting-xr' || previousState.kind === 'xr-active'
+        ? previousState.session
+        : undefined;
+    if (
+      previousState.kind === 'starting-xr' ||
+      previousState.kind === 'xr-active'
+    ) {
+      this.xrSessionGeneration++;
+      this.presentationState = {kind: 'idle'};
+    }
+    this.xrReferenceSpaceCache.onXRSessionEnd(endedSession);
     this.additiveDisplaySimulation?.onXRSessionEnded();
     this._environmentBlendMode = undefined;
     if (!this.isLifecycleActive()) return;
     this.deviceCamera?.onXRSessionEnded();
-    this.scriptsManager.onXRSessionEnded();
+    if (wasXRActive) {
+      this.scriptsManager.onXRSessionEnded();
+    }
   };
 
   private isLifecycleActive(): boolean {
@@ -1203,8 +1426,8 @@ export class Core {
    * Lifecycle callback executed when the desktop simulator starts. Notifies
    * all active scripts.
    */
-  private onSimulatorStarted() {
-    this.simulatorRunning = true;
+  private onSimulatorStarted(simulator: Simulator) {
+    this.presentationState = {kind: 'simulator-active', simulator};
     this.scriptsManager.onSimulatorStarted();
     if (this.lighting) {
       this.lighting.simulatorRunning = true;
@@ -1222,7 +1445,11 @@ export class Core {
   };
 
   private renderSimulatorAndScene() {
-    if (this.simulatorRunning && this.simulator) {
+    if (
+      this.presentationState.kind === 'simulator-active' &&
+      this.simulator &&
+      !this.renderer.xr.isPresenting
+    ) {
       this.simulator.renderFrame();
     } else {
       this.renderScene();
@@ -1230,7 +1457,13 @@ export class Core {
   }
 
   private getFrameCamera(): THREE.Camera {
-    if (!this.simulatorRunning || !this.simulator) return this.camera;
+    if (
+      this.presentationState.kind !== 'simulator-active' ||
+      !this.simulator ||
+      this.renderer.xr.isPresenting
+    ) {
+      return this.camera;
+    }
     return this.simulator.getRenderCamera() ?? this.camera;
   }
 

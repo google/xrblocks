@@ -111,9 +111,10 @@ it.each(['request', 'setup'] as const)(
         requested.resolve(nativeSession);
         await vi.waitFor(() => expect(setSession).toHaveBeenCalledOnce());
       }
-      await manager.dispose();
+      const disposal = manager.dispose();
       requested.resolve(nativeSession);
       setup.resolve();
+      await disposal;
       await vi.waitFor(() => expect(nativeSession.end).toHaveBeenCalledOnce());
       expect(manager.currentSession).toBeUndefined();
       expect(() => manager!.startSession()).toThrow(/disposed/);
