@@ -4,12 +4,62 @@ export type TimedMotionTick = (
   durationMs: number
 ) => void;
 
-function nextAnimationFrame() {
-  return new Promise<void>((resolve) => {
+export class EmbodiedControlAbortedError extends Error {
+  constructor(message = 'EmbodiedControl step was cancelled.') {
+    super(message);
+    this.name = 'EmbodiedControlAbortedError';
+  }
+}
+
+function throwIfAborted(signal?: AbortSignal) {
+  if (!signal?.aborted) return;
+  const reason = signal.reason;
+  if (reason instanceof Error) throw reason;
+  throw new EmbodiedControlAbortedError(
+    typeof reason === 'string' ? reason : undefined
+  );
+}
+
+function nextAnimationFrame(signal?: AbortSignal) {
+  throwIfAborted(signal);
+  return new Promise<void>((resolve, reject) => {
+    let settled = false;
+    let rafId: number | undefined;
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort);
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      if (rafId !== undefined && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      }
+      if (timeoutId !== undefined) {
+        clearTimeout(timeoutId);
+      }
+      cleanup();
+      try {
+        throwIfAborted(signal);
+      } catch (error) {
+        reject(error);
+      }
+    };
+
+    const onFrame = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve();
+    };
+
+    signal?.addEventListener('abort', onAbort, {once: true});
     if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => resolve());
+      rafId = requestAnimationFrame(onFrame);
     } else {
-      setTimeout(resolve, 0);
+      timeoutId = setTimeout(onFrame, 0);
     }
   });
 }
@@ -19,13 +69,17 @@ export async function runTimedMotion(options: {
   tickMs: number;
   realTime: boolean;
   applyTick: TimedMotionTick;
+  signal?: AbortSignal;
 }) {
-  const {requestedDurationMs, tickMs, realTime, applyTick} = options;
+  const {requestedDurationMs, tickMs, realTime, applyTick, signal} = options;
   const durationMs = requestedDurationMs;
   let elapsedMs = 0;
 
+  throwIfAborted(signal);
+
   const advanceTo = (targetElapsedMs: number) => {
     while (elapsedMs < targetElapsedMs) {
+      throwIfAborted(signal);
       const currentTickMs = Math.min(
         tickMs,
         targetElapsedMs - elapsedMs,
@@ -43,7 +97,8 @@ export async function runTimedMotion(options: {
 
   const startedAt = performance.now();
   while (elapsedMs < durationMs) {
-    await nextAnimationFrame();
+    await nextAnimationFrame(signal);
+    throwIfAborted(signal);
     const targetElapsedMs = Math.min(
       durationMs,
       Math.max(0, performance.now() - startedAt)

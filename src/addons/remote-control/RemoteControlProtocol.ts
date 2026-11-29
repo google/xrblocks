@@ -62,16 +62,22 @@ export type RemoteControlSimulatorReadyMessage = {
   type: 'simulatorReady';
 };
 
+export type RemoteControlSimulatorDisconnectedMessage = {
+  type: 'simulatorDisconnected';
+};
+
 export type RemoteControlIncomingMessage =
   | RemoteControlHelloMessage
   | RemoteControlRequest
   | RemoteControlResponse
-  | RemoteControlSimulatorReadyMessage;
+  | RemoteControlSimulatorReadyMessage
+  | RemoteControlSimulatorDisconnectedMessage;
 
 export type RemoteControlOutgoingMessage =
   | RemoteControlHelloMessage
   | RemoteControlResponse
-  | RemoteControlSimulatorReadyMessage;
+  | RemoteControlSimulatorReadyMessage
+  | RemoteControlSimulatorDisconnectedMessage;
 
 export function createHello(
   role: RemoteControlRole = 'simulator',

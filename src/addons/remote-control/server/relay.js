@@ -125,11 +125,12 @@ export function createRelayServer({
       }
 
       if (msg.type === 'response') {
+        if (ws.role !== 'simulator') return;
         const session = getSession(ws.sessionId);
-        const client = session.pending.get(msg.id);
-        if (client) {
+        const pendingEntry = session.pending.get(msg.id);
+        if (pendingEntry && pendingEntry.simulator === ws) {
           session.pending.delete(msg.id);
-          send(client, msg);
+          send(pendingEntry.client, msg);
         }
         return;
       }
@@ -151,27 +152,35 @@ export function createRelayServer({
           });
           return;
         }
-        if (typeof msg.id === 'string') session.pending.set(msg.id, ws);
+        if (typeof msg.id === 'string') {
+          session.pending.set(msg.id, {
+            client: ws,
+            simulator: session.simulator,
+          });
+        }
         send(session.simulator, msg);
       }
     });
 
     ws.on('close', () => {
       const session = getSession(ws.sessionId);
-      if (ws.role === 'simulator' && session.simulator === ws) {
-        session.simulator = null;
+      if (ws.role === 'simulator') {
         rejectPending(
           session,
           'simulator_disconnected',
-          'Simulator disconnected before responding.'
+          'Simulator disconnected before responding.',
+          ws
         );
-        for (const client of session.clients) {
-          send(client, {type: 'simulatorDisconnected'});
+        if (session.simulator === ws) {
+          session.simulator = null;
+          for (const client of session.clients) {
+            send(client, {type: 'simulatorDisconnected'});
+          }
         }
       } else if (ws.role === 'client') {
         session.clients.delete(ws);
-        for (const [id, client] of session.pending) {
-          if (client === ws) session.pending.delete(id);
+        for (const [id, entry] of session.pending) {
+          if (entry.client === ws) session.pending.delete(id);
         }
       }
       deleteSessionIfEmpty(ws.sessionId);
@@ -199,22 +208,49 @@ export function createRelayServer({
   heartbeatInterval.unref();
 
   function handleHello(ws, msg) {
-    const previousSession = getSession(ws.sessionId);
-    if (ws.role === 'client') {
-      previousSession.clients.delete(ws);
-    }
-    if (ws.role === 'simulator' && previousSession.simulator === ws) {
-      previousSession.simulator = null;
-    }
-    deleteSessionIfEmpty(ws.sessionId);
+    if (msg.role !== 'simulator' && msg.role !== 'client') return;
 
-    ws.sessionId = normalizeSessionId(msg.sessionId);
+    const nextSessionId = normalizeSessionId(msg.sessionId);
+    const sameRegistration =
+      ws.role === msg.role && ws.sessionId === nextSessionId;
+
+    if (!sameRegistration) {
+      const previousSession = getSession(ws.sessionId);
+      if (ws.role === 'client') {
+        previousSession.clients.delete(ws);
+        for (const [id, entry] of previousSession.pending) {
+          if (entry.client === ws) previousSession.pending.delete(id);
+        }
+      }
+      if (ws.role === 'simulator' && previousSession.simulator === ws) {
+        previousSession.simulator = null;
+        rejectPending(
+          previousSession,
+          'simulator_disconnected',
+          'Simulator disconnected before responding.',
+          ws
+        );
+        for (const client of previousSession.clients) {
+          send(client, {type: 'simulatorDisconnected'});
+        }
+      }
+      deleteSessionIfEmpty(ws.sessionId);
+    }
+
+    ws.sessionId = nextSessionId;
     const session = getSession(ws.sessionId);
 
     if (msg.role === 'simulator') {
-      if (session.simulator && session.simulator !== ws) {
+      const previousSimulator = session.simulator;
+      if (previousSimulator && previousSimulator !== ws) {
+        rejectPending(
+          session,
+          'simulator_replaced',
+          'Simulator was replaced before responding.',
+          previousSimulator
+        );
         try {
-          session.simulator.close(4000, 'Replaced by another simulator.');
+          previousSimulator.close(4000, 'Replaced by another simulator.');
         } catch {
           // ignore
         }
@@ -227,15 +263,13 @@ export function createRelayServer({
       return;
     }
 
-    if (msg.role === 'client') {
-      ws.role = 'client';
-      session.clients.add(ws);
-      if (
-        session.simulator &&
-        session.simulator.readyState === session.simulator.OPEN
-      ) {
-        send(ws, {type: 'simulatorReady'});
-      }
+    ws.role = 'client';
+    session.clients.add(ws);
+    if (
+      session.simulator &&
+      session.simulator.readyState === session.simulator.OPEN
+    ) {
+      send(ws, {type: 'simulatorReady'});
     }
   }
 
@@ -272,16 +306,17 @@ export function createRelayServer({
     }
   }
 
-  function rejectPending(session, code, message) {
-    for (const [id, client] of session.pending) {
-      send(client, {
+  function rejectPending(session, code, message, simulator = null) {
+    for (const [id, entry] of session.pending) {
+      if (simulator !== null && entry.simulator !== simulator) continue;
+      session.pending.delete(id);
+      send(entry.client, {
         type: 'response',
         id,
         ok: false,
         error: {code, message},
       });
     }
-    session.pending.clear();
   }
 
   return {

@@ -18,7 +18,11 @@ import {
   type HandControl,
   type LocomotionControl,
 } from './EmbodiedControlTypes';
-import {runTimedMotion, type TimedMotionTick} from './EmbodiedControlTiming';
+import {
+  EmbodiedControlAbortedError,
+  runTimedMotion,
+  type TimedMotionTick,
+} from './EmbodiedControlTiming';
 
 export type EmbodiedControlExecutorDependencies = {
   core: Core;
@@ -58,8 +62,34 @@ export class EmbodiedControlBusyError extends Error {
   }
 }
 
+export class EmbodiedControlDisposedError extends Error {
+  constructor() {
+    super('EmbodiedControl has been disposed.');
+    this.name = 'EmbodiedControlDisposedError';
+  }
+}
+
+type ActiveClickState = {
+  kind: 'clicking-pressing' | 'clicking-releasing';
+  generation: number;
+  controller: AbortController;
+  handIndex: number;
+  selected: boolean;
+  originalLerpSpeed: number;
+  lerpSpeedRestored: boolean;
+};
+
+type ExecutorState =
+  | {kind: 'idle'}
+  | {kind: 'running'; generation: number; controller: AbortController}
+  | ActiveClickState
+  | {kind: 'disposed'};
+
+export type EmbodiedControlExecutorState = ExecutorState['kind'];
+
 export class EmbodiedControlExecutor {
-  private activeStep = false;
+  private executorState: ExecutorState = {kind: 'idle'};
+  private generation = 0;
   private options: EmbodiedControlExecutorOptions;
 
   constructor(
@@ -76,13 +106,77 @@ export class EmbodiedControlExecutor {
     });
   }
 
+  get state(): EmbodiedControlExecutorState {
+    return this.executorState.kind;
+  }
+
   get busy() {
-    return this.activeStep;
+    return (
+      this.executorState.kind === 'running' ||
+      this.executorState.kind === 'clicking-pressing' ||
+      this.executorState.kind === 'clicking-releasing'
+    );
+  }
+
+  cancel(reason?: string) {
+    if (
+      this.executorState.kind === 'idle' ||
+      this.executorState.kind === 'disposed'
+    ) {
+      return;
+    }
+    const active = this.executorState;
+    if (
+      active.kind === 'clicking-pressing' ||
+      active.kind === 'clicking-releasing'
+    ) {
+      this.cleanupClickState(active);
+    }
+    active.controller.abort(new EmbodiedControlAbortedError(reason));
+  }
+
+  dispose() {
+    if (this.executorState.kind === 'disposed') return;
+    const previous = this.executorState;
+    this.executorState = {kind: 'disposed'};
+    if (previous.kind !== 'idle') {
+      if (
+        previous.kind === 'clicking-pressing' ||
+        previous.kind === 'clicking-releasing'
+      ) {
+        this.cleanupClickState(previous);
+      }
+      previous.controller.abort(
+        new EmbodiedControlAbortedError('EmbodiedControl was disposed.')
+      );
+    }
+  }
+
+  private assertIdle() {
+    if (this.executorState.kind === 'disposed') {
+      throw new EmbodiedControlDisposedError();
+    }
+    if (this.executorState.kind !== 'idle') {
+      throw new EmbodiedControlBusyError();
+    }
+  }
+
+  private cleanupClickState(clickState: ActiveClickState) {
+    if (clickState.selected) {
+      clickState.selected = false;
+      this.applyHandSelect(clickState.handIndex, false);
+    }
+    if (!clickState.lerpSpeedRestored) {
+      clickState.lerpSpeedRestored = true;
+      this.dependencies.simulator.hands.lerpSpeed =
+        clickState.originalLerpSpeed;
+    }
   }
 
   private async runTimedMotion(
     requestedDurationMs: number,
-    applyTick: TimedMotionTick
+    applyTick: TimedMotionTick,
+    signal?: AbortSignal
   ) {
     return runTimedMotion({
       requestedDurationMs: requirePositiveFinite(
@@ -92,13 +186,12 @@ export class EmbodiedControlExecutor {
       tickMs: this.options.tickMs,
       realTime: this.options.realTime,
       applyTick,
+      signal,
     });
   }
 
   applyControl(control: XRCompoundControl) {
-    if (this.activeStep) {
-      throw new EmbodiedControlBusyError();
-    }
+    this.assertIdle();
     this.validateControl(control);
     this.applyControlFraction(
       control,
@@ -108,29 +201,33 @@ export class EmbodiedControlExecutor {
   }
 
   async step(step: EmbodiedControlStep): Promise<void> {
-    if (this.activeStep) {
-      throw new EmbodiedControlBusyError();
-    }
     const control = step.control ?? {};
     this.validateControl(control);
-    this.activeStep = true;
+    return this.executeAction(async (signal) => {
+      await this.runStepInternal(control, step.durationMs, signal);
+    });
+  }
 
-    try {
-      const durationMs = step.durationMs ?? this.options.tickMs;
-      const initialCameraQuaternion =
-        this.dependencies.camera.quaternion.clone();
+  private async runStepInternal(
+    control: XRCompoundControl,
+    requestedDurationMs: number | undefined,
+    signal: AbortSignal
+  ): Promise<void> {
+    const durationMs = requestedDurationMs ?? this.options.tickMs;
+    const initialCameraQuaternion = this.dependencies.camera.quaternion.clone();
 
-      await this.runTimedMotion(durationMs, (_elapsed, currentTick, total) => {
+    await this.runTimedMotion(
+      durationMs,
+      (_elapsed, currentTick, total) => {
         this.applyControlFraction(
           control,
           currentTick / total,
           initialCameraQuaternion
         );
         this.dependencies.core.stepFrame(currentTick);
-      });
-    } finally {
-      this.activeStep = false;
-    }
+      },
+      signal
+    );
   }
 
   private applyControlFraction(
@@ -297,15 +394,23 @@ export class EmbodiedControlExecutor {
     }
   }
 
-  private async executeAction(actionFn: () => Promise<void>): Promise<void> {
-    if (this.activeStep) {
-      throw new EmbodiedControlBusyError();
-    }
-    this.activeStep = true;
+  private async executeAction(
+    actionFn: (signal: AbortSignal) => Promise<void>
+  ): Promise<void> {
+    this.assertIdle();
+    const generation = ++this.generation;
+    const controller = new AbortController();
+    this.executorState = {kind: 'running', generation, controller};
     try {
-      await actionFn();
+      await actionFn(controller.signal);
     } finally {
-      this.activeStep = false;
+      if (
+        this.executorState.kind !== 'disposed' &&
+        this.executorState.kind !== 'idle' &&
+        this.executorState.generation === generation
+      ) {
+        this.executorState = {kind: 'idle'};
+      }
     }
   }
 
@@ -392,7 +497,7 @@ export class EmbodiedControlExecutor {
     target: THREE.Object3D | THREE.Vector3 | [number, number, number],
     options: {velocity?: number} = {}
   ): Promise<void> {
-    return this.executeAction(async () => {
+    return this.executeAction(async (signal) => {
       const {velocity} = options;
       const {camera, core} = this.dependencies;
       const targetWorldPos = new THREE.Vector3();
@@ -417,11 +522,15 @@ export class EmbodiedControlExecutor {
       }
       const durationMs = (angle / velocity) * 1000;
 
-      await this.runTimedMotion(durationMs, (elapsed, currentTick, total) => {
-        const u = elapsed / total;
-        camera.quaternion.slerpQuaternions(Q_s, Q_t, u);
-        core.stepFrame(currentTick);
-      });
+      await this.runTimedMotion(
+        durationMs,
+        (elapsed, currentTick, total) => {
+          const u = elapsed / total;
+          camera.quaternion.slerpQuaternions(Q_s, Q_t, u);
+          core.stepFrame(currentTick);
+        },
+        signal
+      );
     });
   }
 
@@ -430,7 +539,7 @@ export class EmbodiedControlExecutor {
     target: THREE.Object3D | THREE.Vector3 | [number, number, number],
     options: {velocity?: number} = {}
   ): Promise<void> {
-    return this.executeAction(async () => {
+    return this.executeAction(async (signal) => {
       const {velocity} = options;
       const {camera, simulator, core} = this.dependencies;
       const controllerPos =
@@ -472,13 +581,17 @@ export class EmbodiedControlExecutor {
       }
       const durationMs = (angle / velocity) * 1000;
 
-      await this.runTimedMotion(durationMs, (elapsed, currentTick, total) => {
-        const u = elapsed / total;
-        simulator.simulatorControllerState.localControllerOrientations[
-          handIndex
-        ].slerpQuaternions(startQuat, targetQuat, u);
-        core.stepFrame(currentTick);
-      });
+      await this.runTimedMotion(
+        durationMs,
+        (elapsed, currentTick, total) => {
+          const u = elapsed / total;
+          simulator.simulatorControllerState.localControllerOrientations[
+            handIndex
+          ].slerpQuaternions(startQuat, targetQuat, u);
+          core.stepFrame(currentTick);
+        },
+        signal
+      );
     });
   }
 
@@ -490,7 +603,7 @@ export class EmbodiedControlExecutor {
       anchor?: 'index-tip' | 'palm-center';
     } = {}
   ): Promise<void> {
-    return this.executeAction(async () => {
+    return this.executeAction(async (signal) => {
       const {velocity, anchor = 'index-tip'} = options;
       const {camera, simulator, core} = this.dependencies;
       const targetWorldPos = new THREE.Vector3();
@@ -537,13 +650,17 @@ export class EmbodiedControlExecutor {
       }
       const durationMs = (distance / velocity) * 1000;
 
-      await this.runTimedMotion(durationMs, (elapsed, currentTick, total) => {
-        const u = elapsed / total;
-        simulator.simulatorControllerState.localControllerPositions[
-          handIndex
-        ].lerpVectors(startPos, targetCamSpace, u);
-        core.stepFrame(currentTick);
-      });
+      await this.runTimedMotion(
+        durationMs,
+        (elapsed, currentTick, total) => {
+          const u = elapsed / total;
+          simulator.simulatorControllerState.localControllerPositions[
+            handIndex
+          ].lerpVectors(startPos, targetCamSpace, u);
+          core.stepFrame(currentTick);
+        },
+        signal
+      );
     });
   }
 
@@ -553,9 +670,23 @@ export class EmbodiedControlExecutor {
   ): Promise<void> {
     const {durationMs = 200} = options;
     requirePositiveFinite(durationMs, 'durationMs');
+    this.assertIdle();
+
     const {simulator} = this.dependencies;
-    // Change the lerp speed to allow the hand to pinch and open all the way.
-    const originalLerpSpeed = simulator.hands.lerpSpeed;
+    const generation = ++this.generation;
+    const controller = new AbortController();
+    // Change the lerp speed only after acquiring the exclusive action lock so
+    // concurrent or rejected calls can never corrupt the saved speed.
+    const clickState: ActiveClickState = {
+      kind: 'clicking-pressing',
+      generation,
+      controller,
+      handIndex,
+      selected: false,
+      originalLerpSpeed: simulator.hands.lerpSpeed,
+      lerpSpeedRestored: false,
+    };
+    this.executorState = clickState;
     simulator.hands.lerpSpeed = 0.3;
 
     try {
@@ -563,21 +694,25 @@ export class EmbodiedControlExecutor {
         handIndex === 0
           ? {leftHand: {selectStart: true}}
           : {rightHand: {selectStart: true}};
-      await this.step({
-        control: pressControl,
-        durationMs,
-      });
+      clickState.selected = true;
+      await this.runStepInternal(pressControl, durationMs, controller.signal);
 
+      clickState.kind = 'clicking-releasing';
       const releaseControl: XRCompoundControl =
         handIndex === 0
           ? {leftHand: {selectEnd: true}}
           : {rightHand: {selectEnd: true}};
-      await this.step({
-        control: releaseControl,
-        durationMs,
-      });
+      await this.runStepInternal(releaseControl, durationMs, controller.signal);
+      clickState.selected = false;
     } finally {
-      simulator.hands.lerpSpeed = originalLerpSpeed;
+      this.cleanupClickState(clickState);
+      if (
+        this.executorState.kind !== 'disposed' &&
+        this.executorState.kind !== 'idle' &&
+        this.executorState.generation === generation
+      ) {
+        this.executorState = {kind: 'idle'};
+      }
     }
   }
 }

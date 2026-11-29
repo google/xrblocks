@@ -50,7 +50,8 @@ export class RemoteControl extends Script {
 
   private tools = new Map<string, RegisteredTool>();
   private readonly embodiedControl: EmbodiedControl;
-  private simulatorReadyAnnounced = false;
+  private lifecycleState: 'idle' | 'initialized' | 'ready' | 'disposed' =
+    'idle';
 
   static configureOptions(options = new Options()) {
     return (
@@ -70,8 +71,15 @@ export class RemoteControl extends Script {
     }
   }
 
+  get state(): 'idle' | 'initialized' | 'ready' | 'disposed' {
+    return this.lifecycleState;
+  }
+
   init(dependencies: {core: Core; input: Input; camera: THREE.Camera}) {
+    if (this.lifecycleState === 'disposed') return;
     this.dependencies = dependencies;
+    this.lifecycleState = 'initialized';
+    this.transport?.disconnect();
     this.transport = new WebSocketRemoteControlTransport(
       {
         url: this.options.url,
@@ -87,12 +95,18 @@ export class RemoteControl extends Script {
     }
   }
 
-  dispose() {
+  override dispose() {
+    if (this.lifecycleState === 'disposed') return;
+    this.lifecycleState = 'disposed';
+    this.embodiedControl.cancel('RemoteControl was disposed.');
+    this.embodiedControl.dispose();
     this.transport?.disconnect();
     this.transport = undefined;
+    super.dispose();
   }
 
   override onSimulatorStarted() {
+    if (this.lifecycleState === 'disposed') return;
     const simulator = this.dependencies.core.simulator;
     if (!simulator) return;
     this.dependencies.simulator = simulator;
@@ -125,6 +139,17 @@ export class RemoteControl extends Script {
   async handleRequest(
     request: RemoteControlRequest
   ): Promise<RemoteControlResponse> {
+    if (this.lifecycleState === 'disposed') {
+      return {
+        type: 'response',
+        id: request.id,
+        ok: false,
+        error: {
+          code: 'disposed',
+          message: 'RemoteControl has been disposed.',
+        },
+      };
+    }
     try {
       const result =
         request.type === 'ping' ? {pong: true} : await this.callTool(request);
@@ -179,8 +204,15 @@ export class RemoteControl extends Script {
 
   private async announceSimulatorReady() {
     await this.embodiedControl.ready;
-    if (this.simulatorReadyAnnounced || !this.transport) return;
-    this.simulatorReadyAnnounced = true;
+    if (
+      this.lifecycleState === 'disposed' ||
+      this.lifecycleState === 'ready' ||
+      this.embodiedControl.state === 'disposed' ||
+      !this.transport
+    ) {
+      return;
+    }
+    this.lifecycleState = 'ready';
     this.transport.announceSimulatorReady();
   }
 

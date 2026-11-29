@@ -1,7 +1,10 @@
 export {RemoteControl} from './RemoteControl';
 export type {RemoteControlOptions} from './RemoteControl';
 export {RemoteControlClient} from './RemoteControlClient';
-export type {RemoteControlClientOptions} from './RemoteControlClient';
+export type {
+  RemoteControlClientOptions,
+  RemoteControlClientState,
+} from './RemoteControlClient';
 export {
   createRemoteControlBuiltInTools,
   REMOTE_CONTROL_BUILT_IN_TOOL_NAMES,
@@ -45,6 +48,7 @@ export type {
   RemoteControlRequest,
   RemoteControlResponse,
   RemoteControlRole,
+  RemoteControlSimulatorDisconnectedMessage,
   RemoteControlSimulatorReadyMessage,
   RemoteControlToolContext,
   RemoteControlToolHandler,
@@ -54,4 +58,5 @@ export {WebSocketRemoteControlTransport} from './WebSocketRemoteControlTransport
 export type {
   RemoteControlCommandHandler,
   WebSocketRemoteControlTransportOptions,
+  WebSocketRemoteControlTransportState,
 } from './WebSocketRemoteControlTransport';

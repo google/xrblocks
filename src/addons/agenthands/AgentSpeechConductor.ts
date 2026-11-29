@@ -26,6 +26,8 @@ export function estimateSpeechDuration(text: string): number {
 export interface SpeechSynthesizerLike {
   /** Speaks the text. May resolve when finished. */
   speak(text: string): Promise<unknown> | void;
+  /** Cancels any active speech utterance, if supported. */
+  cancel?(): void;
   /** Called with the character index into the text as each word begins. */
   onBoundaryCallback?: ((charIndex: number) => void) | undefined;
 }
@@ -52,6 +54,27 @@ export interface AgentSpeechConductorCallbacks {
   onNext?: (index: number) => void;
 }
 
+type ActiveSpeechState = {
+  kind: 'speaking';
+  generation: number;
+  queue: TimelineEntry[];
+  timer: number;
+  fired: Set<GestureStep>;
+  boundaryCallback?: (charIndex: number) => void;
+};
+
+type ActiveTimelineState = {
+  kind: 'timeline';
+  generation: number;
+  queue: TimelineEntry[];
+  timer: number;
+  fired: Set<GestureStep>;
+};
+
+type ConductorState = {kind: 'idle'} | ActiveSpeechState | ActiveTimelineState;
+
+export type AgentSpeechConductorState = ConductorState['kind'];
+
 /**
  * Synchronizes gesture playback with spoken text: the "TTS timestamp matcher".
  * A timed queue is the guaranteed driver (it works regardless of the voice),
@@ -61,14 +84,8 @@ export interface AgentSpeechConductorCallbacks {
  * the timed queue reaches it (which matters for animated motions).
  */
 export class AgentSpeechConductor {
-  /** Whether the agent is currently speaking. */
-  speaking = false;
-
-  private queue: TimelineEntry[] = [];
-  private timer = 0;
-  // Steps already played this utterance, so a step fired early on a word
-  // boundary is not played again when the timed queue reaches it.
-  private readonly fired = new Set<GestureStep>();
+  private conductorState: ConductorState = {kind: 'idle'};
+  private generation = 0;
   private readonly synth?: SpeechSynthesizerLike | null;
   private readonly callbacks: AgentSpeechConductorCallbacks;
 
@@ -85,6 +102,16 @@ export class AgentSpeechConductor {
     this.callbacks = options;
   }
 
+  /** Current playback mode of the conductor. */
+  get state(): AgentSpeechConductorState {
+    return this.conductorState.kind;
+  }
+
+  /** Whether the agent is currently speaking. */
+  get speaking(): boolean {
+    return this.conductorState.kind === 'speaking';
+  }
+
   /**
    * Speaks `text` and plays its gesture `steps` in sync. The timed queue fires
    * each step at its estimated time and rests at the end; if the voice emits
@@ -94,32 +121,58 @@ export class AgentSpeechConductor {
    * @param duration - Estimated spoken duration of `text`, in seconds.
    */
   speak(text: string, steps: GestureStep[], duration: number) {
-    this.queue = [
+    this.clearActiveBoundaryCallback_();
+    const generation = ++this.generation;
+    const queue: TimelineEntry[] = [
       ...steps.map((step) => ({at: step.at, step})),
       {at: duration + REST_DELAY_S, rest: true},
     ];
-    this.timer = 0;
-    this.fired.clear();
-    this.speaking = true;
+    const speechState: ActiveSpeechState = {
+      kind: 'speaking',
+      generation,
+      queue,
+      timer: 0,
+      fired: new Set<GestureStep>(),
+    };
+    this.conductorState = speechState;
 
     const synth = this.synth;
     if (synth?.speak) {
       const pending = [...steps];
-      synth.onBoundaryCallback = (charIndex: number) => {
+      const boundaryCallback = (charIndex: number) => {
+        if (
+          this.conductorState !== speechState ||
+          this.generation !== generation
+        ) {
+          return;
+        }
         while (pending.length && pending[0].charIndex <= charIndex) {
-          this.fireStep_(pending.shift()!);
+          this.fireStep_(speechState, pending.shift()!);
         }
       };
-      // Clear the callback whether speak() throws synchronously or the returned
-      // promise rejects, so a failure never leaves a stale boundary handler.
+      speechState.boundaryCallback = boundaryCallback;
+      synth.onBoundaryCallback = boundaryCallback;
+
+      const clearIfCurrent = () => {
+        if (
+          this.generation === generation &&
+          synth.onBoundaryCallback === boundaryCallback
+        ) {
+          synth.onBoundaryCallback = undefined;
+        }
+        if (speechState.boundaryCallback === boundaryCallback) {
+          speechState.boundaryCallback = undefined;
+        }
+      };
+
+      // Clear the callback only if this utterance is still the active
+      // generation, whether speak() throws synchronously or rejects later.
       try {
         Promise.resolve(synth.speak(text))
           .catch(() => {})
-          .finally(() => {
-            synth.onBoundaryCallback = undefined;
-          });
+          .finally(clearIfCurrent);
       } catch {
-        synth.onBoundaryCallback = undefined;
+        clearIfCurrent();
       }
     }
   }
@@ -129,9 +182,30 @@ export class AgentSpeechConductor {
    * @param entries - The timeline entries to play.
    */
   playTimeline(entries: TimelineEntry[]) {
-    this.queue = [...entries];
-    this.timer = 0;
-    this.fired.clear();
+    this.clearActiveBoundaryCallback_();
+    const generation = ++this.generation;
+    if (entries.length === 0) {
+      this.conductorState = {kind: 'idle'};
+      return;
+    }
+    this.conductorState = {
+      kind: 'timeline',
+      generation,
+      queue: [...entries],
+      timer: 0,
+      fired: new Set<GestureStep>(),
+    };
+  }
+
+  /**
+   * Stops any active speech or scripted timeline, clearing pending entries and
+   * detaching any synthesizer boundary callback owned by this conductor.
+   */
+  stop() {
+    this.clearActiveBoundaryCallback_();
+    this.generation++;
+    this.conductorState = {kind: 'idle'};
+    this.synth?.cancel?.();
   }
 
   /**
@@ -139,24 +213,71 @@ export class AgentSpeechConductor {
    * @param dt - Elapsed time since the last tick, in seconds.
    */
   tick(dt: number) {
-    this.timer += dt;
-    while (this.queue.length && this.timer >= this.queue[0].at) {
-      const entry = this.queue.shift()!;
+    if (this.conductorState.kind === 'idle') return;
+    let active: ActiveSpeechState | ActiveTimelineState = this.conductorState;
+    const generation = active.generation;
+    active.timer += dt;
+
+    while (
+      this.conductorState === active &&
+      this.generation === generation &&
+      active.queue.length &&
+      active.timer >= active.queue[0].at
+    ) {
+      const entry = active.queue.shift()!;
       if (entry.rest) {
-        this.speaking = false;
+        this.clearActiveBoundaryCallback_();
+        if (active.queue.length === 0) {
+          this.conductorState = {kind: 'idle'};
+        } else {
+          const nextState: ActiveTimelineState = {
+            kind: 'timeline',
+            generation,
+            queue: active.queue,
+            timer: active.timer,
+            fired: active.fired,
+          };
+          this.conductorState = nextState;
+          active = nextState;
+        }
         this.callbacks.onRest();
       } else if (entry.step) {
-        this.fireStep_(entry.step);
+        this.fireStep_(active, entry.step);
       }
-      if (entry.next !== undefined) this.callbacks.onNext?.(entry.next);
+      if (entry.next !== undefined && this.generation === generation) {
+        this.callbacks.onNext?.(entry.next);
+      }
+    }
+
+    if (
+      this.conductorState === active &&
+      active.kind === 'timeline' &&
+      active.queue.length === 0
+    ) {
+      this.conductorState = {kind: 'idle'};
+    }
+  }
+
+  private clearActiveBoundaryCallback_() {
+    if (
+      this.conductorState.kind === 'speaking' &&
+      this.conductorState.boundaryCallback &&
+      this.synth &&
+      this.synth.onBoundaryCallback === this.conductorState.boundaryCallback
+    ) {
+      this.synth.onBoundaryCallback = undefined;
+      this.conductorState.boundaryCallback = undefined;
     }
   }
 
   // Plays a step at most once per utterance (boundary firing and the timed
   // queue both route through here, so a step never plays twice).
-  private fireStep_(step: GestureStep) {
-    if (this.fired.has(step)) return;
-    this.fired.add(step);
+  private fireStep_(
+    state: ActiveSpeechState | ActiveTimelineState,
+    step: GestureStep
+  ) {
+    if (state.fired.has(step)) return;
+    state.fired.add(step);
     this.callbacks.onStep(step);
   }
 }
