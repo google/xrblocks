@@ -130,7 +130,9 @@ class AgentHandsDemo extends xb.Script {
     this._camPos = new THREE.Vector3();
     this._anchorQuat = new THREE.Quaternion();
     this._anchorPos = new THREE.Vector3();
-    this._headPos = new THREE.Vector3();
+    // Where the orb sits relative to the hands, and where it eases toward.
+    this._headOffset = new THREE.Vector3();
+    this._headOffsetTarget = new THREE.Vector3();
     this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
     this._forward = new THREE.Vector3();
     this._clock = 0;
@@ -268,24 +270,20 @@ class AgentHandsDemo extends xb.Script {
       ANCHOR_LERP
     );
 
-    // The orb sits above the hands and a touch further from the user. It snaps
-    // into place with the hands on first placement, such as after a camera
-    // jump when XR starts, so the two never split apart.
-    this._forward.set(Math.sin(yaw), 0, Math.cos(yaw));
-    this._headPos
-      .copy(this._anchorPos)
-      .addScaledVector(this._forward, HANDS_FORWARD_M - HEAD_FORWARD_M);
-    this._headPos.y += HEAD_HEIGHT_M - HANDS_HEIGHT_M;
+    // The orb sits above the hands and a touch further from the user. It moves
+    // with the hands instead of gliding on its own, so the two always go the
+    // same way around the user. Its offset eases as the agent turns, and snaps
+    // on first placement, such as after a camera jump when XR starts.
+    this._headOffsetTarget
+      .set(Math.sin(yaw), 0, Math.cos(yaw))
+      .multiplyScalar(HANDS_FORWARD_M - HEAD_FORWARD_M)
+      .setY(HEAD_HEIGHT_M - HANDS_HEIGHT_M);
     if (firstPlacement) {
-      this.head.root.position.copy(this._headPos);
+      this._headOffset.copy(this._headOffsetTarget);
     } else {
-      glideAround(
-        this.head.root.position,
-        this._headPos,
-        this._camPos,
-        ANCHOR_LERP
-      );
+      this._headOffset.lerp(this._headOffsetTarget, ANCHOR_LERP);
     }
+    this.head.root.position.copy(this.hands.position).add(this._headOffset);
 
     // Orientation: face the user (yaw) + the fingers-up tilt, plus a small
     // lean toward the pointing target and a gentle idle sway.
