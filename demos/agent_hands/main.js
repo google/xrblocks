@@ -313,7 +313,12 @@ class AgentHandsDemo extends xb.Script {
       'YXZ'
     );
     this._anchorQuat.setFromEuler(this._euler);
-    this.hands.quaternion.slerp(this._anchorQuat, ANCHOR_LERP);
+    // Turn with the position on first placement; otherwise ease into it.
+    if (firstPlacement) {
+      this.hands.quaternion.copy(this._anchorQuat);
+    } else {
+      this.hands.quaternion.slerp(this._anchorQuat, ANCHOR_LERP);
+    }
   }
 
   // Entering or leaving XR, or starting the simulator, moves the camera, so
