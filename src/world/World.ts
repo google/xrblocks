@@ -19,6 +19,17 @@ import {HumanRecognizer} from './humans/HumanRecognizer';
 import {FaceRecognizer} from './faces/FaceRecognizer';
 import {Segmenter} from './segmentation/Segmenter';
 
+type WorldLifecycleState =
+  | {kind: 'uninitialized'}
+  | {kind: 'initialized'}
+  | {kind: 'disposed'};
+
+type RoomCaptureState =
+  | {kind: 'disabled'}
+  | {kind: 'pending'}
+  | {kind: 'in-flight'; session: XRSession; generation: number}
+  | {kind: 'completed'; session: XRSession};
+
 /**
  * Manages all interactions with the real-world environment perceived by the XR
  * device. This class abstracts the complexity of various perception APIs
@@ -96,8 +107,9 @@ export class World extends Script {
   private waitFrame!: WaitFrame;
   private timer!: THREE.Timer;
 
-  // Whether we need to initiate a room capture.
-  private needsRoomCapture = false;
+  private lifecycleState: WorldLifecycleState = {kind: 'uninitialized'};
+  private roomCaptureState: RoomCaptureState = {kind: 'disabled'};
+  private sessionGeneration = 0;
 
   private resolveInitialized!: () => void;
   readonly initializedPromise = new Promise<void>((resolve) => {
@@ -125,11 +137,16 @@ export class World extends Script {
     this.timer = timer;
 
     if (!this.options || !this.options.enabled) {
+      this.lifecycleState = {kind: 'initialized'};
+      this.roomCaptureState = {kind: 'disabled'};
       this.resolveInitialized();
       return;
     }
 
-    this.needsRoomCapture = this.options.initiateRoomCapture;
+    this.lifecycleState = {kind: 'initialized'};
+    this.roomCaptureState = this.options.initiateRoomCapture
+      ? {kind: 'pending'}
+      : {kind: 'disabled'};
 
     // Conditionally initialize each perception module based on options.
     if (this.options.planes.enabled) {
@@ -191,6 +208,27 @@ export class World extends Script {
     throw new Error('Method not implemented');
   }
 
+  override onXRSessionStarted(session?: XRSession) {
+    if (this.lifecycleState.kind !== 'initialized') return;
+    this.sessionGeneration++;
+    this.roomCaptureState = this.options?.initiateRoomCapture
+      ? {kind: 'pending'}
+      : {kind: 'disabled'};
+    this.anchors?.onXRSessionStarted(session);
+  }
+
+  override onXRSessionEnded() {
+    this.sessionGeneration++;
+    this.roomCaptureState =
+      this.lifecycleState.kind === 'initialized' &&
+      this.options?.initiateRoomCapture
+        ? {kind: 'pending'}
+        : {kind: 'disabled'};
+    this.anchors?.onXRSessionEnded();
+    this.planes?.onXRSessionEnded();
+    this.meshes?.onXRSessionEnded();
+  }
+
   /**
    * Updates all active world-sensing modules with the latest XRFrame data.
    * This method is called automatically by the XRCore on each frame.
@@ -200,13 +238,42 @@ export class World extends Script {
    * @override
    */
   update(_timestamp: number, frame?: XRFrame) {
-    if (!this.options?.enabled || !frame) {
+    if (
+      this.lifecycleState.kind !== 'initialized' ||
+      !this.options?.enabled ||
+      !frame
+    ) {
       return;
     }
 
-    if (this.needsRoomCapture && frame.session.initiateRoomCapture) {
-      this.needsRoomCapture = false;
-      frame.session.initiateRoomCapture();
+    const initiateRoomCapture = frame.session.initiateRoomCapture;
+    if (
+      this.roomCaptureState.kind === 'pending' &&
+      typeof initiateRoomCapture === 'function'
+    ) {
+      const session = frame.session;
+      const generation = this.sessionGeneration;
+      this.roomCaptureState = {kind: 'in-flight', session, generation};
+      const markCompleted = () => {
+        if (
+          this.lifecycleState.kind === 'initialized' &&
+          this.sessionGeneration === generation
+        ) {
+          this.roomCaptureState = {kind: 'completed', session};
+        }
+      };
+      try {
+        void Promise.resolve(initiateRoomCapture.call(session)).then(
+          markCompleted,
+          (error: unknown) => {
+            markCompleted();
+            console.warn('[world] Room capture failed:', error);
+          }
+        );
+      } catch (error) {
+        markCompleted();
+        console.warn('[world] Room capture failed:', error);
+      }
     }
 
     this.meshes?.updateMeshes(_timestamp, frame);
@@ -302,8 +369,13 @@ export class World extends Script {
   }
 
   override dispose() {
+    this.lifecycleState = {kind: 'disposed'};
+    this.sessionGeneration++;
+    this.roomCaptureState = {kind: 'disabled'};
+
     const detectors = [
       this.planes,
+      this.anchors,
       this.objects,
       this.meshes,
       this.sounds,
@@ -318,6 +390,7 @@ export class World extends Script {
     }
 
     this.planes = undefined;
+    this.anchors = undefined;
     this.objects = undefined;
     this.meshes = undefined;
     this.sounds = undefined;

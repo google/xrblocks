@@ -28,6 +28,14 @@ export interface TrackedAnchor {
   uuid?: string;
 }
 
+/** Listener notified when tracked anchors are deleted, pruned, or cleared. */
+export type AnchorInvalidatedListener = (ids: readonly string[]) => void;
+
+type AnchorSessionState =
+  | {kind: 'no-session'; generation: number}
+  | {kind: 'session-active'; generation: number; session?: XRSession}
+  | {kind: 'disposed'; generation: number};
+
 let nextAnchorId = 0;
 
 /**
@@ -76,6 +84,15 @@ export class AnchorManager extends Script {
   lastError: unknown = null;
 
   private readonly anchors = new Map<string, TrackedAnchor>();
+  private readonly restoreInFlight = new Map<
+    string,
+    Promise<AnchorRestoreResult>
+  >();
+  private readonly invalidatedListeners = new Set<AnchorInvalidatedListener>();
+  private sessionState: AnchorSessionState = {
+    kind: 'no-session',
+    generation: 0,
+  };
   private store?: AnchorStore;
   private options!: WorldOptions;
   private renderer?: WebGLOrWebGPURenderer;
@@ -117,6 +134,10 @@ export class AnchorManager extends Script {
     this.options = options;
     this.renderer = rendererHolder?.renderer;
     this.referenceSpaceCache = xrReferenceSpaceCache;
+    this.sessionState = {
+      kind: 'no-session',
+      generation: this.sessionState.generation + 1,
+    };
     this.store =
       this.injectedStore ??
       new LocalStorageAnchorStore(
@@ -126,11 +147,47 @@ export class AnchorManager extends Script {
   }
 
   /**
+   * Subscribes to anchor invalidation notifications (deletion, platform
+   * pruning, session end, or manager disposal).
+   *
+   * @param listener - Invoked with the ids of anchors that are no longer tracked.
+   * @returns Unsubscribe function.
+   */
+  onAnchorsInvalidated(listener: AnchorInvalidatedListener): () => void {
+    this.invalidatedListeners.add(listener);
+    return () => {
+      this.invalidatedListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Marks a new WebXR session as active.
+   * @param session - The started XR session, if available.
+   */
+  override onXRSessionStarted(session?: XRSession): void {
+    if (this.sessionState.kind === 'disposed') return;
+    if (
+      this.sessionState.kind === 'session-active' &&
+      session &&
+      this.sessionState.session === session
+    ) {
+      return;
+    }
+    this.clearLiveSessionState();
+    this.sessionState = {
+      kind: 'session-active',
+      generation: this.sessionState.generation + 1,
+      session,
+    };
+  }
+
+  /**
    * Refreshes platform capability and drops anchors the platform has released.
    * @param _time - Frame timestamp, unused.
    * @param frame - The current XR frame.
    */
   override update(_time?: number, frame?: XRFrame) {
+    if (this.sessionState.kind === 'disposed') return;
     if (!frame) {
       // Outside an immersive session there is no XRFrame at all, so waiting
       // for one would leave the fallback permanently inert on desktop.
@@ -138,6 +195,29 @@ export class AnchorManager extends Script {
         this.capability = 'simulated';
       }
       return;
+    }
+    if (this.sessionState.kind !== 'session-active') {
+      this.sessionState = {
+        kind: 'session-active',
+        generation: this.sessionState.generation + 1,
+        session: frame.session,
+      };
+    } else if (
+      this.sessionState.session &&
+      this.sessionState.session !== frame.session
+    ) {
+      this.clearLiveSessionState();
+      this.sessionState = {
+        kind: 'session-active',
+        generation: this.sessionState.generation + 1,
+        session: frame.session,
+      };
+    } else if (!this.sessionState.session) {
+      this.sessionState = {
+        kind: 'session-active',
+        generation: this.sessionState.generation,
+        session: frame.session,
+      };
     }
     const probed = anchorCapability(frame.session, frame);
     this.capability =
@@ -155,7 +235,7 @@ export class AnchorManager extends Script {
       return;
     }
     this.pruneUntracked(frame);
-    void this.flushPendingCreates(frame);
+    this.flushPendingCreates(frame);
   }
 
   /**
@@ -165,22 +245,25 @@ export class AnchorManager extends Script {
    * handles that later restores would treat as already restored. Saved records
    * are untouched, since restoring them is the entire point.
    */
-  onSessionEnded(): void {
-    for (const tracked of this.anchors.values()) {
-      try {
-        tracked.anchor.delete?.();
-      } catch {
-        // The session is gone; nothing useful to do.
-      }
+  override onXRSessionEnded(): void {
+    if (this.sessionState.kind === 'disposed') return;
+    if (
+      this.sessionState.kind === 'no-session' &&
+      this.anchors.size === 0 &&
+      this.pendingCreates.length === 0 &&
+      this.restoreInFlight.size === 0
+    ) {
+      return;
     }
-    this.anchors.clear();
+    this.sessionState = {
+      kind: 'no-session',
+      generation: this.sessionState.generation + 1,
+    };
     this.capability = this.options?.anchors.simulatorFallback
       ? 'simulated'
       : 'unsupported';
     this.warnedSpaceDowngrade = false;
-    for (const pending of this.pendingCreates.splice(0)) {
-      pending.resolve(null);
-    }
+    this.clearLiveSessionState();
   }
 
   /**
@@ -198,6 +281,7 @@ export class AnchorManager extends Script {
     poseSpace: XRSpace | XRReferenceSpaceType | null = null,
     anchorSpace: XRSpace | XRReferenceSpaceType = 'bounded-floor'
   ): Promise<TrackedAnchor | null> {
+    if (this.sessionState.kind === 'disposed') return null;
     if (this.capability === 'simulated') {
       return this.createSimulated(pose, label);
     }
@@ -205,6 +289,7 @@ export class AnchorManager extends Script {
     // awaiting a promise that never settles, since update() bails before the
     // flush when support is missing.
     if (this.capability === 'unsupported') return null;
+    if (this.sessionState.kind !== 'session-active') return null;
     const frame = this.renderer?.xr.getFrame();
     // three.js clears its frame at the end of the animation callback, so there
     // is no live frame during a click handler, which is where apps actually
@@ -241,6 +326,9 @@ export class AnchorManager extends Script {
     anchorSpace: XRSpace | XRReferenceSpaceType,
     retried: boolean
   ): Promise<TrackedAnchor | null> {
+    if (this.sessionState.kind !== 'session-active') {
+      return Promise.resolve(null);
+    }
     return new Promise((resolve) => {
       this.pendingCreates.push({
         pose,
@@ -272,6 +360,9 @@ export class AnchorManager extends Script {
     anchorSpace: XRSpace | XRReferenceSpaceType,
     retried: boolean
   ): Promise<TrackedAnchor | null> {
+    if (this.sessionState.kind !== 'session-active') return null;
+    const generation = this.sessionState.generation;
+
     // Anchoring against a space the platform did not grant is not a reason to
     // refuse. bounded-floor needs a configured play space and is absent on
     // plenty of hardware, so fall back to the space the scene is drawn in and
@@ -326,9 +417,16 @@ export class AnchorManager extends Script {
       frame,
       targetPose,
       label,
-      targetSpace
+      targetSpace,
+      generation
     );
     if (immediate || retried) return immediate;
+    if (
+      this.sessionState.kind !== 'session-active' ||
+      this.sessionState.generation !== generation
+    ) {
+      return null;
+    }
 
     // Only a rejected createAnchor reaches here, and the usual cause is a
     // frame that went inactive mid-call. Retry exactly once on the next live
@@ -367,9 +465,14 @@ export class AnchorManager extends Script {
 
   /**
    * Runs queued creations against a live frame.
+   *
+   * Every queued creation invokes `frame.createAnchor` synchronously during
+   * this frame callback before any `await`, because WebXR `XRFrame` objects
+   * become inactive as soon as the synchronous rAF callback yields.
+   *
    * @param frame - The frame currently being rendered.
    */
-  private async flushPendingCreates(frame: XRFrame): Promise<void> {
+  private flushPendingCreates(frame: XRFrame): void {
     if (this.pendingCreates.length === 0) return;
     if (typeof frame.createAnchor !== 'function') {
       // The platform cannot make anchors at all, so waiting for a better frame
@@ -379,17 +482,16 @@ export class AnchorManager extends Script {
       }
       return;
     }
-    for (const pending of this.pendingCreates.splice(0)) {
-      pending.resolve(
-        await this.createResolved(
-          frame,
-          pending.pose,
-          pending.label,
-          pending.poseSpace,
-          pending.anchorSpace,
-          pending.retried
-        )
-      );
+    const queue = this.pendingCreates.splice(0);
+    for (const pending of queue) {
+      void this.createResolved(
+        frame,
+        pending.pose,
+        pending.label,
+        pending.poseSpace,
+        pending.anchorSpace,
+        pending.retried
+      ).then(pending.resolve, () => pending.resolve(null));
     }
   }
 
@@ -399,13 +501,15 @@ export class AnchorManager extends Script {
    * @param pose - Pose for the new anchor.
    * @param label - Label carried through persistence.
    * @param space - Space the pose is expressed in.
+   * @param generation - Session generation captured before the async call.
    * @returns The tracked anchor, or null when it could not be created.
    */
   private async createOnFrame(
     frame: XRFrame,
     pose: XRRigidTransform,
     label: string,
-    space: XRSpace
+    space: XRSpace,
+    generation: number
   ): Promise<TrackedAnchor | null> {
     // The retry path may be handed a different frame from the one create()
     // checked, so verify support here rather than relying on the caller.
@@ -413,6 +517,13 @@ export class AnchorManager extends Script {
     try {
       const anchor = await frame.createAnchor(pose, space);
       if (!anchor) return null;
+      if (
+        this.sessionState.kind !== 'session-active' ||
+        this.sessionState.generation !== generation
+      ) {
+        this.releaseNativeAnchor(anchor);
+        return null;
+      }
       const tracked: TrackedAnchor = {
         id: `anchor-${nextAnchorId++}`,
         label,
@@ -435,7 +546,7 @@ export class AnchorManager extends Script {
    * @returns Whether a handle was saved.
    */
   async persist(id: string): Promise<boolean> {
-    if (!this.store) return false;
+    if (this.sessionState.kind === 'disposed' || !this.store) return false;
     const tracked = this.anchors.get(id);
     if (!tracked) return false;
     if (this.capability === 'simulated') {
@@ -454,13 +565,28 @@ export class AnchorManager extends Script {
       this.debug(`cannot persist ${id}: platform is ${this.capability}`);
       return false;
     }
+    if (this.sessionState.kind !== 'session-active') return false;
     const request = tracked.anchor.requestPersistentHandle;
     if (typeof request !== 'function') {
       this.debug(`cannot persist ${id}: anchor has no persistent handle`);
       return false;
     }
+    const generation = this.sessionState.generation;
     try {
       const uuid = await request.call(tracked.anchor);
+      if (
+        this.sessionState.kind !== 'session-active' ||
+        this.sessionState.generation !== generation ||
+        this.anchors.get(id) !== tracked
+      ) {
+        if (
+          this.sessionState.kind === 'session-active' &&
+          this.sessionState.generation === generation
+        ) {
+          this.releasePersistentHandle(uuid);
+        }
+        return false;
+      }
       tracked.uuid = uuid;
       const before = this.store.load();
       const saved = this.store.save({
@@ -491,7 +617,7 @@ export class AnchorManager extends Script {
     // World can expose this child during its own init, one scene scan before
     // ScriptsManager initializes newly added children. Treat that brief state
     // as not ready; callers can retry once the capability changes.
-    if (!this.store) return [];
+    if (this.sessionState.kind === 'disposed' || !this.store) return [];
     const records = this.store.load();
     if (records.length === 0) return [];
     if (this.capability === 'simulated') {
@@ -499,44 +625,79 @@ export class AnchorManager extends Script {
     }
     const activeSession = session ?? this.currentSession();
     const restore = activeSession?.restorePersistentAnchor;
-    if (this.capability !== 'persistent' || typeof restore !== 'function') {
+    if (
+      this.sessionState.kind !== 'session-active' ||
+      this.capability !== 'persistent' ||
+      typeof restore !== 'function'
+    ) {
       return records.map((record) => ({record, status: 'unsupported'}));
     }
+    const generation = this.sessionState.generation;
     return Promise.all(
-      records.map((record) => this.restoreOne(record, activeSession!))
+      records.map((record) =>
+        this.restoreOne(record, activeSession!, generation)
+      )
     );
   }
 
   /**
-   * Restores a single record.
+   * Restores a single record, coalescing concurrent restores per UUID.
    * @param record - The saved record to restore.
    * @param session - Session able to restore handles.
+   * @param generation - Session generation captured when restore started.
    * @returns The outcome for this record.
    */
-  private async restoreOne(
+  private restoreOne(
     record: AnchorRecord,
-    session: XRSession
+    session: XRSession,
+    generation: number
   ): Promise<AnchorRestoreResult> {
     // restoreAll may be called more than once; without this a second call
     // mints a duplicate TrackedAnchor for every stored record.
     const existing = this.findByUuid(record.uuid);
-    if (existing) return {record, status: 'restored', anchor: existing};
-    try {
-      const anchor = await session.restorePersistentAnchor!(record.uuid);
-      if (!anchor) return {record, status: 'not-found'};
-      const tracked: TrackedAnchor = {
-        id: `anchor-${nextAnchorId++}`,
-        label: record.label,
-        anchor,
-        uuid: record.uuid,
-      };
-      this.anchors.set(tracked.id, tracked);
-      return {record, status: 'restored', anchor: tracked};
-    } catch (error) {
-      // Expected whenever the user is somewhere else; not an error state.
-      this.debug(`could not restore ${record.uuid}: ${error}`);
-      return {record, status: 'not-found'};
+    if (existing) {
+      return Promise.resolve({record, status: 'restored', anchor: existing});
     }
+    const inFlight = this.restoreInFlight.get(record.uuid);
+    if (inFlight) return inFlight;
+
+    const promise = (async (): Promise<AnchorRestoreResult> => {
+      try {
+        const anchor = await session.restorePersistentAnchor!(record.uuid);
+        if (!anchor) return {record, status: 'not-found'};
+        if (
+          this.sessionState.kind !== 'session-active' ||
+          this.sessionState.generation !== generation
+        ) {
+          this.releaseNativeAnchor(anchor);
+          return {record, status: 'not-found'};
+        }
+        const alreadyTracked = this.findByUuid(record.uuid);
+        if (alreadyTracked) {
+          this.releaseNativeAnchor(anchor);
+          return {record, status: 'restored', anchor: alreadyTracked};
+        }
+        const tracked: TrackedAnchor = {
+          id: `anchor-${nextAnchorId++}`,
+          label: record.label,
+          anchor,
+          uuid: record.uuid,
+        };
+        this.anchors.set(tracked.id, tracked);
+        return {record, status: 'restored', anchor: tracked};
+      } catch (error) {
+        // Expected whenever the user is somewhere else; not an error state.
+        this.debug(`could not restore ${record.uuid}: ${error}`);
+        return {record, status: 'not-found'};
+      }
+    })().finally(() => {
+      if (this.restoreInFlight.get(record.uuid) === promise) {
+        this.restoreInFlight.delete(record.uuid);
+      }
+    });
+
+    this.restoreInFlight.set(record.uuid, promise);
+    return promise;
   }
 
   /**
@@ -596,6 +757,15 @@ export class AnchorManager extends Script {
     } catch (error) {
       this.debug(`anchor ${id} could not be released: ${error}`);
     }
+    this.notifyAnchorsInvalidated([id]);
+  }
+
+  /**
+   * Whether an anchor with the given id is currently tracked.
+   * @param id - Id of the anchor.
+   */
+  has(id: string): boolean {
+    return this.anchors.has(id);
   }
 
   /**
@@ -756,14 +926,41 @@ export class AnchorManager extends Script {
 
   /** Releases every tracked anchor. Saved handles are left in storage. */
   override dispose() {
+    if (this.sessionState.kind === 'disposed') return;
+    this.sessionState = {
+      kind: 'disposed',
+      generation: this.sessionState.generation + 1,
+    };
+    this.clearLiveSessionState();
+    this.invalidatedListeners.clear();
+  }
+
+  private clearLiveSessionState(): void {
+    const invalidatedIds = [...this.anchors.keys()];
     for (const tracked of this.anchors.values()) {
-      try {
-        tracked.anchor.delete?.();
-      } catch {
-        // Nothing useful to do while tearing down.
-      }
+      this.releaseNativeAnchor(tracked.anchor);
     }
     this.anchors.clear();
+    this.restoreInFlight.clear();
+    for (const pending of this.pendingCreates.splice(0)) {
+      pending.resolve(null);
+    }
+    this.notifyAnchorsInvalidated(invalidatedIds);
+  }
+
+  private releaseNativeAnchor(anchor: XRAnchor): void {
+    try {
+      anchor.delete?.();
+    } catch {
+      // Nothing useful to do if the session is gone or tearing down.
+    }
+  }
+
+  private notifyAnchorsInvalidated(ids: readonly string[]): void {
+    if (ids.length === 0) return;
+    for (const listener of [...this.invalidatedListeners]) {
+      listener(ids);
+    }
   }
 
   /**
@@ -778,12 +975,15 @@ export class AnchorManager extends Script {
     // Absent means the platform does not report the set, which is different
     // from reporting an empty set; only the latter means everything is gone.
     if (!tracked) return;
+    const prunedIds: string[] = [];
     for (const [id, entry] of [...this.anchors]) {
       if (!tracked.has(entry.anchor)) {
         this.anchors.delete(id);
+        prunedIds.push(id);
         this.debug(`platform released ${id}`);
       }
     }
+    this.notifyAnchorsInvalidated(prunedIds);
   }
 
   /**

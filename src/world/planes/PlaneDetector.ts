@@ -11,6 +11,12 @@ import {WorldOptions} from '../WorldOptions';
 import {DetectedPlane} from './DetectedPlane';
 import {SimulatorPlane} from './SimulatorPlane';
 
+type PlaneSourceState =
+  | {kind: 'idle'}
+  | {kind: 'webxr'; session: XRSession; referenceSpace: XRReferenceSpace}
+  | {kind: 'simulator'}
+  | {kind: 'disposed'};
+
 /**
  * Detects and manages real-world planes provided by the WebXR Plane Detection
  * API. It creates, updates, and removes `Plane` mesh objects in the scene.
@@ -28,15 +34,10 @@ export class PlaneDetector extends Script {
   /**
    * The material used for visualizing planes when debugging.
    */
-  private _debugMaterial!: THREE.Material;
+  private _debugMaterial?: THREE.Material;
 
-  /**
-   * The reference space used for poses.
-   */
-  private _xrRefSpace?: XRReferenceSpace;
   private renderer!: WebGLOrWebGPURenderer;
-
-  private usingSimulatorPlanes = false;
+  private sourceState: PlaneSourceState = {kind: 'idle'};
 
   /**
    * Initializes the PlaneDetector.
@@ -49,7 +50,8 @@ export class PlaneDetector extends Script {
     rendererHolder: RendererHolder;
   }) {
     this.renderer = rendererHolder.renderer;
-    if (options.planes.showDebugVisualizations) {
+    this.sourceState = {kind: 'idle'};
+    if (options.planes.showDebugVisualizations && !this._debugMaterial) {
       this._debugMaterial = new THREE.MeshBasicMaterial({
         color: 0xffff00,
         wireframe: true,
@@ -58,16 +60,40 @@ export class PlaneDetector extends Script {
     }
   }
 
+  override onXRSessionEnded() {
+    if (this.sourceState.kind !== 'webxr') return;
+    this._clearDetectedPlanes();
+    this.sourceState = {kind: 'idle'};
+  }
+
   /**
    * Processes the XRFrame to update plane information.
    */
-  override update(_: number, frame: XRFrame) {
-    if (!frame || !frame.detectedPlanes || this.usingSimulatorPlanes) return;
+  override update(_: number, frame?: XRFrame) {
+    if (
+      this.sourceState.kind === 'disposed' ||
+      this.sourceState.kind === 'simulator'
+    ) {
+      return;
+    }
+    if (!frame || !frame.detectedPlanes) return;
 
-    this._xrRefSpace =
-      this._xrRefSpace || this.renderer.xr.getReferenceSpace() || undefined;
+    if (
+      this.sourceState.kind === 'webxr' &&
+      this.sourceState.session !== frame.session
+    ) {
+      this._clearDetectedPlanes();
+      this.sourceState = {kind: 'idle'};
+    }
 
-    if (!this._xrRefSpace) return;
+    const referenceSpace = this.renderer?.xr.getReferenceSpace() ?? undefined;
+    if (!referenceSpace) return;
+
+    this.sourceState = {
+      kind: 'webxr',
+      session: frame.session,
+      referenceSpace,
+    };
 
     const detectedPlanesInFrame = frame.detectedPlanes;
     const planesToRemove = new Set(this._detectedPlanes.keys());
@@ -85,10 +111,15 @@ export class PlaneDetector extends Script {
         ) {
           this._updatePlaneMesh(existingPlaneMesh, xrPlane);
         }
-        this._updatePlanePose(frame, existingPlaneMesh, xrPlane);
+        this._updatePlanePose(
+          frame,
+          existingPlaneMesh,
+          xrPlane,
+          referenceSpace
+        );
       } else {
         // This is a newly detected plane.
-        this._addPlaneMesh(frame, xrPlane);
+        this._addPlaneMesh(frame, xrPlane, referenceSpace);
       }
     }
 
@@ -102,14 +133,19 @@ export class PlaneDetector extends Script {
    * Creates and adds a new `Plane` mesh to the scene.
    * @param frame - WebXR frame.
    * @param xrPlane - The new WebXR plane object.
+   * @param referenceSpace - Active session reference space.
    */
-  private _addPlaneMesh(frame: XRFrame, xrPlane: XRPlane) {
+  private _addPlaneMesh(
+    frame: XRFrame,
+    xrPlane: XRPlane,
+    referenceSpace: XRReferenceSpace
+  ) {
     const material =
       this._debugMaterial || new THREE.MeshBasicMaterial({visible: false});
     const planeMesh = new DetectedPlane(xrPlane, material);
     this._lastChangedTimes.set(planeMesh, xrPlane.lastChangedTime);
 
-    this._updatePlanePose(frame, planeMesh, xrPlane);
+    this._updatePlanePose(frame, planeMesh, xrPlane, referenceSpace);
 
     this._detectedPlanes.set(xrPlane, planeMesh);
     this.add(planeMesh);
@@ -154,19 +190,27 @@ export class PlaneDetector extends Script {
     );
   }
 
+  private _clearDetectedPlanes() {
+    for (const plane of Array.from(this._detectedPlanes.keys())) {
+      this._removePlaneMesh(plane);
+    }
+  }
+
   /**
    * Updates the position and orientation of a `DetectedPlane` mesh from its XR
    * pose.
    * @param frame - The current XRFrame.
    * @param planeMesh - The mesh to update.
    * @param xrPlane - The plane data with the pose.
+   * @param referenceSpace - Active session reference space.
    */
   private _updatePlanePose(
     frame: XRFrame,
     planeMesh: DetectedPlane,
-    xrPlane: XRPlane
+    xrPlane: XRPlane,
+    referenceSpace: XRReferenceSpace
   ) {
-    const pose = frame.getPose(xrPlane.planeSpace, this._xrRefSpace!);
+    const pose = frame.getPose(xrPlane.planeSpace, referenceSpace);
     if (pose) {
       planeMesh.position.copy(pose.transform.position);
       planeMesh.quaternion.copy(pose.transform.orientation);
@@ -245,7 +289,11 @@ export class PlaneDetector extends Script {
   }
 
   setSimulatorPlanes(planes: SimulatorPlane[]) {
-    this.usingSimulatorPlanes = true;
+    if (this.sourceState.kind === 'disposed') return;
+    if (this.sourceState.kind !== 'simulator') {
+      this._clearDetectedPlanes();
+      this.sourceState = {kind: 'simulator'};
+    }
     const planesToRemove = new Set(this._detectedPlanes.keys());
 
     for (const plane of planes) {
@@ -264,19 +312,15 @@ export class PlaneDetector extends Script {
   }
 
   clearSimulatorPlanes() {
-    if (!this.usingSimulatorPlanes) return;
-    for (const plane of Array.from(this._detectedPlanes.keys())) {
-      this._removePlaneMesh(plane);
-    }
-    this.usingSimulatorPlanes = false;
+    if (this.sourceState.kind !== 'simulator') return;
+    this._clearDetectedPlanes();
+    this.sourceState = {kind: 'idle'};
   }
 
   override dispose() {
-    for (const plane of Array.from(this._detectedPlanes.keys())) {
-      this._removePlaneMesh(plane);
-    }
+    this._clearDetectedPlanes();
     this._debugMaterial?.dispose();
-    this.usingSimulatorPlanes = false;
-    this._xrRefSpace = undefined;
+    this._debugMaterial = undefined;
+    this.sourceState = {kind: 'disposed'};
   }
 }

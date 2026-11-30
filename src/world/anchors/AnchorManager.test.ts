@@ -160,7 +160,7 @@ it('round-trips native handles across sessions without duplicating restored anch
   await f.manager.persist(b.id);
   const records = f.storage.load();
   expect(records.map(({uuid}) => uuid)).toEqual(['native-0', 'native-1']);
-  f.manager.onSessionEnded();
+  f.manager.onXRSessionEnded();
   expect(f.manager.getAll()).toEqual([]);
   expect(f.storage.load()).toEqual(records);
   const next = await setup();
@@ -203,7 +203,7 @@ it('waits for a live frame and cancels queued work when the session ends', async
   f.tick();
   expect((await pending)?.label).toBe('from click');
   const cancelled = f.manager.create(transform(), 'cancelled');
-  f.manager.onSessionEnded();
+  f.manager.onXRSessionEnded();
   await expect(cancelled).resolves.toBeNull();
 });
 

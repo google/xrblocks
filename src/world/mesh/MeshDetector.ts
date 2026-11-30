@@ -13,6 +13,12 @@ import {Physics} from '../../physics/Physics';
 const SEMANTIC_LABELS = ['floor', 'ceiling', 'wall'];
 const SEMANTIC_COLORS = [0x00ff00, 0xffff00, 0x0000ff];
 
+type MeshSourceState =
+  | {kind: 'idle'}
+  | {kind: 'webxr'; session: XRSession}
+  | {kind: 'simulator'}
+  | {kind: 'disposed'};
+
 // Wrapper around WebXR Mesh Detection API
 // https://immersive-web.github.io/real-world-meshing/
 export class MeshDetector extends Script {
@@ -26,10 +32,8 @@ export class MeshDetector extends Script {
   threeMeshToXrMesh = new Map<DetectedMesh, XRMesh | SimulatorMesh>();
   private renderer!: WebGLOrWebGPURenderer;
   private physics?: Physics;
-  // When true, meshes are injected by the simulator and the WebXR
-  // detectedMeshes path is skipped (mirrors PlaneDetector.usingSimulatorPlanes).
-  private usingSimulatorMeshes = false;
-  private defaultMaterial = new THREE.MeshBasicMaterial({visible: false});
+  private sourceState: MeshSourceState = {kind: 'idle'};
+  private defaultMaterial?: THREE.MeshBasicMaterial;
   private meshTimedata = new Map<
     XRMesh | SimulatorMesh,
     {
@@ -61,13 +65,22 @@ export class MeshDetector extends Script {
     rendererHolder: RendererHolder;
   }) {
     this.renderer = rendererHolder.renderer;
+    this.sourceState = {kind: 'idle'};
+    this.defaultMaterial ??= new THREE.MeshBasicMaterial({visible: false});
+    this.lastMeshUpdateTime = 0;
+    this.lastCleanupTime = 0;
     if (options.showDebugVisualizations) {
+      this.fallbackDebugMaterial?.dispose();
       this.fallbackDebugMaterial = new THREE.MeshBasicMaterial({
         color: 0x000000,
         wireframe: true,
         side: THREE.DoubleSide,
       });
 
+      for (const material of this.debugMaterials.values()) {
+        material.dispose();
+      }
+      this.debugMaterials.clear();
       for (let i = 0; i < SEMANTIC_LABELS.length; i++) {
         this.debugMaterials.set(
           SEMANTIC_LABELS[i],
@@ -81,6 +94,14 @@ export class MeshDetector extends Script {
     }
   }
 
+  override onXRSessionEnded() {
+    if (this.sourceState.kind !== 'webxr') return;
+    this.clearTrackedMeshes();
+    this.lastMeshUpdateTime = 0;
+    this.lastCleanupTime = 0;
+    this.sourceState = {kind: 'idle'};
+  }
+
   override initPhysics(physics: Physics) {
     this.physics = physics;
     for (const mesh of this.xrMeshToThreeMesh.values()) {
@@ -89,7 +110,12 @@ export class MeshDetector extends Script {
   }
 
   updateMeshes(_timestamp: number, frame?: XRFrame) {
-    if (this.usingSimulatorMeshes) return;
+    if (
+      this.sourceState.kind === 'disposed' ||
+      this.sourceState.kind === 'simulator'
+    ) {
+      return;
+    }
     this.frameCount++;
 
     // Profiling1: Time spent in accessing detectedMeshes
@@ -105,6 +131,21 @@ export class MeshDetector extends Script {
 
     if (!meshes || !frame) return;
 
+    if (
+      this.sourceState.kind === 'webxr' &&
+      this.sourceState.session !== frame.session
+    ) {
+      this.clearTrackedMeshes();
+      this.lastMeshUpdateTime = 0;
+      this.lastCleanupTime = 0;
+      this.sourceState = {kind: 'idle'};
+    }
+
+    // Check referenceSpace before updating lastMeshUpdateTime so an unready
+    // frame does not trigger the 1000ms throttle window.
+    const referenceSpace = this.renderer?.xr.getReferenceSpace();
+    if (!referenceSpace) return;
+
     // Optimization1: Mesh update throttling
     const now = performance.now();
     const timeSinceLastUpdate = now - this.lastMeshUpdateTime;
@@ -112,10 +153,9 @@ export class MeshDetector extends Script {
       return;
     }
     this.lastMeshUpdateTime = now;
+    this.sourceState = {kind: 'webxr', session: frame.session};
 
     // Process meshes
-    const referenceSpace = this.renderer.xr.getReferenceSpace();
-    if (!referenceSpace) return;
     const {position: cameraPosition, forward: cameraForward} =
       this.getCameraInfo(frame, referenceSpace);
     for (const xrMesh of meshes) {
@@ -141,7 +181,7 @@ export class MeshDetector extends Script {
         cachedChangedTime !== undefined &&
         cachedChangedTime === currentChangedTime;
       if (isNewMesh) {
-        const threeMesh = this.createMesh(frame, xrMesh);
+        const threeMesh = this.createMesh(frame, xrMesh, referenceSpace);
         this.xrMeshToThreeMesh.set(xrMesh, threeMesh);
         this.threeMeshToXrMesh.set(threeMesh, xrMesh);
         this.meshTimedata.set(xrMesh, {
@@ -159,7 +199,7 @@ export class MeshDetector extends Script {
         const threeMesh = this.xrMeshToThreeMesh.get(xrMesh)!;
         threeMesh.updateVertices(xrMesh);
         // Update needed in case we have drift correction.
-        this.updateMeshPose(frame, xrMesh, threeMesh);
+        this.updateMeshPose(frame, xrMesh, threeMesh, referenceSpace);
         this.meshTimedata.set(xrMesh, {
           lastChangedTime: currentChangedTime,
           lastSeenTime: now,
@@ -205,23 +245,35 @@ export class MeshDetector extends Script {
     }
   }
 
+  private clearTrackedMeshes() {
+    for (const [xrMesh, threeMesh] of Array.from(
+      this.xrMeshToThreeMesh.entries()
+    )) {
+      this.removeMesh(xrMesh, threeMesh);
+    }
+  }
+
+  private getDefaultMaterial(): THREE.MeshBasicMaterial {
+    return (this.defaultMaterial ??= new THREE.MeshBasicMaterial({
+      visible: false,
+    }));
+  }
+
   /**
    * Injects a set of meshes from the desktop simulator, bypassing the WebXR
    * `frame.detectedMeshes` path. Mirrors `PlaneDetector.setSimulatorPlanes`.
    */
   setSimulatorMeshes(meshes: SimulatorMesh[]) {
-    this.usingSimulatorMeshes = true;
-
-    for (const [xrMesh, threeMesh] of this.xrMeshToThreeMesh) {
-      this.removeMesh(xrMesh, threeMesh);
-    }
+    if (this.sourceState.kind === 'disposed') return [];
+    this.sourceState = {kind: 'simulator'};
+    this.clearTrackedMeshes();
 
     for (const simMesh of meshes) {
       const material =
         (simMesh.semanticLabel &&
           this.debugMaterials.get(simMesh.semanticLabel)) ||
         this.fallbackDebugMaterial ||
-        this.defaultMaterial;
+        this.getDefaultMaterial();
       const threeMesh = new DetectedMesh(simMesh, material);
       if (simMesh.position) {
         threeMesh.position.copy(simMesh.position);
@@ -243,47 +295,50 @@ export class MeshDetector extends Script {
   }
 
   clearSimulatorMeshes() {
-    if (!this.usingSimulatorMeshes) return;
-    for (const [source, mesh] of Array.from(this.xrMeshToThreeMesh.entries())) {
-      this.removeMesh(source, mesh);
-    }
-    this.usingSimulatorMeshes = false;
+    if (this.sourceState.kind !== 'simulator') return;
+    this.clearTrackedMeshes();
+    this.sourceState = {kind: 'idle'};
   }
 
   override dispose() {
-    for (const [xrMesh, threeMesh] of Array.from(
-      this.xrMeshToThreeMesh.entries()
-    )) {
-      this.removeMesh(xrMesh, threeMesh);
-    }
+    this.clearTrackedMeshes();
 
-    this.defaultMaterial.dispose();
+    this.defaultMaterial?.dispose();
+    this.defaultMaterial = undefined;
     this.fallbackDebugMaterial?.dispose();
     this.fallbackDebugMaterial = null;
     for (const material of this.debugMaterials.values()) {
       material.dispose();
     }
     this.debugMaterials.clear();
-    this.usingSimulatorMeshes = false;
+    this.lastMeshUpdateTime = 0;
+    this.lastCleanupTime = 0;
+    this.sourceState = {kind: 'disposed'};
     this.physics = undefined;
   }
 
-  private createMesh(frame: XRFrame, xrMesh: XRMesh) {
+  private createMesh(
+    frame: XRFrame,
+    xrMesh: XRMesh,
+    referenceSpace: XRReferenceSpace
+  ) {
     const semanticLabel = xrMesh.semanticLabel;
     const material =
       (semanticLabel && this.debugMaterials.get(semanticLabel)) ||
       this.fallbackDebugMaterial ||
-      this.defaultMaterial;
+      this.getDefaultMaterial();
     const mesh = new DetectedMesh(xrMesh, material);
-    this.updateMeshPose(frame, xrMesh, mesh);
+    this.updateMeshPose(frame, xrMesh, mesh, referenceSpace);
     return mesh;
   }
 
-  private updateMeshPose(frame: XRFrame, xrMesh: XRMesh, mesh: THREE.Mesh) {
-    const pose = frame.getPose(
-      xrMesh.meshSpace,
-      this.renderer.xr.getReferenceSpace()!
-    );
+  private updateMeshPose(
+    frame: XRFrame,
+    xrMesh: XRMesh,
+    mesh: THREE.Mesh,
+    referenceSpace: XRReferenceSpace
+  ) {
+    const pose = frame.getPose(xrMesh.meshSpace, referenceSpace);
     if (pose) {
       mesh.position.copy(pose.transform.position);
       mesh.quaternion.copy(pose.transform.orientation);

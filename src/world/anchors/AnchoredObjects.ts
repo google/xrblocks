@@ -59,8 +59,14 @@ function makePose(
  * copying poses across each frame. This owns that, so an app anchors an object
  * and then forgets about it.
  */
+type AnchoredObjectsState = {kind: 'active'} | {kind: 'disposed'};
+
 export class AnchoredObjects {
   private readonly objects = new Map<string, THREE.Object3D>();
+  private readonly inFlightAnchors = new Set<string>();
+  private readonly unsubscribeInvalidated: () => void;
+  private state: AnchoredObjectsState = {kind: 'active'};
+  private clearGeneration = 0;
 
   /**
    * @param manager - The anchor subsystem to attach through.
@@ -69,7 +75,11 @@ export class AnchoredObjects {
   constructor(
     private readonly manager: AnchorManager,
     private readonly parent: THREE.Object3D
-  ) {}
+  ) {
+    this.unsubscribeInvalidated = this.manager.onAnchorsInvalidated((ids) => {
+      this.detachIds(ids);
+    });
+  }
 
   /**
    * Anchors an object where it currently sits, and saves it.
@@ -82,6 +92,8 @@ export class AnchoredObjects {
     object: THREE.Object3D,
     label: string
   ): Promise<TrackedAnchor | null> {
+    if (this.state.kind !== 'active') return null;
+    const generation = this.clearGeneration;
     const position = new THREE.Vector3();
     const quaternion = new THREE.Quaternion();
     object.getWorldPosition(position);
@@ -92,11 +104,37 @@ export class AnchoredObjects {
       label
     );
     if (!tracked) return null;
+    if (
+      this.state.kind !== 'active' ||
+      this.clearGeneration !== generation ||
+      !this.manager.has(tracked.id)
+    ) {
+      if (this.manager.has(tracked.id)) {
+        this.manager.delete(tracked.id);
+      }
+      return null;
+    }
 
-    await this.manager.persist(tracked.id);
-    if (object.parent !== this.parent) this.parent.add(object);
-    this.objects.set(tracked.id, object);
-    return tracked;
+    this.inFlightAnchors.add(tracked.id);
+    try {
+      await this.manager.persist(tracked.id);
+      if (
+        this.state.kind !== 'active' ||
+        this.clearGeneration !== generation ||
+        !this.inFlightAnchors.has(tracked.id) ||
+        !this.manager.has(tracked.id)
+      ) {
+        if (this.manager.has(tracked.id)) {
+          this.manager.delete(tracked.id);
+        }
+        return null;
+      }
+      if (object.parent !== this.parent) this.parent.add(object);
+      this.objects.set(tracked.id, object);
+      return tracked;
+    } finally {
+      this.inFlightAnchors.delete(tracked.id);
+    }
   }
 
   /**
@@ -106,9 +144,16 @@ export class AnchoredObjects {
    * @returns How many objects were restored.
    */
   async restore(factory: AnchoredObjectFactory): Promise<number> {
+    if (this.state.kind !== 'active') return 0;
+    const generation = this.clearGeneration;
+    const results = await this.manager.restoreAll();
+    if (this.state.kind !== 'active' || this.clearGeneration !== generation)
+      return 0;
+
     let restored = 0;
-    for (const result of await this.manager.restoreAll()) {
+    for (const result of results) {
       if (result.status !== 'restored' || !result.anchor) continue;
+      if (!this.manager.has(result.anchor.id)) continue;
       // restoreAll hands back the anchor it already has, so a second restore
       // would build a duplicate object and strand the first one in the scene,
       // untracked and never moved again.
@@ -132,7 +177,12 @@ export class AnchoredObjects {
    *     anchors, which hold their own pose.
    */
   update(referenceSpace?: XRReferenceSpace): void {
-    for (const [id, object] of this.objects) {
+    if (this.state.kind !== 'active') return;
+    for (const [id, object] of [...this.objects]) {
+      if (!this.manager.has(id)) {
+        this.detachIds([id]);
+        continue;
+      }
       const pose = this.manager.getPose(id, referenceSpace);
       if (!pose) continue;
       const {position, orientation} = pose.transform;
@@ -151,11 +201,7 @@ export class AnchoredObjects {
    * @param id - Id of the anchor to remove.
    */
   remove(id: string): void {
-    const object = this.objects.get(id);
-    if (object) {
-      this.parent.remove(object);
-      this.objects.delete(id);
-    }
+    this.detachIds([id]);
     this.manager.delete(id);
   }
 
@@ -178,7 +224,34 @@ export class AnchoredObjects {
 
   /** Detaches everything and forgets every saved anchor. */
   clear(): void {
-    for (const id of [...this.objects.keys()]) this.remove(id);
+    this.clearGeneration++;
+    const ids = new Set<string>([
+      ...this.objects.keys(),
+      ...this.inFlightAnchors,
+    ]);
+    this.inFlightAnchors.clear();
+    for (const id of ids) this.remove(id);
     this.manager.forgetAll();
+  }
+
+  /** Detaches all tracked objects and unsubscribes from the anchor manager. */
+  dispose(): void {
+    if (this.state.kind === 'disposed') return;
+    this.state = {kind: 'disposed'};
+    this.clearGeneration++;
+    this.unsubscribeInvalidated();
+    this.detachIds([...this.objects.keys()]);
+    this.inFlightAnchors.clear();
+  }
+
+  private detachIds(ids: readonly string[]): void {
+    for (const id of ids) {
+      this.inFlightAnchors.delete(id);
+      const object = this.objects.get(id);
+      if (object) {
+        this.parent.remove(object);
+        this.objects.delete(id);
+      }
+    }
   }
 }
