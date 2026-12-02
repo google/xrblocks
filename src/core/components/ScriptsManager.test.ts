@@ -190,3 +190,273 @@ it('releases the script and its registrations even when a cancellation hook thro
   expect(app.position.x).toBe(0);
   scripts.beforeDispose = undefined;
 });
+
+it('initializes descendant scripts bottom-up before their parent while keeping siblings concurrent', async () => {
+  const childReady = gate();
+  const childStarted = gate();
+  const order: string[] = [];
+
+  class GrandChild extends Script {
+    value?: string;
+    init() {
+      this.value = 'grandchild-ready';
+      order.push('grandchild');
+    }
+  }
+
+  class Child extends Script {
+    grandChild = new GrandChild();
+    summary?: string;
+    constructor() {
+      super();
+      this.add(this.grandChild);
+    }
+    async init() {
+      expect(this.grandChild.value).toBe('grandchild-ready');
+      order.push('child:start');
+      childStarted.resolve();
+      await childReady.promise;
+      this.summary = `${this.grandChild.value}+child-ready`;
+      order.push('child:end');
+    }
+  }
+
+  class Sibling extends Script {
+    init() {
+      order.push('sibling');
+    }
+  }
+
+  class Parent extends Script {
+    child = new Child();
+    sibling = new Sibling();
+    observed?: string;
+    constructor() {
+      super();
+      const container = new THREE.Group();
+      container.add(this.child);
+      this.add(container, this.sibling);
+    }
+    init() {
+      this.observed = this.child.summary;
+      order.push('parent');
+    }
+  }
+
+  const scripts = manager();
+  const scene = new THREE.Scene();
+  const parent = new Parent();
+  scene.add(parent);
+
+  const syncing = scripts.syncScriptsWithScene(scene);
+  await childStarted.promise;
+  // Sibling runs concurrently while Child is suspended; Parent must wait.
+  await vi.waitFor(() => expect(order).toContain('sibling'));
+  expect(order).not.toContain('parent');
+
+  childReady.resolve();
+  await syncing;
+
+  expect(parent.observed).toBe('grandchild-ready+child-ready');
+  expect(order.indexOf('grandchild')).toBeLessThan(
+    order.indexOf('child:start')
+  );
+  expect(order.indexOf('child:end')).toBeLessThan(order.indexOf('parent'));
+});
+
+it('still initializes a parent script when a descendant script fails init', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+
+  class BrokenChild extends Script {
+    init() {
+      throw new Error('Child failed');
+    }
+  }
+
+  class ResilientParent extends Script {
+    initialized = false;
+    constructor() {
+      super();
+      this.add(new BrokenChild());
+    }
+    init() {
+      this.initialized = true;
+    }
+    update() {
+      this.position.x++;
+    }
+  }
+
+  const scripts = manager();
+  const scene = new THREE.Scene();
+  const parent = new ResilientParent();
+  scene.add(parent);
+  await scripts.syncScriptsWithScene(scene);
+
+  expect(parent.initialized).toBe(true);
+  scripts.update(0, {} as XRFrame);
+  expect(parent.position.x).toBe(1);
+});
+
+it('skips parent init if the parent is removed while waiting on a child script', async () => {
+  const childReady = gate();
+  const childStarted = gate();
+  let parentStarts = 0;
+  let parentDisposals = 0;
+
+  class SlowChild extends Script {
+    async init() {
+      childStarted.resolve();
+      await childReady.promise;
+    }
+  }
+
+  class CancelledParent extends Script {
+    constructor() {
+      super();
+      this.add(new SlowChild());
+    }
+    init() {
+      parentStarts++;
+    }
+    dispose() {
+      parentDisposals++;
+    }
+  }
+
+  const scripts = manager();
+  const scene = new THREE.Scene();
+  const parent = new CancelledParent();
+  scene.add(parent);
+  const initial = scripts.syncScriptsWithScene(scene);
+  await childStarted.promise;
+  scene.remove(parent);
+  const removal = scripts.syncScriptsWithScene(scene);
+  childReady.resolve();
+  await Promise.all([initial, removal]);
+
+  expect(parentStarts).toBe(0);
+  expect(parentDisposals).toBe(0);
+});
+
+it('initializes descendant scripts bottom-up when initScript is called directly', async () => {
+  const childReady = gate();
+  const childStarted = gate();
+  const order: string[] = [];
+
+  class GrandChild extends Script {
+    value?: string;
+    init() {
+      this.value = 'grandchild-ready';
+      order.push('grandchild');
+    }
+  }
+
+  class PrivateChild extends Script {
+    init() {
+      order.push('private');
+    }
+  }
+
+  class Child extends Script {
+    grandChild = new GrandChild();
+    summary?: string;
+    constructor() {
+      super();
+      this.add(this.grandChild);
+    }
+    async init() {
+      expect(this.grandChild.value).toBe('grandchild-ready');
+      order.push('child:start');
+      childStarted.resolve();
+      await childReady.promise;
+      this.summary = `${this.grandChild.value}+child-ready`;
+      order.push('child:end');
+    }
+  }
+
+  class Sibling extends Script {
+    init() {
+      order.push('sibling');
+    }
+  }
+
+  class Composite extends Script {
+    child = new Child();
+    sibling = new Sibling();
+    observed?: string;
+    constructor() {
+      super();
+      const privateBranch = new THREE.Group();
+      privateBranch.userData.xrblocksPrivate = true;
+      privateBranch.add(new PrivateChild());
+      this.add(this.child, this.sibling, privateBranch);
+    }
+    init() {
+      this.observed = this.child.summary;
+      order.push('parent');
+    }
+  }
+
+  const scripts = manager();
+  const composite = new Composite();
+  const initializing = scripts.initScript(composite);
+  await childStarted.promise;
+  await vi.waitFor(() => expect(order).toContain('sibling'));
+  expect(order).not.toContain('parent');
+
+  childReady.resolve();
+  await initializing;
+
+  expect(composite.observed).toBe('grandchild-ready+child-ready');
+  expect(order).not.toContain('private');
+  expect(order.indexOf('grandchild')).toBeLessThan(
+    order.indexOf('child:start')
+  );
+  expect(order.indexOf('child:end')).toBeLessThan(order.indexOf('parent'));
+});
+
+it('still initializes parent via initScript when a descendant fails init and supports includeDescendants: false', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+
+  class BrokenChild extends Script {
+    init() {
+      throw new Error('Child failed');
+    }
+  }
+
+  class ResilientParent extends Script {
+    initialized = false;
+    constructor() {
+      super();
+      this.add(new BrokenChild());
+    }
+    init() {
+      this.initialized = true;
+    }
+  }
+
+  const scripts = manager();
+  const parent = new ResilientParent();
+  await scripts.initScript(parent);
+  expect(parent.initialized).toBe(true);
+
+  const childOrder: string[] = [];
+  class DeferredChild extends Script {
+    init() {
+      childOrder.push('child');
+    }
+  }
+  class SystemParent extends Script {
+    constructor() {
+      super();
+      this.add(new DeferredChild());
+    }
+    init() {
+      childOrder.push('parent');
+    }
+  }
+  const systemParent = new SystemParent();
+  await scripts.initScript(systemParent, {includeDescendants: false});
+  expect(childOrder).toEqual(['parent']);
+});

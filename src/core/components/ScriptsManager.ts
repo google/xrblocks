@@ -64,6 +64,7 @@ type IndexedScriptHook =
 
 interface PendingInitialization {
   readonly script: Script;
+  readonly prerequisitesSettled?: Promise<PromiseSettledResult<void>[]>;
   promise: Promise<void>;
   connection: 'connected' | 'disconnected' | 'reconnected';
 }
@@ -168,6 +169,7 @@ export class ScriptsManager
   private readonly failedScripts = new Set<Script>();
   private readonly syncPromises: Promise<void>[] = [];
   private readonly traversalStack: THREE.Object3D[] = [];
+  private readonly postOrderNodes: THREE.Object3D[] = [];
   private disposed = false;
   private disposalPromise?: Promise<void>;
 
@@ -304,11 +306,76 @@ export class ScriptsManager
 
   /**
    * Initializes a script and adds it to the set of scripts which will receive
-   * callbacks. Concurrent calls share one initialization.
+   * callbacks. By default, uninitialized descendant scripts in its subtree are
+   * initialized bottom-up first. Concurrent calls share one initialization.
    * @param script - The script to initialize
+   * @param options - Optional initialization behavior overrides.
    * @returns A promise which resolves when the script is initialized.
    */
-  initScript(script: Script): Promise<void> {
+  initScript(
+    script: Script,
+    options?: {includeDescendants?: boolean}
+  ): Promise<void> {
+    if (this.disposed) {
+      return Promise.reject(new Error('ScriptsManager has been disposed.'));
+    }
+    if (this.activeScripts.has(script) || this.failedScripts.has(script)) {
+      return SCRIPT_READY;
+    }
+    if (this.pendingInitializations.has(script)) {
+      return this.startScriptInit(script);
+    }
+    const includeDescendants = options?.includeDescendants ?? true;
+    if (includeDescendants && script.children.length > 0) {
+      this.initSubtreeDescendants(script);
+    }
+    const prerequisites =
+      includeDescendants &&
+      this.pendingInitializations.size > 0 &&
+      script.children.length > 0
+        ? this.collectPendingDescendantPromises(script)
+        : undefined;
+    return this.startScriptInit(script, prerequisites);
+  }
+
+  private initSubtreeDescendants(root: Script): void {
+    const stack: THREE.Object3D[] = [];
+    const postOrder: THREE.Object3D[] = [];
+    for (let index = 0; index < root.children.length; index++) {
+      stack.push(root.children[index]);
+    }
+    while (stack.length > 0) {
+      const object = stack.pop()!;
+      if (object.userData.xrblocksPrivate === true) continue;
+      postOrder.push(object);
+      for (let index = 0; index < object.children.length; index++) {
+        stack.push(object.children[index]);
+      }
+    }
+    for (let index = postOrder.length - 1; index >= 0; index--) {
+      const object = postOrder[index];
+      if (!(object as MaybeScript).isXRScript) continue;
+      const descendant = object as Script;
+      if (
+        this.activeScripts.has(descendant) ||
+        this.failedScripts.has(descendant)
+      ) {
+        continue;
+      }
+      const prerequisites =
+        !this.pendingInitializations.has(descendant) &&
+        this.pendingInitializations.size > 0 &&
+        descendant.children.length > 0
+          ? this.collectPendingDescendantPromises(descendant)
+          : undefined;
+      this.startScriptInit(descendant, prerequisites);
+    }
+  }
+
+  private startScriptInit(
+    script: Script,
+    prerequisites?: readonly Promise<void>[]
+  ): Promise<void> {
     if (this.disposed) {
       return Promise.reject(new Error('ScriptsManager has been disposed.'));
     }
@@ -323,8 +390,13 @@ export class ScriptsManager
       return pending.promise;
     }
 
+    const prerequisitesSettled =
+      prerequisites && prerequisites.length > 0
+        ? Promise.allSettled(prerequisites)
+        : undefined;
     const entry: PendingInitialization = {
       script,
+      prerequisitesSettled,
       promise: SCRIPT_READY,
       connection: 'connected',
     };
@@ -339,26 +411,31 @@ export class ScriptsManager
     let failed = false;
     let initializationError: unknown;
     try {
-      try {
-        await this.initScriptFunction(entry.script);
-      } catch (error: unknown) {
-        failed = true;
-        initializationError = error;
-        console.error(
-          `An error occurred in script ${entry.script.name || entry.script.constructor.name} [init]:`,
-          error
-        );
-        if (entry.connection === 'connected') {
-          this.failedScripts.add(entry.script);
-        }
+      if (entry.prerequisitesSettled) {
+        await entry.prerequisitesSettled;
       }
+      if (entry.connection === 'connected') {
+        try {
+          await this.initScriptFunction(entry.script);
+        } catch (error: unknown) {
+          failed = true;
+          initializationError = error;
+          console.error(
+            `An error occurred in script ${entry.script.name || entry.script.constructor.name} [init]:`,
+            error
+          );
+          if (entry.connection === 'connected') {
+            this.failedScripts.add(entry.script);
+          }
+        }
 
-      if (entry.connection !== 'connected') {
-        this.disposeScript(entry.script);
-      } else if (!failed) {
-        this.activeScripts.add(entry.script);
-        this.failedScripts.delete(entry.script);
-        this.indexScript(entry.script);
+        if (entry.connection !== 'connected') {
+          this.disposeScript(entry.script);
+        } else if (!failed) {
+          this.activeScripts.add(entry.script);
+          this.failedScripts.delete(entry.script);
+          this.indexScript(entry.script);
+        }
       }
     } finally {
       if (this.pendingInitializations.get(entry.script) === entry) {
@@ -367,7 +444,11 @@ export class ScriptsManager
     }
 
     if (entry.connection === 'reconnected') {
-      await this.initScript(entry.script);
+      const prerequisites =
+        this.pendingInitializations.size > 0 && entry.script.children.length > 0
+          ? this.collectPendingDescendantPromises(entry.script)
+          : undefined;
+      await this.startScriptInit(entry.script, prerequisites);
       return;
     }
     if (initializationError !== undefined) {
@@ -478,23 +559,55 @@ export class ScriptsManager
       const script = object as Script;
       this.seenScripts.add(script);
       if (!this.activeScripts.has(script) && !this.failedScripts.has(script)) {
-        this.syncPromises.push(this.initScript(script));
+        const prerequisites =
+          !this.pendingInitializations.has(script) &&
+          this.pendingInitializations.size > 0 &&
+          script.children.length > 0
+            ? this.collectPendingDescendantPromises(script)
+            : undefined;
+        this.syncPromises.push(this.startScriptInit(script, prerequisites));
       }
     }
   };
 
+  private collectPendingDescendantPromises(
+    root: Script
+  ): Promise<void>[] | undefined {
+    let prerequisites: Promise<void>[] | undefined;
+    const stack: THREE.Object3D[] = [...root.children];
+    while (stack.length > 0) {
+      const object = stack.pop()!;
+      if (object.userData.xrblocksPrivate === true) continue;
+      const pending = this.pendingInitializations.get(object as Script);
+      if (pending) {
+        prerequisites ??= [];
+        prerequisites.push(pending.promise);
+      }
+      for (let index = 0; index < object.children.length; index++) {
+        stack.push(object.children[index]);
+      }
+    }
+    return prerequisites;
+  }
+
   private scanScene(scene: THREE.Scene): void {
     const stack = this.traversalStack;
+    const postOrder = this.postOrderNodes;
     stack.length = 0;
+    postOrder.length = 0;
     stack.push(scene);
     while (stack.length > 0) {
       const object = stack.pop()!;
       if (object.userData.xrblocksPrivate === true) continue;
-      this.checkScript(object);
-      for (let index = object.children.length - 1; index >= 0; index--) {
+      postOrder.push(object);
+      for (let index = 0; index < object.children.length; index++) {
         stack.push(object.children[index]);
       }
     }
+    for (let index = postOrder.length - 1; index >= 0; index--) {
+      this.checkScript(postOrder[index]);
+    }
+    postOrder.length = 0;
   }
 
   /**

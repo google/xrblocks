@@ -339,6 +339,144 @@ describe('Core lifetime through its actual startup path', () => {
     expect(() => vi.advanceTimersByTime(100)).not.toThrow();
     expect(output.state.disposed).toBe(true);
   });
+
+  it('initializes scripts added during init before the first frame update runs', async () => {
+    const output = rendererBoundary();
+    const observed: number[] = [];
+
+    class GrandChild extends Script {
+      data?: {value: number};
+      init() {
+        this.data = {value: 42};
+      }
+    }
+
+    class Child extends Script {
+      grandChild?: GrandChild;
+      async init() {
+        await Promise.resolve();
+        this.grandChild = new GrandChild();
+        this.add(this.grandChild);
+      }
+    }
+
+    class Parent extends Script {
+      child?: Child;
+      init() {
+        this.child = new Child();
+        this.add(this.child);
+      }
+      update() {
+        observed.push(this.child!.grandChild!.data!.value);
+      }
+    }
+
+    core = new Core();
+    const parent = new Parent();
+    core.scene.add(parent);
+    const options = new Options().enableSerializer(output.renderer);
+    options.catchScriptExceptions = false;
+    await core.init(options);
+
+    expect(parent.child?.grandChild?.data?.value).toBe(42);
+    output.frame(1000);
+    expect(observed).toEqual([42]);
+  });
+
+  it('initializes constructor-added child scripts before their parent init runs', async () => {
+    const output = rendererBoundary();
+    let observedInParentInit: string | undefined;
+
+    class Child extends Script {
+      state?: {label: string};
+      init() {
+        this.state = {label: 'ready'};
+      }
+      readLabel(): string {
+        return this.state!.label;
+      }
+    }
+
+    class Parent extends Script {
+      child = new Child();
+      constructor() {
+        super();
+        this.add(this.child);
+      }
+      init() {
+        observedInParentInit = this.child.readLabel();
+      }
+    }
+
+    core = new Core();
+    core.scene.add(new Parent());
+    const options = new Options().enableSerializer(output.renderer);
+    options.catchScriptExceptions = false;
+    await core.init(options);
+
+    expect(observedInParentInit).toBe('ready');
+  });
+
+  it('bounds startup script initialization passes when scripts keep spawning new children', async () => {
+    const output = rendererBoundary();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let created = 0;
+
+    class RecursiveSpawner extends Script {
+      init() {
+        created++;
+        this.add(new RecursiveSpawner());
+      }
+    }
+
+    core = new Core();
+    core.scene.add(new RecursiveSpawner());
+    await core.init(new Options().enableSerializer(output.renderer));
+
+    expect(core.lifecycle).toBe('running');
+    expect(created).toBeGreaterThan(1);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('did not settle')
+    );
+  });
+
+  it('initializes core user and transition scripts before app scripts even with XR transitions or user children', async () => {
+    const output = rendererBoundary();
+    let appObservedControllers = 0;
+    let appObservedSelecting = true;
+    let headChildObservedControllers = 0;
+
+    class HeadChild extends Script {
+      init() {
+        headChildObservedControllers = core.user.controllers.length;
+      }
+    }
+
+    class PaintLikeApp extends Script {
+      init() {
+        appObservedControllers = core.user.controllers.length;
+        appObservedSelecting = core.user.isSelecting();
+        core.user.enablePivots();
+        core.transition?.toVR({color: 0x000000});
+      }
+    }
+
+    core = new Core();
+    core.user.add(new HeadChild());
+    core.scene.add(new PaintLikeApp());
+    const options = new Options().enableSerializer(output.renderer);
+    options.enableXRTransitions();
+    options.catchScriptExceptions = false;
+    await core.init(options);
+
+    expect(appObservedControllers).toBeGreaterThan(0);
+    expect(appObservedSelecting).toBe(false);
+    expect(headChildObservedControllers).toBeGreaterThan(0);
+    expect(core.transition?.parent).toBe(core.scene);
+    expect(core.transition?.currentMode).toBe('VR');
+    output.frame(1000);
+    expect(core.transition?.parent).toBe(core.scene);
+  });
 });
 
 describe('Core runtime loading', () => {

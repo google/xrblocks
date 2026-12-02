@@ -31,11 +31,12 @@ export interface SceneEditorOptions {
  *
  * Usage: `xb.add(new SceneEditor({}))`. Every dependency (SceneManager,
  * SelectionManager, TransformGizmo, CommandHistory, and all four UI
- * panels) is constructed and wired together internally as children of
- * this Script -- the framework auto-discovers nested scripts via
- * `scene.traverse()`, so a single `xb.add()` on this object is enough.
- * Every panel injects its own DOM/CSS at runtime, so no markup is
- * required in the consuming app's index.html.
+ * panels) is constructed and wired together internally, then attached as
+ * children in `init()` so `SceneEditor.update()` runs before its child
+ * scripts refresh against `editorActive`. The framework auto-discovers
+ * nested scripts via `scene.traverse()`, so a single `xb.add()` on this
+ * object is enough. Every panel injects its own DOM/CSS at runtime, so no
+ * markup is required in the consuming app's index.html.
  */
 export class SceneEditor extends xb.Script {
   commandHistory: CommandHistory;
@@ -119,14 +120,35 @@ export class SceneEditor extends xb.Script {
       this.commandHistory.clearHistory();
     };
 
-    this.add(this.commandHistory);
-    this.add(this.sceneManager);
-    this.add(this.selectionManager);
-    this.add(this.modelPickerPanel);
-    this.add(this.transformGizmo);
-    this.add(this.transformInspectorPanel);
-    this.add(this.scenePanel);
-    this.add(this.hierarchyPanel);
+    this.syncEditorActive();
+  }
+
+  override init() {
+    this.syncEditorActive();
+    // Attach children in init() rather than constructor() so SceneEditor
+    // finishes init() first and refreshes editorActive before its child
+    // scripts run update() each frame.
+    this.add(
+      this.commandHistory,
+      this.sceneManager,
+      this.selectionManager,
+      this.modelPickerPanel,
+      this.transformGizmo,
+      this.transformInspectorPanel,
+      this.scenePanel,
+      this.hierarchyPanel
+    );
+  }
+
+  private syncEditorActive() {
+    const active =
+      xb.core.simulatorRunning &&
+      xb.core.simulator?.controls.simulatorMode === xb.SimulatorMode.EDITOR &&
+      !this.inRealXRSession;
+
+    this.selectionManager.editorActive = active;
+    this.commandHistory.editorActive = active;
+    this.root.style.display = active ? '' : 'none';
   }
 
   /** Editor chrome (2D panels, gizmo, selection highlights, keyboard
@@ -138,14 +160,7 @@ export class SceneEditor extends xb.Script {
    * Simulator-owned models are untouched by this -- they are environment
    * content, not editor chrome, and render normally even in a real headset. */
   override update() {
-    const active =
-      xb.core.simulatorRunning &&
-      xb.core.simulator?.controls.simulatorMode === xb.SimulatorMode.EDITOR &&
-      !this.inRealXRSession;
-
-    this.selectionManager.editorActive = active;
-    this.commandHistory.editorActive = active;
-    this.root.style.display = active ? '' : 'none';
+    this.syncEditorActive();
   }
 
   /** Hard safety net: force the editor inert the instant a real XR
@@ -158,10 +173,12 @@ export class SceneEditor extends xb.Script {
   override onXRSessionStarted() {
     this.inRealXRSession = true;
     this.selectionManager.clearSelection();
+    this.syncEditorActive();
   }
 
   override onXRSessionEnded() {
     this.inRealXRSession = false;
+    this.syncEditorActive();
   }
 
   override dispose() {

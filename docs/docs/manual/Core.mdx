@@ -36,6 +36,34 @@ Put application behavior in [`Script`](Scripts.md) objects. Register them before
 initialization. Engine-created objects can be undefined in a constructor, so use
 them in or after `init()`.
 
+### Script initialization order
+
+During `xb.init()`, built-in core system scripts (`xb.user`, `xb.sound`,
+`xb.world`, `xb.context`, and enabled transition, gesture, or AI systems)
+initialize before application scripts, so app `init()` methods can safely read
+engine state such as `xb.user.controllers` or call `xb.user.enablePivots()`.
+
+Application scripts already in the scene initialize bottom-up: a parent
+`Script`'s `init()` waits for any child `Script`s already in its subtree to
+finish initializing first. Scripts added during `init()` are discovered and
+initialized in follow-up passes before the first `update()` frame runs.
+
+`THREE.Object3D.add()` does not run `init()` synchronously. If a parent script
+needs a child script's `init()` state inside its own `init()`, either construct
+and add the child in `constructor()` or attach it first (`this.add(child)`) and
+then call `await xb.initScript(child)` inside an `async init()`.
+`xb.initScript(child)` initializes any uninitialized descendant scripts in
+`child`'s subtree bottom-up before running `child.init()`, and attaching
+`child` first keeps async scripts connected to the scene lifecycle.
+
+Lifecycle hooks such as `update()` run in initialization completion order.
+Because constructor-added children finish `init()` before their parent, their
+`init()` and `update()` run before the parent's. If a child script reads state
+set up during `parent.init()` (for example, `VisibilityTransition` or `Orbit`
+sampling its parent's initial visibility, scale, or bounds) or needs `parent.update()`
+to refresh shared state first, add that child inside `parent.init()` instead of
+`constructor()` — follow-up startup passes still initialize it before frame 1.
+
 ## Configure before initialization
 
 `Options` is the application configuration boundary:
