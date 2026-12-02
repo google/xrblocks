@@ -4,10 +4,14 @@ import * as xb from 'xrblocks';
 /**
  * Demonstrates summoning, dismissing, and reading the host OS system keyboard
  * (such as Gboard on Android XR) via a DOM text input controlled by spatial UI.
+ *
+ * This template targets immersive WebXR (`options.formFactor = 'xr'`) and
+ * disables the desktop simulator.
  */
 class SystemKeyboardScene extends xb.Script {
   constructor() {
     super();
+    this.card = null;
     this.textInput = null;
     this.displayText = null;
   }
@@ -22,7 +26,7 @@ class SystemKeyboardScene extends xb.Script {
       style: {fontSize: 22, color: '#ffffff', textAlign: 'center'},
     });
 
-    const card = new xb.UICard({
+    this.card = new xb.UICard({
       size: {width: 0.65, height: 'auto'},
       manipulation: true,
       edge: true,
@@ -56,8 +60,24 @@ class SystemKeyboardScene extends xb.Script {
         new xb.UIExitButton(),
       ],
     });
-    card.position.set(0, 1.45, -1.1);
-    this.add(card);
+    this.card.position.set(0, 1.45, -1.1);
+    this.add(this.card);
+
+    this.setSessionActive(Boolean(xb.core.renderer?.xr?.isPresenting));
+  }
+
+  onXRSessionStarted() {
+    this.setSessionActive(true);
+  }
+
+  onXRSessionEnded() {
+    this.textInput?.blur();
+    this.setSessionActive(false);
+  }
+
+  setSessionActive(active) {
+    if (this.card) this.card.visible = active;
+    if (this.textInput) this.textInput.hidden = !active;
   }
 
   /**
@@ -71,6 +91,10 @@ class SystemKeyboardScene extends xb.Script {
 }
 
 const options = new xb.Options();
+options.formFactor = 'xr';
 options.setAppTitle('System Keyboard');
+options.setAppDescription(
+  'Open on a WebXR headset to test the host OS system keyboard.'
+);
 xb.add(new SystemKeyboardScene());
 await xb.init(options);

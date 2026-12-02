@@ -8,14 +8,13 @@ Android XR) using a DOM `<input id="main-input">` controlled by spatial
 the system keyboard reopens even if it was previously dismissed while the field
 kept DOM focus.
 
-### Desktop Controls (User Mode)
-
-- **Summon Keyboard:** Click **Summon Keyboard** to focus the top-left DOM text
-  input. Simulator keyboard navigation pauses automatically while focused so you
-  can type directly.
-- **Hide Keyboard:** Click **Hide Keyboard** to blur the DOM text input.
-- **Get Text:** Click **Get Text** to display the current input value on the
-  spatial card.
+:::note XR-only template
+This template sets `options.formFactor = 'xr'` to disable the desktop simulator.
+Open this page on a WebXR-capable headset to enter XR and test the host OS
+system keyboard. For editable spatial text fields (`xb.UITextInput`) with an
+optional in-scene virtual keyboard that also runs in the desktop simulator, see
+`samples/spatial_forms`.
+:::
 
 ### XR Controls
 
