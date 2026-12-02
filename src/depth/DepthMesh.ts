@@ -148,8 +148,10 @@ export class DepthMesh extends MeshScript {
   }
 
   /**
-   * Sets a custom material (such as a WebGPU NodeMaterial) and registers a
-   * callback to synchronize uniforms on depth updates.
+   * Sets a custom material (such as a ShaderMaterial or WebGPU NodeMaterial)
+   * and registers a callback to synchronize uniforms on depth updates.
+   * Existing uniforms on the material are preserved while missing depth
+   * texture uniforms are attached as live references.
    *
    * @param material - The material to apply to the depth mesh.
    * @param onUpdate - Optional callback invoked whenever depth uniforms change.
@@ -159,8 +161,23 @@ export class DepthMesh extends MeshScript {
     material.visible =
       this.options.showDebugTexture || this.options.renderShadow;
     if (this.depthTextureMaterialUniforms) {
-      (material as THREE.Material & {uniforms?: unknown}).uniforms =
-        this.depthTextureMaterialUniforms;
+      const materialWithUniforms = material as THREE.Material & {
+        uniforms?: Record<string, THREE.IUniform>;
+      };
+      if (
+        materialWithUniforms.uniforms &&
+        typeof materialWithUniforms.uniforms === 'object'
+      ) {
+        for (const [key, uniform] of Object.entries(
+          this.depthTextureMaterialUniforms
+        )) {
+          if (materialWithUniforms.uniforms[key] === undefined) {
+            materialWithUniforms.uniforms[key] = uniform;
+          }
+        }
+      } else {
+        materialWithUniforms.uniforms = {...this.depthTextureMaterialUniforms};
+      }
     }
     this.material = material;
     if (this.downsampledMesh) {
