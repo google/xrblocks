@@ -595,6 +595,35 @@ describe('real UIKit mounting and layout', () => {
     ).toBe(36);
     expect(corners(row3)).toEqual([undefined, undefined, undefined, undefined]);
   });
+
+  it('restores the theme button fill when clearing backgroundColor with an empty string', () => {
+    const button = new UIButton({
+      label: 'Mode',
+      style: {
+        backgroundColor: '#3b82f6',
+        ':hover': {backgroundColor: '#2563eb'},
+      },
+    });
+    const view = mountUI(
+      new UICard({size: {width: 0.4, height: 'auto'}, children: [button]})
+    );
+    const layer = view
+      .physical(button)
+      .getObjectByName('UnifiedPanelLayer') as UnifiedPanelLayer;
+    expect(layer.properties.peek().fillColor).toBe('#3b82f6');
+
+    button.style.backgroundColor = '';
+    view.commit();
+    expect(layer.properties.peek().fillColor).toBe('#e1e2e8');
+
+    view.mount.present(() => ({hovered: true, active: false, disabled: false}));
+    expect(layer.properties.peek().fillColor).toBe('#2563eb');
+
+    button.style[':hover']!.backgroundColor = '';
+    view.commit();
+    view.mount.present(() => ({hovered: true, active: false, disabled: false}));
+    expect(layer.properties.peek().fillColor).toBe('#f0f1f5');
+  });
 });
 
 describe('dropdown layout and hit routing', () => {

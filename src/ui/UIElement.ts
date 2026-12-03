@@ -506,9 +506,7 @@ export function cloneUIStyle(style: UIStyle): UIStyle {
   for (const [key, value] of Object.entries(style)) {
     validateStyle(key, value, false);
   }
-  return Object.fromEntries(
-    Object.entries(style).map(([key, value]) => [key, cloneStyleValue(value)])
-  ) as UIStyle;
+  return cloneStyleObject(style);
 }
 
 function createStyleProxy<T extends UIStyle | UIStateStyle>(
@@ -520,7 +518,7 @@ function createStyleProxy<T extends UIStyle | UIStateStyle>(
     set(object, property, value) {
       if (typeof property !== 'string') return false;
       validateStyle(property, value, stateOnly);
-      if (value === undefined) {
+      if (isClearedStyleValue(property, value)) {
         if (!Reflect.has(object, property)) return true;
         const previous = Reflect.get(object, property);
         Reflect.deleteProperty(object, property);
@@ -554,7 +552,7 @@ function createNestedStyleValue(
   if (!value || typeof value !== 'object') return value;
   if (isStateStyleKey(property)) {
     return createStyleProxy(
-      cloneStyleValue(value) as UIStateStyle,
+      cloneStyleObject(value as UIStateStyle),
       true,
       onChange
     );
@@ -639,7 +637,7 @@ function validateStyle(
   if (!valid.has(property as never)) {
     throw new Error(`Unknown UI style property "${property}".`);
   }
-  if (value === undefined) return;
+  if (isClearedStyleValue(property, value)) return;
   if (stateOnly && !STATE_STYLE_KEYS.has(property as keyof UIStateStyle)) {
     throw new Error(`UI state styles cannot change "${property}".`);
   }
@@ -847,6 +845,34 @@ function isVector2Like(value: unknown): boolean {
       typeof component === 'number' ? Number.isFinite(component) : false
     )
   );
+}
+
+/** Treats `undefined` and CSS-style `''` on paint/color keys as clearing the property. */
+function isClearedStyleValue(property: string, value: unknown): boolean {
+  return (
+    value === undefined ||
+    (value === '' &&
+      (PAINT_KEYS.has(property as keyof UIStyle) ||
+        COLOR_KEYS.has(property as keyof UIStyle)))
+  );
+}
+
+function cloneStyleObject(style: UIStateStyle): UIStateStyle;
+function cloneStyleObject(style: UIStyle): UIStyle;
+function cloneStyleObject(
+  style: UIStyle | UIStateStyle
+): UIStyle | UIStateStyle {
+  const entries: [string, unknown][] = [];
+  for (const [key, value] of Object.entries(style)) {
+    if (isClearedStyleValue(key, value)) continue;
+    entries.push([
+      key,
+      isStateStyleKey(key)
+        ? cloneStyleObject(value as UIStateStyle)
+        : cloneStyleValue(value),
+    ]);
+  }
+  return Object.fromEntries(entries) as UIStyle;
 }
 
 function cloneStyleValue(value: unknown): unknown {
