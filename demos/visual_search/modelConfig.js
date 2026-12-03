@@ -8,8 +8,8 @@ export const LITERT_WASM_URL = `https://cdn.jsdelivr.net/npm/@litertjs/core@${LI
  * shapes. Hosted in xrblocks/proprietary-assets and served by githack at a
  * pinned commit, so the files never change under a cached copy.
  */
-export const ASSETS_REPO = 'princemittalr/proprietary-assets';
-export const ASSETS_COMMIT = 'e19a55a873314e55c07741522a92b96fecb06c31';
+export const ASSETS_REPO = 'xrblocks/proprietary-assets';
+export const ASSETS_COMMIT = '813ebde98515e6cd3ded5cdfc343e87ea768aefd';
 export const MODEL_BASE = `https://rawcdn.githack.com/${ASSETS_REPO}/${ASSETS_COMMIT}/tflite_models/clip_vit_b32/`;
 export const VISION_MODEL = 'clip_vit_b32_vision_fp16.tflite';
 export const TEXT_MODEL = 'clip_vit_b32_text_fp16.tflite';
