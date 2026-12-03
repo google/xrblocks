@@ -31,12 +31,11 @@ export interface SceneEditorOptions {
  *
  * Usage: `xb.add(new SceneEditor({}))`. Every dependency (SceneManager,
  * SelectionManager, TransformGizmo, CommandHistory, and all four UI
- * panels) is constructed and wired together internally, then attached as
- * children in `init()` so `SceneEditor.update()` runs before its child
- * scripts refresh against `editorActive`. The framework auto-discovers
- * nested scripts via `scene.traverse()`, so a single `xb.add()` on this
- * object is enough. Every panel injects its own DOM/CSS at runtime, so no
- * markup is required in the consuming app's index.html.
+ * panels) is constructed and wired together internally as children of
+ * this Script -- the framework auto-discovers nested scripts via
+ * `scene.traverse()`, so a single `xb.add()` on this object is enough.
+ * Every panel injects its own DOM/CSS at runtime, so no markup is
+ * required in the consuming app's index.html.
  */
 export class SceneEditor extends xb.Script {
   commandHistory: CommandHistory;
@@ -120,14 +119,6 @@ export class SceneEditor extends xb.Script {
       this.commandHistory.clearHistory();
     };
 
-    this.syncEditorActive();
-  }
-
-  override init() {
-    this.syncEditorActive();
-    // Attach children in init() rather than constructor() so SceneEditor
-    // finishes init() first and refreshes editorActive before its child
-    // scripts run update() each frame.
     this.add(
       this.commandHistory,
       this.sceneManager,
@@ -138,6 +129,11 @@ export class SceneEditor extends xb.Script {
       this.scenePanel,
       this.hierarchyPanel
     );
+    this.syncEditorActive();
+  }
+
+  override init() {
+    this.syncEditorActive();
   }
 
   private syncEditorActive() {

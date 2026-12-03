@@ -1011,12 +1011,12 @@ export class Core {
    * all per-frame updates for subsystems and scripts.
    *
    * Order:
-   * 1. Sample physical input.
-   * 2. Run Script updates.
-   * 3. Reconcile UI layout and world matrices.
-   * 4. Raycast and resolve Interaction.
-   * 5. Present Interaction state.
-   * 6. Render the world and overlays.
+   * 1. Sample physical input and prune externally removed scripts.
+   * 2. Run Script updates in scene-graph pre-order.
+   * 3. Sync scene scripts and direct-touch candidates.
+   * 4. Reconcile UI layout and world matrices.
+   * 5. Raycast and resolve Interaction (syncing again if a discrete interaction fired).
+   * 6. Present Interaction state and render the world and overlays.
    * @param time - The current time in milliseconds.
    * @param frame - The WebXR frame object, if in an XR session.
    */
@@ -1054,8 +1054,8 @@ export class Core {
 
     this.input.sampleSources();
 
-    // Traverse the scene to find all scripts.
-    this.scriptsManager.syncScriptsWithScene(this.scene);
+    // Dispose any scripts removed outside the frame loop before update() runs.
+    this.scriptsManager.pruneDisconnectedScripts(this.scene);
 
     // Run callbacks that use wait frame.
     this.waitFrame.onFrame();
@@ -1069,6 +1069,11 @@ export class Core {
       }
     }
 
+    // Discover scripts added/removed during update() (or between frames) before
+    // UI reconciliation and interaction, so newly added scripts initialize before
+    // the next frame rather than waiting an extra frame.
+    this.scriptsManager.syncScriptsWithScene(this.scene);
+
     const frameCamera = this.getFrameCamera();
     this.uiRenderer.reconcile(deltaSeconds, frameCamera);
     this.interaction.syncTouchCandidates(
@@ -1076,6 +1081,9 @@ export class Core {
     );
     this.scene.updateMatrixWorld();
     this.interaction.update(this.input.getFrame(), deltaSeconds);
+    if (this.scriptsManager.consumeDiscreteInteraction()) {
+      this.scriptsManager.syncScriptsWithScene(this.scene);
+    }
     this.uiRenderer.present();
     this.splats.sync();
 

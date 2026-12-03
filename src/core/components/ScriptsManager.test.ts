@@ -460,3 +460,131 @@ it('still initializes parent via initScript when a descendant fails init and sup
   await scripts.initScript(systemParent, {includeDescendants: false});
   expect(childOrder).toEqual(['parent']);
 });
+
+it('dispatches update and global hooks in scene-graph pre-order regardless of init completion order', async () => {
+  const slowGate = gate();
+  const initOrder: string[] = [];
+  const updateOrder: string[] = [];
+  const keyOrder: string[] = [];
+
+  class Tracked extends Script {
+    constructor(
+      private readonly label: string,
+      private readonly waitFor?: Promise<void>
+    ) {
+      super();
+    }
+    async init() {
+      if (this.waitFor) await this.waitFor;
+      initOrder.push(this.label);
+    }
+    update() {
+      updateOrder.push(this.label);
+    }
+    onKeyDown() {
+      keyOrder.push(this.label);
+    }
+  }
+
+  const slowRoot = new Tracked('slowRoot', slowGate.promise);
+  const fastRoot = new Tracked('fastRoot');
+  const childA = new Tracked('childA');
+  const grandChild = new Tracked('grandChild');
+  const childB = new Tracked('childB');
+  childA.add(grandChild);
+  fastRoot.add(childA, childB);
+
+  const scene = new THREE.Scene();
+  scene.add(slowRoot, fastRoot);
+
+  const scripts = manager();
+  const syncing = scripts.syncScriptsWithScene(scene);
+  await vi.waitFor(() => expect(initOrder).toContain('fastRoot'));
+  slowGate.resolve();
+  await syncing;
+
+  // Bottom-up init finished descendants before fastRoot, and slowRoot last.
+  expect(initOrder.indexOf('grandChild')).toBeLessThan(
+    initOrder.indexOf('childA')
+  );
+  expect(initOrder.indexOf('childA')).toBeLessThan(
+    initOrder.indexOf('fastRoot')
+  );
+  expect(initOrder.at(-1)).toBe('slowRoot');
+
+  // Global hooks still run in deterministic left-to-right scene-graph pre-order.
+  scripts.update(16, {} as XRFrame);
+  scripts.callKeyDown({code: 'KeyA'});
+  expect(updateOrder).toEqual([
+    'slowRoot',
+    'fastRoot',
+    'childA',
+    'grandChild',
+    'childB',
+  ]);
+  expect(keyOrder).toEqual([
+    'slowRoot',
+    'fastRoot',
+    'childA',
+    'grandChild',
+    'childB',
+  ]);
+
+  // Moving slowRoot to the end of scene updates execution order on next sync.
+  updateOrder.length = 0;
+  scene.remove(slowRoot);
+  scene.add(slowRoot);
+  await scripts.syncScriptsWithScene(scene);
+  scripts.update(32, {} as XRFrame);
+  expect(updateOrder).toEqual([
+    'fastRoot',
+    'childA',
+    'grandChild',
+    'childB',
+    'slowRoot',
+  ]);
+});
+
+it('prunes disconnected scripts before update and preserves off-scene initScript updates', async () => {
+  const updated: string[] = [];
+  const disposed: string[] = [];
+
+  class Node extends Script {
+    constructor(private readonly label: string) {
+      super();
+    }
+    update() {
+      updated.push(this.label);
+    }
+    dispose() {
+      disposed.push(this.label);
+    }
+  }
+
+  const scene = new THREE.Scene();
+  const kept = new Node('kept');
+  const removed = new Node('removed');
+  const hidden = new Node('hidden');
+  scene.add(kept, removed, hidden);
+
+  const scripts = manager();
+  await scripts.syncScriptsWithScene(scene);
+
+  // Externally detach one script and move another under an xrblocksPrivate branch.
+  scene.remove(removed);
+  const privateGroup = new THREE.Group();
+  privateGroup.userData.xrblocksPrivate = true;
+  privateGroup.add(hidden);
+  scene.add(privateGroup);
+
+  scripts.pruneDisconnectedScripts(scene);
+  expect(disposed).toEqual(['removed', 'hidden']);
+
+  // An off-scene script initialized directly still runs update() without
+  // duplicating scene scripts.
+  const offScene = new Node('offScene');
+  await scripts.initScript(offScene);
+
+  scripts.update(16, {} as XRFrame);
+  expect(updated).toEqual(['kept', 'offScene']);
+});

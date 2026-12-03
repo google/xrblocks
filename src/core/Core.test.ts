@@ -477,6 +477,139 @@ describe('Core lifetime through its actual startup path', () => {
     output.frame(1000);
     expect(core.transition?.parent).toBe(core.scene);
   });
+
+  it('initializes scripts added during update() before the next frame and runs parent update first', async () => {
+    const output = rendererBoundary();
+    const trace: string[] = [];
+
+    class DynamicChild extends Script {
+      ready = false;
+      init() {
+        this.ready = true;
+        trace.push('child:init');
+      }
+      update() {
+        trace.push('child:update');
+      }
+    }
+
+    class SpawnerParent extends Script {
+      child?: DynamicChild;
+      update() {
+        if (!this.child) {
+          trace.push('parent:update:1');
+          this.child = new DynamicChild();
+          this.add(this.child);
+          return;
+        }
+        trace.push(`parent:update:2:ready=${this.child.ready}`);
+      }
+    }
+
+    core = new Core();
+    core.scene.add(new SpawnerParent());
+    const options = new Options().enableSerializer(output.renderer);
+    options.catchScriptExceptions = false;
+    await core.init(options);
+
+    // Frame 1 spawns child during update(); post-update sync discovers it on
+    // Frame 1 so its init() completes before Frame 2 runs.
+    output.frame(1000);
+    await vi.waitFor(() => expect(trace).toContain('child:init'));
+
+    // Frame 2 runs parent.update() (seeing child.ready === true) before
+    // child.update() in scene-graph pre-order.
+    output.frame(1016);
+    expect(trace).toEqual([
+      'parent:update:1',
+      'child:init',
+      'parent:update:2:ready=true',
+      'child:update',
+    ]);
+  });
+
+  it('initializes scripts added during a discrete interaction callback before the next frame', async () => {
+    const output = rendererBoundary();
+    const events: string[] = [];
+
+    class Spawned extends Script {
+      init() {
+        events.push('spawned:init');
+      }
+      update() {
+        events.push('spawned:update');
+      }
+    }
+
+    class Target extends Script {
+      onObjectSelectEnd() {
+        events.push('target:selectend');
+        this.add(new Spawned());
+      }
+    }
+
+    const target = new Target();
+    core = new Core();
+    core.scene.add(target);
+    const options = new Options().enableSerializer(output.renderer);
+    options.catchScriptExceptions = false;
+    await core.init(options);
+
+    const controller = output.xr.getController(0);
+    const source: XRInputSource = {
+      targetRaySpace: {} as XRSpace,
+      handedness: 'left',
+      targetRayMode: 'tracked-pointer',
+      profiles: ['generic-trigger'],
+    };
+    controller.dispatchEvent({type: 'connected', data: source});
+    controller.userData.lastIntersection = {
+      object: target,
+      point: new THREE.Vector3(0, 0, -1),
+      distance: 1,
+    };
+    controller.dispatchEvent({type: 'selectstart', data: source});
+    output.frame(1000);
+    controller.dispatchEvent({type: 'selectend', data: source});
+    output.frame(1016);
+
+    await vi.waitFor(() => expect(events).toContain('spawned:init'));
+    output.frame(1032);
+    expect(events).toEqual([
+      'target:selectend',
+      'spawned:init',
+      'spawned:update',
+    ]);
+  });
+
+  it('disposes externally removed scripts before update runs on the next frame', async () => {
+    const output = rendererBoundary();
+    let updates = 0;
+    let disposed = 0;
+
+    class Removable extends Script {
+      update() {
+        updates++;
+      }
+      dispose() {
+        disposed++;
+      }
+    }
+
+    const script = new Removable();
+    core = new Core();
+    core.scene.add(script);
+    await core.init(new Options().enableSerializer(output.renderer));
+
+    output.frame(1000);
+    expect(updates).toBe(1);
+    expect(disposed).toBe(0);
+
+    core.scene.remove(script);
+    output.frame(1016);
+    expect(updates).toBe(1);
+    expect(disposed).toBe(1);
+  });
 });
 
 describe('Core runtime loading', () => {

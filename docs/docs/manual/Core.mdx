@@ -56,13 +56,19 @@ then call `await xb.initScript(child)` inside an `async init()`.
 `child`'s subtree bottom-up before running `child.init()`, and attaching
 `child` first keeps async scripts connected to the scene lifecycle.
 
-Lifecycle hooks such as `update()` run in initialization completion order.
-Because constructor-added children finish `init()` before their parent, their
-`init()` and `update()` run before the parent's. If a child script reads state
-set up during `parent.init()` (for example, `VisibilityTransition` or `Orbit`
-sampling its parent's initial visibility, scale, or bounds) or needs `parent.update()`
-to refresh shared state first, add that child inside `parent.init()` instead of
+Global lifecycle hooks such as `update()`, `physicsStep()`, and global input
+callbacks always run in **scene-graph pre-order** (parent before children,
+left-to-right among siblings), regardless of `init()` completion order. If a
+child script reads initial state set up during `parent.init()` (for example,
+`VisibilityTransition` or `Orbit` sampling its parent's initial visibility,
+scale, or bounds), add that child inside `parent.init()` instead of
 `constructor()` — follow-up startup passes still initialize it before frame 1.
+
+Scripts added dynamically during `update()` or discrete interaction callbacks
+(such as `onSelect` or `UIButton.onClick`) are discovered at the end of that
+frame so synchronous `init()` finishes before the next frame (`frame N+1`).
+Call `await xb.initScript(child)` after `this.add(child)` when an async flow
+needs to wait for `child.init()` explicitly.
 
 ## Configure before initialization
 
