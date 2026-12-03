@@ -214,11 +214,7 @@ export interface InteractionCallbackDispatch {
     hook: TargetedInteractionHook,
     argument: unknown
   ): void;
-  invokeSemantic(
-    object: THREE.Object3D,
-    callback: () => void,
-    discrete?: boolean
-  ): void;
+  invokeSemantic(object: THREE.Object3D, callback: () => void): void;
   invokeGlobal<Hook extends GlobalInteractionHook>(
     hook: Hook,
     event: GlobalInteractionEvent<Hook>

@@ -67,11 +67,12 @@ sampling its parent's initial visibility, scale, or bounds), add that child
 inside `parent.init()` instead of `constructor()` — follow-up startup passes
 still initialize it before frame 1.
 
-Scripts added dynamically during `update()` or discrete interaction callbacks
-(such as `onSelect` or `UIButton.onClick`) are discovered at the end of that
-frame so synchronous `init()` finishes before the next frame (`frame N+1`).
-Call `await xb.initScript(child)` after `this.add(child)` when an async flow
-needs to wait for `child.init()` explicitly.
+Scripts added dynamically during `update()` or interaction callbacks (such as
+`onSelect`, `UIButton.onClick`, or continuous drag/hover handlers) are
+discovered by the end-of-frame scene sync so synchronous `init()` finishes
+before the next frame (`frame N+1`). Call `await xb.initScript(child)` after
+`this.add(child)` when an async flow needs to wait for `child.init()`
+explicitly.
 
 ## Configure before initialization
 

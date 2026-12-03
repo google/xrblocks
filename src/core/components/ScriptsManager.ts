@@ -10,7 +10,10 @@ import type {
 } from '../../interaction/InteractionTypes';
 import {getInteractionSource} from '../../interaction/InteractionTypes';
 import type {ManipulationEvent} from '../../interaction/manipulation/ManipulationTypes';
-import {getSemanticControl} from '../../interaction/SemanticControl';
+import {
+  hasNonScriptSemanticControls,
+  isSemanticControl,
+} from '../../interaction/SemanticControl';
 import {
   KeyEvent,
   type HoverEvent,
@@ -175,8 +178,8 @@ export class ScriptsManager
   private readonly failedScripts = new Set<Script>();
   private readonly syncPromises: Promise<void>[] = [];
   private readonly traversalStack: THREE.Object3D[] = [];
-  private readonly postOrderNodes: THREE.Object3D[] = [];
-  private discreteInteractionTriggered = false;
+  private readonly scriptsToStart: Script[] = [];
+  private readonly ancestorStack: Script[] = [];
   private disposed = false;
   private disposalPromise?: Promise<void>;
 
@@ -228,13 +231,6 @@ export class ScriptsManager
     if (!this.isScript(object)) return;
     const script = object as Script;
     if (!this.hasOverriddenHook(script, hook)) return;
-    if (
-      hook !== 'onHovering' &&
-      hook !== 'onObjectTouching' &&
-      hook !== 'onObjectGrabbing'
-    ) {
-      this.discreteInteractionTriggered = true;
-    }
     this.callTargeted([script], hook, (target) =>
       TARGET_DISPATCH[hook](target, eventForTarget(argument, target))
     );
@@ -244,9 +240,6 @@ export class ScriptsManager
     hook: Hook,
     event: GlobalInteractionEvent<Hook>
   ): void => {
-    if (hook !== 'onSelecting') {
-      this.discreteInteractionTriggered = true;
-    }
     if (hook === 'onSelectStart') this.callSelectStart(event);
     else if (hook === 'onSelecting') this.callSelecting(event);
     else if (hook === 'onSelect') this.callSelect(event);
@@ -262,30 +255,13 @@ export class ScriptsManager
     );
   };
 
-  invokeSemantic = (
-    object: THREE.Object3D,
-    callback: () => void,
-    discrete = false
-  ): void => {
-    if (discrete) {
-      this.discreteInteractionTriggered = true;
-    }
+  invokeSemantic = (object: THREE.Object3D, callback: () => void): void => {
     this.callTargeted(
       [object as Script],
       'semantic control callback',
       callback
     );
   };
-
-  /**
-   * Returns whether any discrete interaction callback fired since the last
-   * scene sync and resets the flag.
-   */
-  consumeDiscreteInteraction(): boolean {
-    const triggered = this.discreteInteractionTriggered;
-    this.discreteInteractionTriggered = false;
-    return triggered;
-  }
 
   private handleException(error: Error, script: Script, context: string) {
     console.error(
@@ -532,7 +508,8 @@ export class ScriptsManager
     this.offSceneActiveScripts.clear();
     this.interactionCandidates.clear();
     this.syncPromises.length = 0;
-    this.discreteInteractionTriggered = false;
+    this.scriptsToStart.length = 0;
+    this.ancestorStack.length = 0;
 
     this.disposalPromise = Promise.resolve().then(() =>
       this.finishDisposal(scripts, pending)
@@ -601,29 +578,35 @@ export class ScriptsManager
   /**
    * Scans the scene in left-to-right pre-order to collect direct-touch
    * candidates and detect changes in deterministic scene-graph execution order
-   * for global hooks. Only runs the bottom-up post-order start pass when new
-   * uninitialized or disconnected-pending scripts need to be started.
+   * for global hooks. Any newly discovered or disconnected-pending scripts are
+   * started in exact left-to-right bottom-up post-order from the collected list
+   * without a second scene traversal.
    */
   private scanScene(scene: THREE.Scene, hadOffSceneScripts: boolean): void {
     const stack = this.traversalStack;
     const prevOrder = this.sceneOrderScripts;
     const prevLength = prevOrder.length;
+    const scriptsToStart = this.scriptsToStart;
+    const checkNonScriptSemantic = hasNonScriptSemanticControls();
     let sceneOrderIndex = 0;
     let sceneOrderChanged = hadOffSceneScripts;
-    let hasScriptsToInitialize = false;
     stack.length = 0;
+    scriptsToStart.length = 0;
     stack.push(scene);
     while (stack.length > 0) {
       const object = stack.pop()!;
       if (object.userData.xrblocksPrivate === true) continue;
+      const isScript = (object as MaybeScript).isXRScript === true;
       if (
         object.xb?.manipulation ||
-        getSemanticControl(object) ||
-        this.hasTargetHandler(object, 'direct-touch')
+        (isScript
+          ? isSemanticControl(object) ||
+            this.hasTargetHandler(object, 'direct-touch')
+          : checkNonScriptSemantic && isSemanticControl(object))
       ) {
         this.interactionCandidates.add(object);
       }
-      if ((object as MaybeScript).isXRScript) {
+      if (isScript) {
         const script = object as Script;
         this.seenScripts.add(script);
         if (
@@ -642,13 +625,14 @@ export class ScriptsManager
           if (pending && pending.connection !== 'disconnected') {
             this.syncPromises.push(pending.promise);
           } else {
-            hasScriptsToInitialize = true;
+            scriptsToStart.push(script);
           }
         }
       }
       // Push children in reverse so the stack pops in left-to-right pre-order.
-      for (let index = object.children.length - 1; index >= 0; index--) {
-        stack.push(object.children[index]);
+      const children = object.children;
+      for (let index = children.length - 1; index >= 0; index--) {
+        stack.push(children[index]);
       }
     }
     if (sceneOrderIndex !== prevLength) {
@@ -658,51 +642,53 @@ export class ScriptsManager
     if (sceneOrderChanged) {
       this.markActiveGlobalHooksDirty();
     }
-    if (hasScriptsToInitialize) {
-      this.startPendingScriptsBottomUp(scene);
+    if (scriptsToStart.length > 0) {
+      this.startPendingScriptsBottomUp();
     }
   }
 
-  private startPendingScriptsBottomUp(scene: THREE.Scene): void {
-    const stack = this.traversalStack;
-    const postOrder = this.postOrderNodes;
-    stack.length = 0;
-    postOrder.length = 0;
-    stack.push(scene);
-    while (stack.length > 0) {
-      const object = stack.pop()!;
-      if (object.userData.xrblocksPrivate === true) continue;
-      postOrder.push(object);
-      for (let index = 0; index < object.children.length; index++) {
-        stack.push(object.children[index]);
+  private startPendingScriptsBottomUp(): void {
+    const scriptsToStart = this.scriptsToStart;
+    const ancestorStack = this.ancestorStack;
+    ancestorStack.length = 0;
+    try {
+      for (let index = 0; index < scriptsToStart.length; index++) {
+        const script = scriptsToStart[index];
+        // Pop ancestors whose subtree has ended so descendants start before
+        // their ancestors in exact left-to-right post-order.
+        while (
+          ancestorStack.length > 0 &&
+          !isDescendantOf(script, ancestorStack[ancestorStack.length - 1])
+        ) {
+          this.startDiscoveredScript(ancestorStack.pop()!);
+        }
+        ancestorStack.push(script);
       }
+      while (ancestorStack.length > 0) {
+        this.startDiscoveredScript(ancestorStack.pop()!);
+      }
+    } finally {
+      ancestorStack.length = 0;
+      scriptsToStart.length = 0;
     }
-    for (let index = postOrder.length - 1; index >= 0; index--) {
-      const object = postOrder[index];
-      if (!(object as MaybeScript).isXRScript) continue;
-      const script = object as Script;
-      if (this.activeScripts.has(script) || this.failedScripts.has(script)) {
-        continue;
-      }
-      const pending = this.pendingInitializations.get(script);
-      if (pending && pending.connection !== 'disconnected') {
-        continue;
-      }
-      const prerequisites =
-        !pending &&
-        this.pendingInitializations.size > 0 &&
-        script.children.length > 0
-          ? this.collectPendingDescendantPromises(script)
-          : undefined;
-      this.syncPromises.push(this.startScriptInit(script, prerequisites));
-    }
-    postOrder.length = 0;
+  }
+
+  private startDiscoveredScript(script: Script): void {
+    const pending = this.pendingInitializations.get(script);
+    const prerequisites =
+      !pending &&
+      this.pendingInitializations.size > 0 &&
+      script.children.length > 0
+        ? this.collectPendingDescendantPromises(script)
+        : undefined;
+    this.syncPromises.push(this.startScriptInit(script, prerequisites));
   }
 
   /**
-   * Uninitializes any active, pending, or failed scripts that are no longer
-   * connected to `scene` (or were moved under an `xrblocksPrivate` subtree)
-   * without traversing the entire scene graph.
+   * Uninitializes any active, pending, or failed scripts (and drops stale
+   * direct-touch candidates) that are no longer connected to `scene` (or were
+   * moved under an `xrblocksPrivate` subtree) without traversing the entire
+   * scene graph.
    */
   pruneDisconnectedScripts(scene: THREE.Scene): void {
     if (this.disposed) return;
@@ -718,6 +704,11 @@ export class ScriptsManager
           this.failedScripts.delete(script);
           this.disposeScript(script);
         }
+      }
+    }
+    for (const candidate of this.interactionCandidates) {
+      if (!isConnectedToScene(candidate, scene)) {
+        this.interactionCandidates.delete(candidate);
       }
     }
   }
@@ -738,7 +729,6 @@ export class ScriptsManager
     this.offSceneActiveScripts.clear();
     this.interactionCandidates.clear();
     this.syncPromises.length = 0;
-    this.discreteInteractionTriggered = false;
     this.scanScene(scene, hadOffSceneScripts);
 
     for (const script of this.activeScripts) {
@@ -798,19 +788,16 @@ export class ScriptsManager
   };
 
   callSqueezeStart = (raw: ControllerEvent): void => {
-    this.discreteInteractionTriggered = true;
     const event = controllerSelectEvent(raw.target);
     this.callHook('onSqueezeStart', (script) => script.onSqueezeStart(event));
   };
 
   callSqueezeEnd = (raw: ControllerEvent): void => {
-    this.discreteInteractionTriggered = true;
     const event = controllerSelectEvent(raw.target);
     this.callHook('onSqueezeEnd', (script) => script.onSqueezeEnd(event));
   };
 
   callSqueeze = (raw: ControllerEvent): void => {
-    this.discreteInteractionTriggered = true;
     const event = controllerSelectEvent(raw.target);
     this.callHook('onSqueeze', (script) => script.onSqueeze(event));
   };
@@ -918,7 +905,11 @@ export class ScriptsManager
         }
       }
     }
-    if (!this.seenScripts.has(script)) {
+    if (this.seenScripts.has(script)) {
+      if (this.hasTargetHandler(script, 'direct-touch')) {
+        this.interactionCandidates.add(script);
+      }
+    } else {
       this.offSceneActiveScripts.add(script);
     }
   }
@@ -928,6 +919,9 @@ export class ScriptsManager
       if (scripts.delete(script) && GLOBAL_HOOK_SET.has(hook)) {
         this.dirtyGlobalHooks.add(hook as GlobalScriptHook);
       }
+    }
+    if (!script.xb?.manipulation && !isSemanticControl(script)) {
+      this.interactionCandidates.delete(script);
     }
     this.offSceneActiveScripts.delete(script);
   }

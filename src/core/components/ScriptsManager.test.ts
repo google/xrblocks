@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import {afterEach, expect, it, vi} from 'vitest';
+import {registerSemanticControl} from '../../interaction/SemanticControl';
 import {Script} from '../Script';
 import {ScriptsManager, ScriptsManagerEventType} from './ScriptsManager';
 
@@ -625,7 +626,7 @@ it('caches per-hook ordered subscriber arrays across steady-state syncs and skip
   );
   const bottomUpSpy = vi.spyOn(
     scripts as unknown as {
-      startPendingScriptsBottomUp: (scene: THREE.Scene) => void;
+      startPendingScriptsBottomUp: () => void;
     },
     'startPendingScriptsBottomUp'
   );
@@ -676,4 +677,139 @@ it('caches per-hook ordered subscriber arrays across steady-state syncs and skip
     detachSync,
     reconnectSync,
   ]);
+});
+
+it('starts newly discovered scripts in exact left-to-right bottom-up order in a single scene traversal', async () => {
+  const initOrder: string[] = [];
+
+  class Ordered extends Script {
+    constructor(private readonly label: string) {
+      super();
+      this.name = label;
+    }
+    init() {
+      initOrder.push(this.label);
+    }
+  }
+
+  const scene = new THREE.Scene();
+  // Pre-existing active intermediate script and a non-script subtree whose
+  // children getter lets us prove the scene is only traversed once on spawns.
+  const activeMid = new Ordered('activeMid');
+  const meshContainer = new THREE.Group();
+  meshContainer.add(new THREE.Object3D(), new THREE.Object3D());
+  scene.add(activeMid, meshContainer);
+
+  const scripts = manager();
+  await scripts.syncScriptsWithScene(scene);
+  initOrder.length = 0;
+
+  let meshContainerVisits = 0;
+  const originalChildren = meshContainer.children;
+  Object.defineProperty(meshContainer, 'children', {
+    configurable: true,
+    get() {
+      meshContainerVisits++;
+      return originalChildren;
+    },
+  });
+
+  const startOrder: string[] = [];
+  const originalStartDiscovered = (
+    scripts as unknown as {
+      startDiscoveredScript: (script: Script) => void;
+    }
+  ).startDiscoveredScript.bind(scripts);
+  vi.spyOn(
+    scripts as unknown as {
+      startDiscoveredScript: (script: Script) => void;
+    },
+    'startDiscoveredScript'
+  ).mockImplementation((script: Script) => {
+    startOrder.push(script.name);
+    originalStartDiscovered(script);
+  });
+
+  // Build a multi-branch forest with intermediate non-script Groups and an
+  // already-active intermediate script:
+  //   parentA -> groupA -> [childA1, childA2]
+  //   parentB -> activeMid -> groupB -> [childB1, childB2]
+  //   parentC
+  const parentA = new Ordered('parentA');
+  const groupA = new THREE.Group();
+  const childA1 = new Ordered('childA1');
+  const childA2 = new Ordered('childA2');
+  groupA.add(childA1, childA2);
+  parentA.add(groupA);
+
+  const parentB = new Ordered('parentB');
+  const groupB = new THREE.Group();
+  const childB1 = new Ordered('childB1');
+  const childB2 = new Ordered('childB2');
+  groupB.add(childB1, childB2);
+  activeMid.add(groupB);
+  parentB.add(activeMid);
+
+  const parentC = new Ordered('parentC');
+  scene.add(parentA, parentB, parentC);
+
+  await scripts.syncScriptsWithScene(scene);
+
+  expect(meshContainerVisits).toBe(1);
+  // Scripts are queued in exact left-to-right post-order without a 2nd walk.
+  expect(startOrder).toEqual([
+    'childA1',
+    'childA2',
+    'parentA',
+    'childB1',
+    'childB2',
+    'parentB',
+    'parentC',
+  ]);
+  // Leaves run left-to-right first, then parents awaiting children left-to-right.
+  expect(initOrder).toEqual([
+    'childA1',
+    'childA2',
+    'childB1',
+    'childB2',
+    'parentC',
+    'parentA',
+    'parentB',
+  ]);
+});
+
+it('prunes disconnected touch candidates and indexes newly initialized touch scripts', async () => {
+  class TouchScript extends Script {
+    onObjectTouchStart() {}
+  }
+
+  const scene = new THREE.Scene();
+  const manipulableMesh = new THREE.Mesh();
+  manipulableMesh.xb = {manipulation: true};
+  const semanticMesh = new THREE.Mesh();
+  registerSemanticControl(semanticMesh, {
+    kind: 'button',
+    isDisabled: () => false,
+    activate: () => {},
+  });
+  const touchScript = new TouchScript();
+  scene.add(manipulableMesh, semanticMesh, touchScript);
+
+  const scripts = manager();
+  const syncPromise = scripts.syncScriptsWithScene(scene);
+  // Before async init completes, manipulable and semantic meshes are already
+  // candidates; touchScript is indexed into directTouchCandidates once init finishes.
+  expect(scripts.directTouchCandidates.has(manipulableMesh)).toBe(true);
+  expect(scripts.directTouchCandidates.has(semanticMesh)).toBe(true);
+  await syncPromise;
+  expect(scripts.directTouchCandidates.has(touchScript)).toBe(true);
+
+  // Removing any candidate and pruning drops it without a full scene scan.
+  scene.remove(manipulableMesh);
+  scene.remove(semanticMesh);
+  scene.remove(touchScript);
+  scripts.pruneDisconnectedScripts(scene);
+  expect(scripts.directTouchCandidates.has(manipulableMesh)).toBe(false);
+  expect(scripts.directTouchCandidates.has(semanticMesh)).toBe(false);
+  expect(scripts.directTouchCandidates.has(touchScript)).toBe(false);
 });

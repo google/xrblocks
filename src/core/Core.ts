@@ -1012,10 +1012,10 @@ export class Core {
    *
    * Order:
    * 1. Sample physical input and prune externally removed scripts.
-   * 2. Run Script updates in scene-graph pre-order.
-   * 3. Sync scene scripts and direct-touch candidates.
-   * 4. Reconcile UI layout and world matrices.
-   * 5. Raycast and resolve Interaction (syncing again if a discrete interaction fired).
+   * 2. Run Script updates in scene-graph pre-order, then prune scripts removed during update.
+   * 3. Reconcile UI layout, sync direct-touch candidates, and update world matrices.
+   * 4. Raycast and resolve Interaction.
+   * 5. Sync scene scripts once per frame for additions/removals from update or interaction.
    * 6. Present Interaction state and render the world and overlays.
    * @param time - The current time in milliseconds.
    * @param frame - The WebXR frame object, if in an XR session.
@@ -1069,10 +1069,9 @@ export class Core {
       }
     }
 
-    // Discover scripts added/removed during update() (or between frames) before
-    // UI reconciliation and interaction, so newly added scripts initialize before
-    // the next frame rather than waiting an extra frame.
-    this.scriptsManager.syncScriptsWithScene(this.scene);
+    // Dispose scripts (and drop stale touch candidates) removed during update()
+    // before UI reconciliation and interaction run.
+    this.scriptsManager.pruneDisconnectedScripts(this.scene);
 
     const frameCamera = this.getFrameCamera();
     this.uiRenderer.reconcile(deltaSeconds, frameCamera);
@@ -1081,9 +1080,10 @@ export class Core {
     );
     this.scene.updateMatrixWorld();
     this.interaction.update(this.input.getFrame(), deltaSeconds);
-    if (this.scriptsManager.consumeDiscreteInteraction()) {
-      this.scriptsManager.syncScriptsWithScene(this.scene);
-    }
+    // Run the single full-scene sync per frame after both update() and
+    // interaction callbacks so dynamically added scripts initialize before the
+    // next frame and removed scripts release before UI presentation.
+    this.scriptsManager.syncScriptsWithScene(this.scene);
     this.uiRenderer.present();
     this.splats.sync();
 

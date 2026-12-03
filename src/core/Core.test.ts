@@ -612,7 +612,7 @@ describe('Core lifetime through its actual startup path', () => {
     expect(disposed).toBe(1);
   });
 
-  it('does not run an extra scene sync while dragging a continuous control or wheel-scrolling', async () => {
+  it('runs syncScriptsWithScene strictly once per frame across clicks, slider drags, and wheel scrolling', async () => {
     const output = rendererBoundary();
     const surface = new THREE.Mesh(
       new THREE.PlaneGeometry(1, 0.4),
@@ -622,7 +622,19 @@ describe('Core lifetime through its actual startup path', () => {
 
     let sliderUpdates = 0;
     let scrollOffset = 0;
-    class ContinuousControl extends Script {}
+    let dragSpawnInits = 0;
+    let dragSpawnUpdates = 0;
+    class DragSpawned extends Script {
+      init() {
+        dragSpawnInits++;
+      }
+      update() {
+        dragSpawnUpdates++;
+      }
+    }
+    class ContinuousControl extends Script {
+      spawned = false;
+    }
     const control = new ContinuousControl();
     registerSemanticControl(control, {
       kind: 'slider',
@@ -631,6 +643,10 @@ describe('Core lifetime through its actual startup path', () => {
       begin: () => {},
       update: () => {
         sliderUpdates++;
+        if (!control.spawned) {
+          control.spawned = true;
+          control.add(new DragSpawned());
+        }
       },
       complete: () => {},
       scroll: {
@@ -660,23 +676,28 @@ describe('Core lifetime through its actual startup path', () => {
       profiles: ['generic-trigger'],
     };
     controller.dispatchEvent({type: 'connected', data: source});
-    // Settle initial hover-enter before counting drag frames.
+    // Settle initial hover-enter before counting frames.
     output.frame(1000);
 
     const syncSpy = vi.spyOn(core.scriptsManager, 'syncScriptsWithScene');
 
-    // Discrete selectstart triggers the post-interaction sync.
+    // Discrete selectstart still runs only a single scene sync per frame.
     controller.dispatchEvent({type: 'selectstart', data: source});
     output.frame(1016);
-    expect(syncSpy).toHaveBeenCalledTimes(2);
+    expect(syncSpy).toHaveBeenCalledTimes(1);
 
-    // Continuous slider drag frames must NOT run an extra post-interaction sync.
+    // Continuous slider drag runs only one sync per frame AND initializes
+    // scripts spawned during continuous drag callbacks before the next frame.
     syncSpy.mockClear();
     controller.position.x = 0.1;
     output.frame(1032);
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(dragSpawnInits).toBe(1));
+
     controller.position.x = 0.2;
     output.frame(1048);
     expect(sliderUpdates).toBeGreaterThanOrEqual(2);
+    expect(dragSpawnUpdates).toBe(1);
     expect(syncSpy).toHaveBeenCalledTimes(2);
 
     // Release slider, then exercise continuous wheel scrolling on a scroll control.
@@ -688,6 +709,96 @@ describe('Core lifetime through its actual startup path', () => {
     output.frame(1080);
     expect(scrollOffset).toBe(24);
     expect(syncSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('prunes scripts and touch candidates removed during update() before interaction and exposes spawned touch scripts on frame N+1', async () => {
+    const output = rendererBoundary();
+    const events: string[] = [];
+
+    class TouchableSpawn extends Script {
+      onObjectTouchStart() {}
+    }
+
+    class RemovableTarget extends Script {
+      shouldRemove = false;
+      update() {
+        if (this.shouldRemove) {
+          this.removeFromParent();
+          events.push('removed-in-update');
+        }
+      }
+      onObjectTouchStart() {}
+      onObjectSelectStart() {
+        events.push('unexpected-selectstart');
+      }
+      dispose() {
+        events.push('disposed');
+      }
+    }
+
+    class Spawner extends Script {
+      spawned?: TouchableSpawn;
+      shouldSpawn = false;
+      update() {
+        if (this.shouldSpawn && !this.spawned) {
+          this.spawned = new TouchableSpawn();
+          this.add(this.spawned);
+        }
+      }
+    }
+
+    const removable = new RemovableTarget();
+    const spawner = new Spawner();
+    core = new Core();
+    core.scene.add(removable, spawner);
+    const options = new Options().enableSerializer(output.renderer);
+    options.catchScriptExceptions = false;
+    await core.init(options);
+
+    expect(core.scriptsManager.directTouchCandidates.has(removable)).toBe(true);
+
+    const touchSnapshots: THREE.Object3D[][] = [];
+    const syncTouchSpy = vi
+      .spyOn(core.interaction, 'syncTouchCandidates')
+      .mockImplementation((candidates) => {
+        touchSnapshots.push([...candidates]);
+      });
+
+    const controller = output.xr.getController(0);
+    const source: XRInputSource = {
+      targetRaySpace: {} as XRSpace,
+      handedness: 'left',
+      targetRayMode: 'tracked-pointer',
+      profiles: ['generic-trigger'],
+    };
+    controller.dispatchEvent({type: 'connected', data: source});
+    controller.userData.lastIntersection = {
+      object: removable,
+      point: new THREE.Vector3(0, 0, -1),
+      distance: 1,
+    };
+
+    // Removing during update() disposes removable and drops it from
+    // directTouchCandidates before syncTouchCandidates/interaction.update run.
+    removable.shouldRemove = true;
+    spawner.shouldSpawn = true;
+    controller.dispatchEvent({type: 'selectstart', data: source});
+    output.frame(1000);
+
+    expect(events).toEqual(['removed-in-update', 'disposed']);
+    expect(syncTouchSpy).toHaveBeenCalledTimes(1);
+    expect(touchSnapshots[0]).not.toContain(removable);
+
+    // Wait for spawner's newly added touch script to finish initializing.
+    await vi.waitFor(() =>
+      expect(
+        core.scriptsManager.directTouchCandidates.has(spawner.spawned!)
+      ).toBe(true)
+    );
+
+    // On frame N+1, syncTouchCandidates receives the newly initialized touch script.
+    output.frame(1016);
+    expect(touchSnapshots[1]).toContain(spawner.spawned);
   });
 });
 
