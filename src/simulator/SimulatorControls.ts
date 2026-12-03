@@ -33,6 +33,13 @@ function isTextEntry(event: Event): boolean {
   );
 }
 
+function isIgnorablePointerCaptureError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('name' in error)) {
+    return false;
+  }
+  return error.name === 'NotFoundError' || error.name === 'InvalidStateError';
+}
+
 export class SimulatorControls {
   pointerDown = false;
   downKeys = new Set<Keycodes>();
@@ -237,9 +244,8 @@ export class SimulatorControls {
     this.userInterface.notifyUserInteraction?.();
     this.simulatorModeControls.onPointerDown(event);
     this.pointerDown = true;
-    this.activePointerId = event.pointerId;
     if (this.simulatorMode !== SimulatorMode.POINTER_LOCK) {
-      this.renderer?.domElement.setPointerCapture?.(event.pointerId);
+      this.capturePointer(event.pointerId);
     }
   };
 
@@ -255,7 +261,12 @@ export class SimulatorControls {
   };
 
   onLostPointerCapture = (event: PointerEvent) => {
-    if (event.pointerId !== this.activePointerId) return;
+    if (
+      this.activePointerId === undefined ||
+      event.pointerId !== this.activePointerId
+    ) {
+      return;
+    }
     this.activePointerId = undefined;
     this.endPointerInteraction(event);
   };
@@ -374,6 +385,20 @@ export class SimulatorControls {
   private endPointerInteraction(event: MouseEvent) {
     this.simulatorModeControls.onPointerUp(event);
     this.pointerDown = false;
+  }
+
+  private capturePointer(pointerId: number) {
+    if (!Number.isFinite(pointerId)) return;
+    const domElement = this.renderer?.domElement;
+    if (!domElement?.setPointerCapture) return;
+    try {
+      domElement.setPointerCapture(pointerId);
+      this.activePointerId = pointerId;
+    } catch (error) {
+      if (!isIgnorablePointerCaptureError(error)) {
+        throw error;
+      }
+    }
   }
 
   private releasePointerCapture(pointerId = this.activePointerId) {

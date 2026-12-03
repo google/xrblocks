@@ -37,7 +37,8 @@ options.simulator.defaultMode = xb.SimulatorMode.POSE;
 ```
 
 The simulator renders its own hand meshes. `options.hands.visualization`,
-`visualizeJoints`, and `visualizeMeshes` configure native WebXR hand visuals. Only enable them if necessary
+`visualizeJoints`, and `visualizeMeshes` configure native WebXR hand visuals.
+The simulator does not require these options to display its own hand meshes.
 
 ---
 
@@ -122,10 +123,10 @@ update(time, frame) {
   if (!hands) return; // Hand tracking data not yet active
 
   // Get index fingertip of hand 0 (left hand) as a THREE.Object3D
-  const leftIndexTip = hands.getIndexTip(0);
+  const leftIndexTip = hands.getIndexTip(xb.Handedness.LEFT);
 
   // Get wrist of hand 1 (right hand) as a THREE.Object3D
-  const rightWrist = hands.getWrist(1);
+  const rightWrist = hands.getWrist(xb.Handedness.RIGHT);
 
   if (leftIndexTip) {
     const worldPos = new THREE.Vector3();
@@ -141,10 +142,12 @@ update(time, frame) {
 ### Key Reference Properties
 
 - **`numHands`**: Max number of supported tracking hands is `2` (indexed as `0` and `1`).
-- **`xb.user.handedness`**: Value mappings:
-  - `0` - Left hand only
-  - `1` - Right hand only
-  - `2` - Both hands active
+- **`Handedness`**: Hand selection values for joint accessors:
+  - `xb.Handedness.LEFT` (`0`) - Left hand
+  - `xb.Handedness.RIGHT` (`1`) - Right hand
+  - `xb.Handedness.NONE` (`-1`) - Use the dominant hand (right by default)
+- **`hands.isValid()`**: Checks whether both hands are visible. Pass `0` or `1`
+  to check the left or right hand individually.
 - **`HandJointNames`**: A list of joints (e.g., thumb tip, index tip, wrist, middle mcp) exported from the SDK.
 
 For a complete reference implementation, see <CodeSearchLink path="templates/02_object_interaction/index.html"/>.

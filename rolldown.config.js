@@ -82,7 +82,8 @@ const externalPackages = [
   /^@sparkjsdev\/radix(\/.*)?$/,
   '@sparkjsdev/spark',
   /^lit(\/.*)?$/,
-  '@pmndrs/uikit',
+  /^@pmndrs\/uikit(\/.*)?$/,
+  /^zod(\/.*)?$/,
   '@preact/signals-core',
   '@dimforge/rapier3d',
   'three-mesh-bvh',
@@ -127,6 +128,15 @@ const sdkBuilds = [
       minify: true,
     },
     watch: false, // Skip this rule when using watch.
+  },
+  {
+    input: 'src/simulator/planes/SimulatorPlaneTrackingWorker.ts',
+    tsconfig: 'tsconfig.json',
+    output: {
+      file: 'build/internal/SimulatorPlaneTrackingWorker.js',
+      format: 'esm',
+      sourcemap: true,
+    },
   },
   {
     input: Object.fromEntries(

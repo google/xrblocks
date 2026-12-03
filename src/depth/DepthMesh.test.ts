@@ -113,3 +113,108 @@ it('raycasts measured depth after the depth camera moves and turns', () => {
     mesh.disposeResources();
   }
 });
+
+it('preserves custom ShaderMaterial uniforms while attaching live depth uniforms', () => {
+  const options = new DepthOptions({
+    depthMesh: {
+      depthFullResolution: 4,
+      ignoreEdgePixels: 0,
+      useDepthTexture: true,
+      showDebugTexture: true,
+    },
+    depthTexture: {enabled: true},
+  });
+  const textures = new DepthTextures(options);
+  const mesh = new DepthMesh(options, 4, 4, textures);
+  const camera = new THREE.PerspectiveCamera(90, 1, 0.1, 10);
+  const defaultColorHex = mesh.depthTextureUniforms!.uColor.value.getHex();
+  const customUniforms = {
+    uTime: {value: 0},
+    uOrigin: {value: new THREE.Vector3(1, 2, 3)},
+    uColor: {value: new THREE.Color(0xff0000)},
+  };
+  const customMaterial = new THREE.ShaderMaterial({uniforms: customUniforms});
+  try {
+    mesh.setCustomMaterial(customMaterial);
+
+    // Existing custom uniforms survive on the same uniforms object and collide safely.
+    expect(customMaterial.uniforms).toBe(customUniforms);
+    customMaterial.uniforms.uTime.value = 1.5;
+    expect(customMaterial.uniforms.uTime.value).toBe(1.5);
+    expect(customMaterial.uniforms.uOrigin.value).toEqual(
+      new THREE.Vector3(1, 2, 3)
+    );
+    expect((customMaterial.uniforms.uColor.value as THREE.Color).getHex()).toBe(
+      0xff0000
+    );
+    expect('uTime' in mesh.depthTextureUniforms!).toBe(false);
+    expect(mesh.depthTextureUniforms!.uColor.value.getHex()).toBe(
+      defaultColorHex
+    );
+
+    // Missing depth uniforms are attached as live references updated by updateDepth().
+    const depths = new Float32Array(16).fill(1.5);
+    depths[0] = 3.5;
+    const depthData = {
+      width: 4,
+      height: 4,
+      data: depths.buffer,
+      rawValueToMeters: 1,
+    } as XRCPUDepthInformation;
+    textures.updateData(depthData, 0, 'float32');
+    mesh.updateDepth(depthData, camera.projectionMatrixInverse, 'float32');
+
+    expect(customMaterial.uniforms.uDepthTexture.value).toBe(textures.get(0));
+    expect(customMaterial.uniforms.uMinDepth.value).toBeCloseTo(1.5);
+    expect(customMaterial.uniforms.uMaxDepth.value).toBeCloseTo(3.5);
+    expect(customMaterial.uniforms.uRawValueToMeters.value).toBe(1);
+  } finally {
+    mesh.disposeResources();
+    textures.dispose();
+  }
+});
+
+it('attaches live depth uniforms to a custom material without existing uniforms', () => {
+  const options = new DepthOptions({
+    depthMesh: {
+      depthFullResolution: 4,
+      ignoreEdgePixels: 0,
+      useDepthTexture: true,
+      showDebugTexture: true,
+    },
+    depthTexture: {enabled: true},
+  });
+  const textures = new DepthTextures(options);
+  const mesh = new DepthMesh(options, 4, 4, textures);
+  const camera = new THREE.PerspectiveCamera(90, 1, 0.1, 10);
+  const customMaterial = new THREE.MeshBasicMaterial();
+  try {
+    mesh.setCustomMaterial(customMaterial);
+
+    const attachedUniforms = (
+      customMaterial as THREE.Material & {
+        uniforms?: Record<string, THREE.IUniform>;
+      }
+    ).uniforms!;
+    expect(attachedUniforms).toBeDefined();
+
+    attachedUniforms.uOpacity.value = 0.4;
+    attachedUniforms.uExtra = {value: 1};
+    expect(mesh.depthTextureUniforms!.uOpacity.value).toBe(0.4);
+    expect('uExtra' in mesh.depthTextureUniforms!).toBe(false);
+
+    const depthData = {
+      width: 4,
+      height: 4,
+      data: new Float32Array(16).fill(2).buffer,
+      rawValueToMeters: 1,
+    } as XRCPUDepthInformation;
+    textures.updateData(depthData, 0, 'float32');
+    mesh.updateDepth(depthData, camera.projectionMatrixInverse, 'float32');
+
+    expect(attachedUniforms.uDepthTexture.value).toBe(textures.get(0));
+  } finally {
+    mesh.disposeResources();
+    textures.dispose();
+  }
+});

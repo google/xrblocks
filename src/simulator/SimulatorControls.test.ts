@@ -181,6 +181,49 @@ describe('SimulatorControls input ownership', () => {
       }
     }
   );
+
+  it('completes pointer interaction when setPointerCapture rejects an inactive pointer', () => {
+    const {controls, input, canvas, captures} = setup();
+    canvas.setPointerCapture = () => {
+      throw new DOMException(
+        "Failed to execute 'setPointerCapture' on 'Element': No active pointer with the given id is found.",
+        'NotFoundError'
+      );
+    };
+    const errors: unknown[] = [];
+    const onError = (event: ErrorEvent) => {
+      event.preventDefault();
+      errors.push(event.error);
+    };
+    window.addEventListener('error', onError);
+    try {
+      canvas.dispatchEvent(
+        Object.assign(new MouseEvent('pointerdown', {buttons: 1}), {
+          pointerId: 7,
+        })
+      );
+      expect(errors).toEqual([]);
+      expect(controls.pointerDown).toBe(true);
+      expect(input.mouseController.userData.selected).toBe(true);
+      expect(captures.size).toBe(0);
+
+      canvas.dispatchEvent(
+        Object.assign(new MouseEvent('lostpointercapture'), {pointerId: 7})
+      );
+      expect(controls.pointerDown).toBe(true);
+      expect(input.mouseController.userData.selected).toBe(true);
+
+      canvas.dispatchEvent(
+        Object.assign(new MouseEvent('pointerup', {buttons: 0}), {
+          pointerId: 7,
+        })
+      );
+      expect(controls.pointerDown).toBe(false);
+      expect(input.mouseController.userData.selected).toBe(false);
+    } finally {
+      window.removeEventListener('error', onError);
+    }
+  });
 });
 
 function key(init: KeyboardEventInit = {}) {

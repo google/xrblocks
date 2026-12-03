@@ -3,7 +3,12 @@ import * as THREE from 'three';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {HitRegistry} from '../../interaction/HitRegistry';
 import {getSemanticControl} from '../../interaction/SemanticControl';
-import {UICard, measureUICardContentHeight} from '../components/UICard';
+import {UIButton} from '../components/UIButton';
+import {
+  UICard,
+  measureUICardContentHeight,
+  measureUICardMinContentWidth,
+} from '../components/UICard';
 import {UIDropdown} from '../components/UIDropdown';
 import {UIImage} from '../components/UIImage';
 import {UIOverlay} from '../components/UIOverlay';
@@ -16,6 +21,7 @@ import {UITextInput} from '../components/UITextInput';
 import {UIToggle} from '../components/UIToggle';
 import {ui} from '../UI';
 import {getUIPresentationObject} from '../UIElement';
+import type {UnifiedPanelLayer} from '../primitives/layers/UnifiedPanelLayer';
 import {UICardEdge} from './UICardEdge';
 import {UIHitRegion} from './UIHitRegion';
 import {createUIBackend} from './UIKitBackend';
@@ -175,6 +181,28 @@ describe('real UIKit mounting and layout', () => {
     expect(view.physical(card).size.peek()).toEqual([400, 100]);
   });
 
+  it('ignores display:none children during layout validation and minimum-width measurement', async () => {
+    const hiddenChild = new UIPanel({
+      style: {display: 'none', width: 480, height: 56, flexShrink: 0},
+      children: [new UIText({text: 'Collapsed content inside hidden panel'})],
+    });
+    const card = new UICard({
+      size: {width: 0.54, height: 'auto'},
+      pixelSize: 0.001,
+      style: {padding: 24, gap: 24, justifyContent: 'flex-start'},
+      children: [
+        new UIText({text: 'Header', style: {height: 56, flexShrink: 0}}),
+        hiddenChild,
+      ],
+    });
+    const view = mountUI(card);
+    await layout(view, () =>
+      expect(view.physical(card).size.peek()).toEqual([540, 104])
+    );
+    expect(view.mount.validate()).toEqual([]);
+    expect(measureUICardMinContentWidth(card)).toBeLessThan(0.25);
+  });
+
   it('routes actual ray and touch queries to resize corners or translation', async () => {
     const card = new UICard({
       size: {width: 0.4, height: 0.2},
@@ -293,6 +321,123 @@ describe('real UIKit mounting and layout', () => {
     );
   });
 
+  it('renders segmented Off/On toggle defaults, custom labels, and half-pill selection', async () => {
+    const toggle = new UIToggle({ariaLabel: 'Captions'});
+    const view = mountUI(
+      new UICard({
+        size: {width: 0.4, height: 0.3},
+        children: [toggle],
+      })
+    );
+    const physical = view.physical(toggle);
+    const layer = physical.getObjectByName(
+      'UnifiedPanelLayer'
+    ) as UnifiedPanelLayer;
+    const thumb = physical.getObjectByName('UIToggleThumb') as Container;
+    const labelText = (name: string) =>
+      physical
+        .getObjectByName(name)!
+        .children.find((child): child is Text => child instanceof Text)!;
+
+    await layout(view, () => expect(physical.size.peek()).toEqual([96, 36]));
+    expect(layer.properties.peek().cornerRadius).toBe(8);
+    expect(thumb.properties.peek().borderTopLeftRadius).toBe(8);
+    expect(thumb.properties.peek().borderTopRightRadius).toBe(8);
+    expect(thumb.properties.peek().borderBottomLeftRadius).toBe(8);
+    expect(thumb.properties.peek().borderBottomRightRadius).toBe(8);
+    expect(thumb.properties.peek().positionLeft).toBe('0%');
+    expect(labelText('UIToggleOffLabel').properties.peek().text).toBe('Off');
+    expect(labelText('UIToggleOffLabel').properties.peek().color).toBe(
+      '#3f4753'
+    );
+    expect(labelText('UIToggleOnLabel').properties.peek().text).toBe('On');
+    expect(labelText('UIToggleOnLabel').properties.peek().color).toBe(
+      '#c4c6cc'
+    );
+
+    const before = thumb.getWorldPosition(new THREE.Vector3());
+    toggle.checked = true;
+    toggle.offLabel = 'No';
+    toggle.onLabel = 'Yes';
+    view.commit();
+    await layout(view, () =>
+      expect(thumb.properties.peek().positionLeft).toBe('50%')
+    );
+    expect(thumb.getWorldPosition(new THREE.Vector3()).x).toBeGreaterThan(
+      before.x
+    );
+    expect(labelText('UIToggleOffLabel').properties.peek().text).toBe('No');
+    expect(labelText('UIToggleOffLabel').properties.peek().color).toBe(
+      '#c4c6cc'
+    );
+    expect(labelText('UIToggleOnLabel').properties.peek().text).toBe('Yes');
+    expect(labelText('UIToggleOnLabel').properties.peek().color).toBe(
+      '#3f4753'
+    );
+  });
+
+  it('applies hover, active, disabled, and checked overrides on UIToggle', async () => {
+    const defaultToggle = new UIToggle({ariaLabel: 'Default toggle'});
+    const customToggle = new UIToggle({
+      ariaLabel: 'Custom toggle',
+      offLabel: 'Muted',
+      onLabel: 'Live',
+      style: {':checked': {backgroundColor: '#1e8e3e', color: '#ffffff'}},
+    });
+    const view = mountUI(
+      new UICard({
+        size: {width: 0.4, height: 0.3},
+        children: [defaultToggle, customToggle],
+      })
+    );
+    const defaultPhysical = view.physical(defaultToggle);
+    const defaultLayer = defaultPhysical.getObjectByName(
+      'UnifiedPanelLayer'
+    ) as UnifiedPanelLayer;
+    const defaultThumb = defaultPhysical.getObjectByName(
+      'UIToggleThumb'
+    ) as Container;
+    const customLayer = view
+      .physical(customToggle)
+      .getObjectByName('UnifiedPanelLayer') as UnifiedPanelLayer;
+    const customThumb = view
+      .physical(customToggle)
+      .getObjectByName('UIToggleThumb') as Container;
+
+    await layout(view, () =>
+      expect(defaultPhysical.size.peek()).toEqual([96, 36])
+    );
+    expect(defaultLayer.properties.peek().fillColor).toBe(
+      'rgba(225, 226, 232, 0.16)'
+    );
+    expect(defaultThumb.properties.peek().backgroundColor).toBe('#e1e2e8');
+
+    view.mount.present(() => ({hovered: true, active: false, disabled: false}));
+    expect(defaultLayer.properties.peek().fillColor).toBe(
+      'rgba(225, 226, 232, 0.24)'
+    );
+
+    view.mount.present(() => ({hovered: true, active: true, disabled: false}));
+    expect(defaultLayer.properties.peek().fillColor).toBe(
+      'rgba(225, 226, 232, 0.32)'
+    );
+
+    defaultToggle.disabled = true;
+    customToggle.checked = true;
+    view.commit();
+    view.mount.present((element) => ({
+      hovered: true,
+      active: false,
+      disabled: element === defaultToggle,
+    }));
+    expect(defaultLayer.properties.peek().fillColor).toBe(
+      'rgba(225, 226, 232, 0.06)'
+    );
+    expect(defaultThumb.properties.peek().backgroundColor).toBe('#8e9099');
+    expect(customLayer.properties.peek().fillColor).toBe('#1e8e3e');
+    expect(customThumb.properties.peek().backgroundColor).toBe('#ffffff');
+  });
+
   it('keeps hidden descendants hidden across hover, content updates and parent visibility changes', async () => {
     const label = new UIText({text: 'Brightness'});
     const slider = new UISlider({ariaLabel: 'Brightness', value: 0.5});
@@ -324,6 +469,131 @@ describe('real UIKit mounting and layout', () => {
     view.commit();
     view.mount.update(0.016);
     expect(visible()).toEqual([true, true, true]);
+  });
+
+  it('validates UIPanel appearance and updates raised surfaces across theme changes', async () => {
+    expect(() => new UIPanel({appearance: 'invalid' as never})).toThrow(
+      'Invalid UI panel appearance'
+    );
+    const panel = new UIPanel({
+      appearance: 'raised',
+      style: {paddingLeft: 24},
+      children: [new UIText({text: 'Raised'})],
+    });
+    const plain = new UIPanel({children: [new UIText({text: 'Plain'})]});
+    expect(() => {
+      plain.appearance = 'bad' as never;
+    }).toThrow('Invalid UI panel appearance');
+
+    cleanups.push(() => {
+      ui.theme = 'grayGlass';
+    });
+    const view = mountUI(
+      new UICard({size: {width: 0.4, height: 'auto'}, children: [panel, plain]})
+    );
+    const layer = view
+      .physical(panel)
+      .getObjectByName('UnifiedPanelLayer') as UnifiedPanelLayer;
+    await layout(view, () =>
+      expect(view.physical(panel).size.peek()?.[0]).toBeGreaterThan(0)
+    );
+    expect(layer.properties.peek().fillColor).toBe('rgba(225, 226, 232, 0.04)');
+    expect(layer.properties.peek().cornerRadius).toBe(16);
+    expect(view.physical(panel).properties.peek().paddingTop).toBe(16);
+    expect(view.physical(panel).properties.peek().paddingLeft).toBe(24);
+
+    panel.style.padding = 8;
+    panel.style.paddingLeft = undefined;
+    ui.theme = 'colorful';
+    plain.appearance = 'raised';
+    view.commit();
+    expect(layer.properties.peek().fillColor).toBe('rgba(22, 35, 58, 0.96)');
+    expect(view.physical(panel).properties.peek().paddingTop).toBe(8);
+    expect(view.physical(panel).properties.peek().paddingLeft).toBe(8);
+    const plainLayer = view
+      .physical(plain)
+      .getObjectByName('UnifiedPanelLayer') as UnifiedPanelLayer;
+    expect(plainLayer.properties.peek().fillColor).toBe(
+      'rgba(22, 35, 58, 0.96)'
+    );
+  });
+
+  it('clusters UIPanel and UIButton children with dynamic outer/inner corners', async () => {
+    const row1 = new UIPanel({children: [new UIText({text: 'First'})]});
+    const row2 = new UIPanel({
+      appearance: 'raised',
+      children: [new UIText({text: 'Middle'})],
+    });
+    const row3 = new UIButton({label: 'Action'});
+    const cluster = new UIPanel({
+      appearance: 'cluster',
+      children: [row1, row2, row3],
+    });
+    const view = mountUI(
+      new UICard({size: {width: 0.4, height: 'auto'}, children: [cluster]})
+    );
+
+    const corners = (element: THREE.Object3D) => {
+      const props = (
+        view
+          .physical(element)
+          .getObjectByName('UnifiedPanelLayer') as UnifiedPanelLayer
+      ).properties.peek();
+      return [
+        props.borderTopLeftRadius,
+        props.borderTopRightRadius,
+        props.borderBottomLeftRadius,
+        props.borderBottomRightRadius,
+      ];
+    };
+
+    await layout(view, () =>
+      expect(view.physical(cluster).size.peek()?.[0]).toBeGreaterThan(0)
+    );
+    expect(corners(row1)).toEqual([16, 16, 4, 4]);
+    expect(corners(row2)).toEqual([4, 4, 4, 4]);
+    expect(corners(row3)).toEqual([4, 4, 16, 16]);
+    expect(
+      (
+        view
+          .physical(row1)
+          .getObjectByName('UnifiedPanelLayer') as UnifiedPanelLayer
+      ).properties.peek().fillColor
+    ).toBe('rgba(225, 226, 232, 0.04)');
+
+    row3.visible = false;
+    view.commit();
+    expect(corners(row1)).toEqual([16, 16, 4, 4]);
+    expect(corners(row2)).toEqual([4, 4, 16, 16]);
+
+    cluster.remove(row1);
+    view.commit();
+    expect(corners(row2)).toEqual([16, 16, 16, 16]);
+
+    row3.visible = true;
+    row2.style.borderRadius = 24;
+    cluster.style.flexDirection = 'row';
+    view.commit();
+    expect(
+      (
+        view
+          .physical(row2)
+          .getObjectByName('UnifiedPanelLayer') as UnifiedPanelLayer
+      ).properties.peek().cornerRadius
+    ).toBe(24);
+    expect(corners(row2)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(corners(row3)).toEqual([4, 16, 4, 16]);
+
+    cluster.appearance = 'none';
+    view.commit();
+    expect(
+      (
+        view
+          .physical(row3)
+          .getObjectByName('UnifiedPanelLayer') as UnifiedPanelLayer
+      ).properties.peek().cornerRadius
+    ).toBe(36);
+    expect(corners(row3)).toEqual([undefined, undefined, undefined, undefined]);
   });
 });
 

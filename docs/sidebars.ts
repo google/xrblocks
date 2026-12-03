@@ -44,6 +44,7 @@ const sidebars: SidebarsConfig = {
     'templates/Hand-Gestures',
     'templates/TypeScript-Vite',
     'templates/Simulator-Setup',
+    'templates/System-Keyboard',
   ],
 
   samplesSidebar: [

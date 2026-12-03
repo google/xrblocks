@@ -1,0 +1,31 @@
+---
+title: System Keyboard
+---
+
+Summon, hide, and read text from the host OS system keyboard (such as Gboard on
+Android XR) using a DOM `<input id="main-input">` controlled by spatial
+`UICard` buttons. Clicking **Summon Keyboard** blurs and refocuses the input so
+the system keyboard reopens even if it was previously dismissed while the field
+kept DOM focus.
+
+:::note XR-only template
+This template sets `options.formFactor = 'xr'` to disable the desktop simulator.
+Open this page on a WebXR-capable headset to enter XR and test the host OS
+system keyboard. For editable spatial text fields (`xb.UITextInput`) with an
+optional in-scene virtual keyboard that also runs in the desktop simulator, see
+`samples/spatial_forms`.
+:::
+
+### XR Controls
+
+- **Summon Keyboard:** Ray-pinch **Summon Keyboard** to open the headset's
+  system keyboard (when supported by the browser and device runtime).
+- **Hide Keyboard:** Ray-pinch **Hide Keyboard** to dismiss the system keyboard.
+- **Get Text:** Ray-pinch **Get Text** to read the typed value onto the spatial
+  card.
+
+import {DocsIFrame} from '../DocsIFrame.jsx';
+import {DocsSource} from '../DocsSource.jsx';
+
+<DocsIFrame template="16_system_keyboard" />
+<DocsSource template="16_system_keyboard" />
