@@ -588,3 +588,92 @@ it('prunes disconnected scripts before update and preserves off-scene initScript
   scripts.update(16, {} as XRFrame);
   expect(updated).toEqual(['kept', 'offScene']);
 });
+
+it('caches per-hook ordered subscriber arrays across steady-state syncs and skips post-order walks while async init is pending', async () => {
+  const ready = gate();
+  const started = gate();
+  const updated: string[] = [];
+
+  class Passive extends Script {}
+  class Active extends Script {
+    constructor(private readonly label: string) {
+      super();
+    }
+    update() {
+      updated.push(this.label);
+    }
+  }
+  class SlowLoader extends Script {
+    async init() {
+      started.resolve();
+      await ready.promise;
+    }
+  }
+
+  const scene = new THREE.Scene();
+  const first = new Active('first');
+  const second = new Active('second');
+  for (let i = 0; i < 20; i++) scene.add(new Passive());
+  scene.add(first, second);
+
+  const scripts = manager();
+  const rebuildSpy = vi.spyOn(
+    scripts as unknown as {
+      rebuildOrderedGlobalHook: (...args: unknown[]) => unknown;
+    },
+    'rebuildOrderedGlobalHook'
+  );
+  const bottomUpSpy = vi.spyOn(
+    scripts as unknown as {
+      startPendingScriptsBottomUp: (scene: THREE.Scene) => void;
+    },
+    'startPendingScriptsBottomUp'
+  );
+
+  await scripts.syncScriptsWithScene(scene);
+  expect(bottomUpSpy).toHaveBeenCalledTimes(1);
+
+  // First update builds the cached per-hook array containing only subscribers.
+  scripts.update(16, {} as XRFrame);
+  expect(updated).toEqual(['first', 'second']);
+  expect(rebuildSpy).toHaveBeenCalledTimes(1);
+
+  // Steady-state syncs + updates must not rebuild hook arrays or run post-order walks.
+  rebuildSpy.mockClear();
+  bottomUpSpy.mockClear();
+  await scripts.syncScriptsWithScene(scene);
+  scripts.update(32, {} as XRFrame);
+  await scripts.syncScriptsWithScene(scene);
+  scripts.update(48, {} as XRFrame);
+  expect(rebuildSpy).not.toHaveBeenCalled();
+  expect(bottomUpSpy).not.toHaveBeenCalled();
+
+  // Adding a slow async script runs startPendingScriptsBottomUp once, then
+  // subsequent syncs while it remains pending do NOT trigger extra walks.
+  const loader = new SlowLoader();
+  scene.add(loader);
+  const firstPendingSync = scripts.syncScriptsWithScene(scene);
+  await started.promise;
+  expect(bottomUpSpy).toHaveBeenCalledTimes(1);
+
+  bottomUpSpy.mockClear();
+  const secondPendingSync = scripts.syncScriptsWithScene(scene);
+  const thirdPendingSync = scripts.syncScriptsWithScene(scene);
+  expect(bottomUpSpy).not.toHaveBeenCalled();
+
+  // Detaching and reattaching the pending script still triggers reconnection.
+  scene.remove(loader);
+  const detachSync = scripts.syncScriptsWithScene(scene);
+  scene.add(loader);
+  const reconnectSync = scripts.syncScriptsWithScene(scene);
+  expect(bottomUpSpy).toHaveBeenCalledTimes(1);
+
+  ready.resolve();
+  await Promise.all([
+    firstPendingSync,
+    secondPendingSync,
+    thirdPendingSync,
+    detachSync,
+    reconnectSync,
+  ]);
+});

@@ -5,6 +5,7 @@ import {Options} from './Options';
 import {Script} from './Script';
 import {RendererHolder} from './RendererTypes';
 import type {SerializerRenderer} from './SerializerTypes';
+import {registerSemanticControl} from '../interaction/SemanticControl';
 
 const native = vi.hoisted(() => ({
   initialize: async () => {},
@@ -609,6 +610,84 @@ describe('Core lifetime through its actual startup path', () => {
     output.frame(1016);
     expect(updates).toBe(1);
     expect(disposed).toBe(1);
+  });
+
+  it('does not run an extra scene sync while dragging a continuous control or wheel-scrolling', async () => {
+    const output = rendererBoundary();
+    const surface = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 0.4),
+      new THREE.MeshBasicMaterial()
+    );
+    surface.position.set(0, 0, -1);
+
+    let sliderUpdates = 0;
+    let scrollOffset = 0;
+    class ContinuousControl extends Script {}
+    const control = new ContinuousControl();
+    registerSemanticControl(control, {
+      kind: 'slider',
+      isDisabled: () => false,
+      activate: () => {},
+      begin: () => {},
+      update: () => {
+        sliderUpdates++;
+      },
+      complete: () => {},
+      scroll: {
+        getOffset: () => scrollOffset,
+        getViewportHeight: () => 1,
+        projectPoint: (point) => new THREE.Vector2(point.x, point.y),
+        scrollBy: (delta) => {
+          scrollOffset += delta;
+          return true;
+        },
+      },
+    });
+
+    core = new Core();
+    core.scene.add(control, surface);
+    const options = new Options().enableSerializer(output.renderer);
+    options.catchScriptExceptions = false;
+    await core.init(options);
+    const unregister = core.interaction.registerHitSurface(surface, control);
+    release.push(unregister);
+
+    const controller = output.xr.getController(0);
+    const source: XRInputSource = {
+      targetRaySpace: {} as XRSpace,
+      handedness: 'left',
+      targetRayMode: 'tracked-pointer',
+      profiles: ['generic-trigger'],
+    };
+    controller.dispatchEvent({type: 'connected', data: source});
+    // Settle initial hover-enter before counting drag frames.
+    output.frame(1000);
+
+    const syncSpy = vi.spyOn(core.scriptsManager, 'syncScriptsWithScene');
+
+    // Discrete selectstart triggers the post-interaction sync.
+    controller.dispatchEvent({type: 'selectstart', data: source});
+    output.frame(1016);
+    expect(syncSpy).toHaveBeenCalledTimes(2);
+
+    // Continuous slider drag frames must NOT run an extra post-interaction sync.
+    syncSpy.mockClear();
+    controller.position.x = 0.1;
+    output.frame(1032);
+    controller.position.x = 0.2;
+    output.frame(1048);
+    expect(sliderUpdates).toBeGreaterThanOrEqual(2);
+    expect(syncSpy).toHaveBeenCalledTimes(2);
+
+    // Release slider, then exercise continuous wheel scrolling on a scroll control.
+    controller.dispatchEvent({type: 'selectend', data: source});
+    output.frame(1064);
+
+    syncSpy.mockClear();
+    core.interaction.queueWheelIntent(controller, 24);
+    output.frame(1080);
+    expect(scrollOffset).toBe(24);
+    expect(syncSpy).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -525,9 +525,13 @@ export class Interaction {
       owned = true;
       if (this.exclusiveControls.has(object)) return;
       let moved = false;
-      this.callbacks.invokeSemantic(object, () => {
-        moved = control.scroll!.scrollBy(delta);
-      });
+      this.callbacks.invokeSemantic(
+        object,
+        () => {
+          moved = control.scroll!.scrollBy(delta);
+        },
+        false
+      );
       if (moved) return;
     }
     if (!owned)
@@ -767,8 +771,10 @@ export class Interaction {
         this.activateScrollCapture(capture, snapshot.controller);
         if (capture.scroll?.active) {
           const {state, scrollbar} = capture.scroll;
-          this.callbacks.invokeSemantic(capture.scroll.owner, () =>
-            state.scrollBy(scrollbar!.offset - state.getOffset())
+          this.callbacks.invokeSemantic(
+            capture.scroll.owner,
+            () => state.scrollBy(scrollbar!.offset - state.getOffset()),
+            true
           );
         }
       }
@@ -1159,12 +1165,15 @@ export class Interaction {
         ? projectPointOnSurface(capture.physicalSurface, snapshot.position)
         : undefined;
     if (projection) {
-      this.invokeSemantic(capture, () =>
-        capture.semantic?.update?.({
-          source: snapshot.source,
-          point: projection.point,
-          uv: projection.uv,
-        })
+      this.invokeSemantic(
+        capture,
+        () =>
+          capture.semantic?.update?.({
+            source: snapshot.source,
+            point: projection.point,
+            uv: projection.uv,
+          }),
+        false
       );
       return;
     }
@@ -1173,8 +1182,10 @@ export class Interaction {
       resolved?.surface === capture.selection.surface &&
       resolved.semanticControl === capture.semanticControl
     ) {
-      this.invokeSemantic(capture, () =>
-        capture.semantic?.update?.(semanticInput(snapshot, resolved))
+      this.invokeSemantic(
+        capture,
+        () => capture.semantic?.update?.(semanticInput(snapshot, resolved)),
+        false
       );
     }
   }
@@ -1251,8 +1262,10 @@ export class Interaction {
     const delta =
       (projected.y - scroll.lastY) * (scroll.scrollbar?.scale ?? -1);
     scroll.lastY = projected.y;
-    this.callbacks.invokeSemantic(scroll.owner, () =>
-      scroll.state.scrollBy(delta)
+    this.callbacks.invokeSemantic(
+      scroll.owner,
+      () => scroll.state.scrollBy(delta),
+      false
     );
   }
 
@@ -1537,9 +1550,13 @@ export class Interaction {
     }
   }
 
-  private invokeSemantic(capture: TargetCapture, callback: () => void): void {
+  private invokeSemantic(
+    capture: TargetCapture,
+    callback: () => void,
+    discrete = true
+  ): void {
     if (!capture.semanticControl) return;
-    this.callbacks.invokeSemantic(capture.semanticControl, callback);
+    this.callbacks.invokeSemantic(capture.semanticControl, callback, discrete);
   }
 }
 

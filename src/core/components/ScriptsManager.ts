@@ -124,6 +124,8 @@ const GLOBAL_HOOKS = Object.freeze([
   'onSimulatorStarted',
 ] as const satisfies readonly GlobalScriptHook[]);
 
+const GLOBAL_HOOK_SET = new Set<IndexedScriptHook>(GLOBAL_HOOKS);
+
 const INDEXED_HOOKS = Object.freeze([
   ...TARGETED_HOOKS,
   ...GLOBAL_HOOKS,
@@ -160,6 +162,8 @@ export class ScriptsManager
 {
   private readonly activeScripts = new Set<Script>();
   private readonly hookScripts = new Map<IndexedScriptHook, Set<Script>>();
+  private readonly orderedGlobalHooks = new Map<GlobalScriptHook, Script[]>();
+  private readonly dirtyGlobalHooks = new Set<GlobalScriptHook>();
   private readonly pendingInitializations = new Map<
     Script,
     PendingInitialization
@@ -258,8 +262,14 @@ export class ScriptsManager
     );
   };
 
-  invokeSemantic = (object: THREE.Object3D, callback: () => void): void => {
-    this.discreteInteractionTriggered = true;
+  invokeSemantic = (
+    object: THREE.Object3D,
+    callback: () => void,
+    discrete = false
+  ): void => {
+    if (discrete) {
+      this.discreteInteractionTriggered = true;
+    }
     this.callTargeted(
       [object as Script],
       'semantic control callback',
@@ -515,6 +525,8 @@ export class ScriptsManager
     this.activeScripts.clear();
     this.failedScripts.clear();
     this.hookScripts.clear();
+    this.orderedGlobalHooks.clear();
+    this.dirtyGlobalHooks.clear();
     this.seenScripts.clear();
     this.sceneOrderScripts.length = 0;
     this.offSceneActiveScripts.clear();
@@ -577,17 +589,10 @@ export class ScriptsManager
     root: Script
   ): Promise<void>[] | undefined {
     let prerequisites: Promise<void>[] | undefined;
-    const stack: THREE.Object3D[] = [...root.children];
-    while (stack.length > 0) {
-      const object = stack.pop()!;
-      if (object.userData.xrblocksPrivate === true) continue;
-      const pending = this.pendingInitializations.get(object as Script);
-      if (pending) {
+    for (const [candidate, pending] of this.pendingInitializations) {
+      if (candidate !== root && isDescendantOf(candidate, root)) {
         prerequisites ??= [];
         prerequisites.push(pending.promise);
-      }
-      for (let index = 0; index < object.children.length; index++) {
-        stack.push(object.children[index]);
       }
     }
     return prerequisites;
@@ -595,15 +600,18 @@ export class ScriptsManager
 
   /**
    * Scans the scene in left-to-right pre-order to collect direct-touch
-   * candidates and record deterministic scene-graph execution order for global
-   * hooks. Only runs the bottom-up post-order start pass when uninitialized
-   * scripts are discovered.
+   * candidates and detect changes in deterministic scene-graph execution order
+   * for global hooks. Only runs the bottom-up post-order start pass when new
+   * uninitialized or disconnected-pending scripts need to be started.
    */
-  private scanScene(scene: THREE.Scene): void {
+  private scanScene(scene: THREE.Scene, hadOffSceneScripts: boolean): void {
     const stack = this.traversalStack;
-    stack.length = 0;
-    this.sceneOrderScripts.length = 0;
+    const prevOrder = this.sceneOrderScripts;
+    const prevLength = prevOrder.length;
+    let sceneOrderIndex = 0;
+    let sceneOrderChanged = hadOffSceneScripts;
     let hasScriptsToInitialize = false;
+    stack.length = 0;
     stack.push(scene);
     while (stack.length > 0) {
       const object = stack.pop()!;
@@ -618,18 +626,37 @@ export class ScriptsManager
       if ((object as MaybeScript).isXRScript) {
         const script = object as Script;
         this.seenScripts.add(script);
-        this.sceneOrderScripts.push(script);
+        if (
+          sceneOrderIndex >= prevLength ||
+          prevOrder[sceneOrderIndex] !== script
+        ) {
+          prevOrder[sceneOrderIndex] = script;
+          sceneOrderChanged = true;
+        }
+        sceneOrderIndex++;
         if (
           !this.activeScripts.has(script) &&
           !this.failedScripts.has(script)
         ) {
-          hasScriptsToInitialize = true;
+          const pending = this.pendingInitializations.get(script);
+          if (pending && pending.connection !== 'disconnected') {
+            this.syncPromises.push(pending.promise);
+          } else {
+            hasScriptsToInitialize = true;
+          }
         }
       }
       // Push children in reverse so the stack pops in left-to-right pre-order.
       for (let index = object.children.length - 1; index >= 0; index--) {
         stack.push(object.children[index]);
       }
+    }
+    if (sceneOrderIndex !== prevLength) {
+      prevOrder.length = sceneOrderIndex;
+      sceneOrderChanged = true;
+    }
+    if (sceneOrderChanged) {
+      this.markActiveGlobalHooksDirty();
     }
     if (hasScriptsToInitialize) {
       this.startPendingScriptsBottomUp(scene);
@@ -657,8 +684,12 @@ export class ScriptsManager
       if (this.activeScripts.has(script) || this.failedScripts.has(script)) {
         continue;
       }
+      const pending = this.pendingInitializations.get(script);
+      if (pending && pending.connection !== 'disconnected') {
+        continue;
+      }
       const prerequisites =
-        !this.pendingInitializations.has(script) &&
+        !pending &&
         this.pendingInitializations.size > 0 &&
         script.children.length > 0
           ? this.collectPendingDescendantPromises(script)
@@ -703,11 +734,12 @@ export class ScriptsManager
       return Promise.reject(new Error('ScriptsManager has been disposed.'));
     }
     this.seenScripts.clear();
+    const hadOffSceneScripts = this.offSceneActiveScripts.size > 0;
     this.offSceneActiveScripts.clear();
     this.interactionCandidates.clear();
     this.syncPromises.length = 0;
     this.discreteInteractionTriggered = false;
-    this.scanScene(scene);
+    this.scanScene(scene, hadOffSceneScripts);
 
     for (const script of this.activeScripts) {
       if (!this.seenScripts.has(script)) this.uninitScript(script);
@@ -766,16 +798,19 @@ export class ScriptsManager
   };
 
   callSqueezeStart = (raw: ControllerEvent): void => {
+    this.discreteInteractionTriggered = true;
     const event = controllerSelectEvent(raw.target);
     this.callHook('onSqueezeStart', (script) => script.onSqueezeStart(event));
   };
 
   callSqueezeEnd = (raw: ControllerEvent): void => {
+    this.discreteInteractionTriggered = true;
     const event = controllerSelectEvent(raw.target);
     this.callHook('onSqueezeEnd', (script) => script.onSqueezeEnd(event));
   };
 
   callSqueeze = (raw: ControllerEvent): void => {
+    this.discreteInteractionTriggered = true;
     const event = controllerSelectEvent(raw.target);
     this.callHook('onSqueeze', (script) => script.onSqueeze(event));
   };
@@ -804,6 +839,34 @@ export class ScriptsManager
     );
   };
 
+  private markActiveGlobalHooksDirty(): void {
+    for (const hook of GLOBAL_HOOKS) {
+      const scripts = this.hookScripts.get(hook);
+      if (scripts && scripts.size > 0) {
+        this.dirtyGlobalHooks.add(hook);
+      }
+    }
+  }
+
+  private rebuildOrderedGlobalHook(
+    hook: GlobalScriptHook,
+    scripts: ReadonlySet<Script>
+  ): Script[] {
+    this.dirtyGlobalHooks.delete(hook);
+    const ordered: Script[] = [];
+    for (let index = 0; index < this.sceneOrderScripts.length; index++) {
+      const script = this.sceneOrderScripts[index];
+      if (scripts.has(script)) ordered.push(script);
+    }
+    if (this.offSceneActiveScripts.size > 0) {
+      for (const script of this.offSceneActiveScripts) {
+        if (scripts.has(script)) ordered.push(script);
+      }
+    }
+    this.orderedGlobalHooks.set(hook, ordered);
+    return ordered;
+  }
+
   private callHook(
     hook: GlobalScriptHook,
     callback: (script: Script) => void
@@ -814,23 +877,17 @@ export class ScriptsManager
       this.callTargeted(scripts, hook, callback);
       return;
     }
-    for (let index = 0; index < this.sceneOrderScripts.length; index++) {
-      const script = this.sceneOrderScripts[index];
+    let ordered = this.orderedGlobalHooks.get(hook);
+    if (!ordered || this.dirtyGlobalHooks.has(hook)) {
+      ordered = this.rebuildOrderedGlobalHook(hook, scripts);
+    }
+    for (let index = 0; index < ordered.length; index++) {
+      const script = ordered[index];
       if (!scripts.has(script)) continue;
       try {
         callback(script);
       } catch (error: unknown) {
         this.handleScriptError(error, script, hook);
-      }
-    }
-    if (this.offSceneActiveScripts.size > 0) {
-      for (const script of this.offSceneActiveScripts) {
-        if (!scripts.has(script)) continue;
-        try {
-          callback(script);
-        } catch (error: unknown) {
-          this.handleScriptError(error, script, hook);
-        }
       }
     }
   }
@@ -856,6 +913,9 @@ export class ScriptsManager
     for (const hook of INDEXED_HOOKS) {
       if (this.hasOverriddenHook(script, hook)) {
         this.getHookSet(hook).add(script);
+        if (GLOBAL_HOOK_SET.has(hook)) {
+          this.dirtyGlobalHooks.add(hook as GlobalScriptHook);
+        }
       }
     }
     if (!this.seenScripts.has(script)) {
@@ -864,7 +924,11 @@ export class ScriptsManager
   }
 
   private unindexScript(script: Script): void {
-    for (const scripts of this.hookScripts.values()) scripts.delete(script);
+    for (const [hook, scripts] of this.hookScripts) {
+      if (scripts.delete(script) && GLOBAL_HOOK_SET.has(hook)) {
+        this.dirtyGlobalHooks.add(hook as GlobalScriptHook);
+      }
+    }
     this.offSceneActiveScripts.delete(script);
   }
 }
@@ -877,6 +941,20 @@ function isConnectedToScene(
   while (current) {
     if (current.userData.xrblocksPrivate === true) return false;
     if (current === scene) return true;
+    current = current.parent;
+  }
+  return false;
+}
+
+function isDescendantOf(
+  object: THREE.Object3D,
+  ancestor: THREE.Object3D
+): boolean {
+  if (object.userData.xrblocksPrivate === true) return false;
+  let current = object.parent;
+  while (current) {
+    if (current.userData.xrblocksPrivate === true) return false;
+    if (current === ancestor) return true;
     current = current.parent;
   }
   return false;
