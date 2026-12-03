@@ -26,6 +26,8 @@ export const SOUND_PRESETS = {
   ],
 } as const;
 
+const MIN_FADE_OUT_GAIN = 0.00001;
+
 export class SoundSynthesizer extends Script {
   audioContext?: AudioContext;
   isInitialized = false;
@@ -67,24 +69,42 @@ export class SoundSynthesizer extends Script {
       return;
     }
 
+    if (
+      !Number.isFinite(frequency) ||
+      !Number.isFinite(duration) ||
+      !Number.isFinite(volume) ||
+      duration <= 0
+    ) {
+      return;
+    }
+
+    const now = Math.max(0, this.audioContext.currentTime);
+    const stopTime = now + duration;
+    const safeVolume = Math.max(0, volume);
+
     const oscillator = this.audioContext.createOscillator();
     oscillator.type = waveformType;
-    oscillator.frequency.setValueAtTime(
-      frequency,
-      this.audioContext.currentTime
-    );
+    oscillator.frequency.setValueAtTime(frequency, now);
     const gainNode = this.audioContext.createGain();
-    gainNode.gain.setValueAtTime(volume, this.audioContext.currentTime);
+    gainNode.gain.setValueAtTime(safeVolume, now);
     oscillator.connect(gainNode);
     gainNode.connect(this.audioContext.destination);
-    oscillator.start();
+    oscillator.start(now);
 
     // Stop the sound after the specified duration with a slight fade out to
-    // prevent clicks
-    const stopTime = this.audioContext.currentTime + duration;
-    const fadeOutTime = Math.max(0.01, duration * 0.1); // Fade out over 10% of duration, min 0.01s
+    // prevent clicks. Cap fadeOutTime so the ramp stays within [now, stopTime].
+    const fadeOutTime = Math.min(
+      duration * 0.5,
+      Math.max(0.01, duration * 0.1)
+    );
+    const fadeOutEndTime = Math.max(now, now + (duration - fadeOutTime));
 
-    gainNode.gain.exponentialRampToValueAtTime(0.00001, stopTime - fadeOutTime);
+    if (safeVolume > 0 && fadeOutEndTime > now) {
+      gainNode.gain.exponentialRampToValueAtTime(
+        Math.min(safeVolume, MIN_FADE_OUT_GAIN),
+        fadeOutEndTime
+      );
+    }
     oscillator.stop(stopTime);
   }
 
