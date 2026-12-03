@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid ae7c5d2
-* @builddate 2026-12-03T01:12:02.153Z
+* @commitid f2d2cc8
+* @builddate 2026-12-03T19:49:25.772Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -658,14 +658,14 @@ function collectUIRoots(target) {
 function cloneUIStyle(style) {
 	if (!style || typeof style !== "object" || Array.isArray(style)) throw new Error("UI style must be an object.");
 	for (const [key, value] of Object.entries(style)) validateStyle(key, value, false);
-	return Object.fromEntries(Object.entries(style).map(([key, value]) => [key, cloneStyleValue(value)]));
+	return cloneStyleObject(style);
 }
 function createStyleProxy(target, stateOnly, onChange) {
 	return new Proxy(target, {
 		set(object, property, value) {
 			if (typeof property !== "string") return false;
 			validateStyle(property, value, stateOnly);
-			if (value === void 0) {
+			if (isClearedStyleValue(property, value)) {
 				if (!Reflect.has(object, property)) return true;
 				const previous = Reflect.get(object, property);
 				Reflect.deleteProperty(object, property);
@@ -690,7 +690,7 @@ function createStyleProxy(target, stateOnly, onChange) {
 }
 function createNestedStyleValue(property, value, onChange) {
 	if (!value || typeof value !== "object") return value;
-	if (isStateStyleKey(property)) return createStyleProxy(cloneStyleValue(value), true, onChange);
+	if (isStateStyleKey(property)) return createStyleProxy(cloneStyleObject(value), true, onChange);
 	if (property === "transform") return createTransformProxy(cloneStyleValue(value), onChange);
 	return value;
 }
@@ -739,7 +739,7 @@ function isUIRootKind(kind) {
 }
 function validateStyle(property, value, stateOnly) {
 	if (!(stateOnly ? STATE_STYLE_KEYS : STYLE_KEYS).has(property)) throw new Error(`Unknown UI style property "${property}".`);
-	if (value === void 0) return;
+	if (isClearedStyleValue(property, value)) return;
 	if (stateOnly && !STATE_STYLE_KEYS.has(property)) throw new Error(`UI state styles cannot change "${property}".`);
 	if (isStateStyleKey(property)) {
 		if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`UI style "${property}" must be an object.`);
@@ -817,6 +817,18 @@ function isSolidColor(value) {
 function isVector2Like(value) {
 	if (value === void 0 || value instanceof THREE.Vector2) return true;
 	return Array.isArray(value) && value.length === 2 && value.every((component) => typeof component === "number" ? Number.isFinite(component) : false);
+}
+/** Treats `undefined` and CSS-style `''` on paint/color keys as clearing the property. */
+function isClearedStyleValue(property, value) {
+	return value === void 0 || value === "" && (PAINT_KEYS.has(property) || COLOR_KEYS.has(property));
+}
+function cloneStyleObject(style) {
+	const entries = [];
+	for (const [key, value] of Object.entries(style)) {
+		if (isClearedStyleValue(key, value)) continue;
+		entries.push([key, isStateStyleKey(key) ? cloneStyleObject(value) : cloneStyleValue(value)]);
+	}
+	return Object.fromEntries(entries);
 }
 function cloneStyleValue(value) {
 	if (value instanceof THREE.Color) return value.clone();
