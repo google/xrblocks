@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid 4f45191
-* @builddate 2026-12-03T00:36:43.540Z
+* @commitid afef707
+* @builddate 2026-12-03T00:53:44.773Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -15297,7 +15297,7 @@ var SpeechSynthesizer = class extends Script {
 		this.onStartCallback = onStartCallback;
 		this.onEndCallback = onEndCallback;
 		this.onErrorCallback = onErrorCallback;
-		this.synth = window.speechSynthesis;
+		this.synth = typeof window !== "undefined" ? window.speechSynthesis : void 0;
 		this.voices = [];
 		this.isSpeaking = false;
 		this.debug = false;
@@ -15312,7 +15312,7 @@ var SpeechSynthesizer = class extends Script {
 				if (this.debug) console.log("SpeechSynthesizer: Selected voice:", this.selectedVoice.name);
 			} else console.warn("SpeechSynthesizer: No suitable default voice found.");
 		};
-		if (!this.synth) console.error("SpeechSynthesizer: Speech Synthesis API not supported.");
+		if (!this.synth) console.warn("SpeechSynthesizer: Speech Synthesis API not supported.");
 		else {
 			this.loadVoices();
 			if (this.synth.onvoiceschanged !== void 0) this.synth.onvoiceschanged = this.loadVoices;
