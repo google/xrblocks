@@ -8,7 +8,8 @@ import {SoundOptions, SpeechSynthesizerOptions} from './SoundOptions.js';
 export class SpeechSynthesizer extends Script {
   static dependencies = {soundOptions: SoundOptions};
 
-  private synth = window.speechSynthesis;
+  private synth: SpeechSynthesis | undefined =
+    typeof window !== 'undefined' ? window.speechSynthesis : undefined;
   private voices: SpeechSynthesisVoice[] = [];
   private selectedVoice?: SpeechSynthesisVoice;
   private isSpeaking = false;
@@ -33,7 +34,7 @@ export class SpeechSynthesizer extends Script {
     super();
 
     if (!this.synth) {
-      console.error('SpeechSynthesizer: Speech Synthesis API not supported.');
+      console.warn('SpeechSynthesizer: Speech Synthesis API not supported.');
     } else {
       this.loadVoices();
       if (this.synth.onvoiceschanged !== undefined) {
