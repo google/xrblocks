@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid afef707
-* @builddate 2026-12-03T00:53:44.773Z
+* @commitid 3af41cf
+* @builddate 2026-12-03T00:58:36.989Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -747,6 +747,10 @@ function preventDefault(event) {
 function isTextEntry(event) {
 	return [...event.composedPath(), document.activeElement].some((target) => target instanceof HTMLElement && (target.matches("input, textarea, select") || target.isContentEditable));
 }
+function isIgnorablePointerCaptureError(error) {
+	if (typeof error !== "object" || error === null || !("name" in error)) return false;
+	return error.name === "NotFoundError" || error.name === "InvalidStateError";
+}
 var SimulatorControls = class {
 	#enabled;
 	get enabled() {
@@ -782,8 +786,7 @@ var SimulatorControls = class {
 			this.userInterface.notifyUserInteraction?.();
 			this.simulatorModeControls.onPointerDown(event);
 			this.pointerDown = true;
-			this.activePointerId = event.pointerId;
-			if (this.simulatorMode !== "PointerLock") this.renderer?.domElement.setPointerCapture?.(event.pointerId);
+			if (this.simulatorMode !== "PointerLock") this.capturePointer(event.pointerId);
 		};
 		this.onPointerUp = (event) => {
 			if (!this.enabled) return;
@@ -795,7 +798,7 @@ var SimulatorControls = class {
 			this.releasePointerCapture(event.pointerId);
 		};
 		this.onLostPointerCapture = (event) => {
-			if (event.pointerId !== this.activePointerId) return;
+			if (this.activePointerId === void 0 || event.pointerId !== this.activePointerId) return;
 			this.activePointerId = void 0;
 			this.endPointerInteraction(event);
 		};
@@ -955,6 +958,17 @@ var SimulatorControls = class {
 	endPointerInteraction(event) {
 		this.simulatorModeControls.onPointerUp(event);
 		this.pointerDown = false;
+	}
+	capturePointer(pointerId) {
+		if (!Number.isFinite(pointerId)) return;
+		const domElement = this.renderer?.domElement;
+		if (!domElement?.setPointerCapture) return;
+		try {
+			domElement.setPointerCapture(pointerId);
+			this.activePointerId = pointerId;
+		} catch (error) {
+			if (!isIgnorablePointerCaptureError(error)) throw error;
+		}
 	}
 	releasePointerCapture(pointerId = this.activePointerId) {
 		if (pointerId === void 0) return;

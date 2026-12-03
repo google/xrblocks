@@ -7616,6 +7616,7 @@ declare class SimulatorControls {
   setEnabled(value: boolean): void;
   private cancelPointerInteraction;
   private endPointerInteraction;
+  private capturePointer;
   private releasePointerCapture;
 }
 //#endregion
