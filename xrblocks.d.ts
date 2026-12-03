@@ -6946,8 +6946,10 @@ export declare class DepthMesh extends MeshScript {
     };
   } | undefined;
   /**
-   * Sets a custom material (such as a WebGPU NodeMaterial) and registers a
-   * callback to synchronize uniforms on depth updates.
+   * Sets a custom material (such as a ShaderMaterial or WebGPU NodeMaterial)
+   * and registers a callback to synchronize uniforms on depth updates.
+   * Existing uniforms on the material are preserved while missing depth
+   * texture uniforms are attached as live references.
    *
    * @param material - The material to apply to the depth mesh.
    * @param onUpdate - Optional callback invoked whenever depth uniforms change.

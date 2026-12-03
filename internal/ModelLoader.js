@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid 3af41cf
-* @builddate 2026-12-03T00:58:36.989Z
+* @commitid ae7c5d2
+* @builddate 2026-12-03T01:12:02.153Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -8402,8 +8402,10 @@ var DepthMesh = class extends MeshScript {
 		return this.depthTextureMaterialUniforms;
 	}
 	/**
-	* Sets a custom material (such as a WebGPU NodeMaterial) and registers a
-	* callback to synchronize uniforms on depth updates.
+	* Sets a custom material (such as a ShaderMaterial or WebGPU NodeMaterial)
+	* and registers a callback to synchronize uniforms on depth updates.
+	* Existing uniforms on the material are preserved while missing depth
+	* texture uniforms are attached as live references.
 	*
 	* @param material - The material to apply to the depth mesh.
 	* @param onUpdate - Optional callback invoked whenever depth uniforms change.
@@ -8411,7 +8413,12 @@ var DepthMesh = class extends MeshScript {
 	setCustomMaterial(material, onUpdate) {
 		disposeMaterial(this.material);
 		material.visible = this.options.showDebugTexture || this.options.renderShadow;
-		if (this.depthTextureMaterialUniforms) material.uniforms = this.depthTextureMaterialUniforms;
+		if (this.depthTextureMaterialUniforms) {
+			const materialWithUniforms = material;
+			if (materialWithUniforms.uniforms && typeof materialWithUniforms.uniforms === "object") {
+				for (const [key, uniform] of Object.entries(this.depthTextureMaterialUniforms)) if (materialWithUniforms.uniforms[key] === void 0) materialWithUniforms.uniforms[key] = uniform;
+			} else materialWithUniforms.uniforms = { ...this.depthTextureMaterialUniforms };
+		}
 		this.material = material;
 		if (this.downsampledMesh) this.downsampledMesh.material = material;
 		this.customMaterialUpdateCallback = onUpdate;
