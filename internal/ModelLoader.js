@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid 53d138b
-* @builddate 2026-11-30T21:57:46.906Z
+* @commitid 4f45191
+* @builddate 2026-12-03T00:36:43.540Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -14929,6 +14929,7 @@ const SOUND_PRESETS = {
 		delay: 50
 	}]
 };
+const MIN_FADE_OUT_GAIN = 1e-5;
 var SoundSynthesizer = class extends Script {
 	constructor(..._args) {
 		super(..._args);
@@ -14959,17 +14960,21 @@ var SoundSynthesizer = class extends Script {
 			console.error("SoundSynthesizer: AudioContext not available. Cannot play tone.");
 			return;
 		}
+		if (!Number.isFinite(frequency) || !Number.isFinite(duration) || !Number.isFinite(volume) || duration <= 0) return;
+		const now = Math.max(0, this.audioContext.currentTime);
+		const stopTime = now + duration;
+		const safeVolume = Math.max(0, volume);
 		const oscillator = this.audioContext.createOscillator();
 		oscillator.type = waveformType;
-		oscillator.frequency.setValueAtTime(frequency, this.audioContext.currentTime);
+		oscillator.frequency.setValueAtTime(frequency, now);
 		const gainNode = this.audioContext.createGain();
-		gainNode.gain.setValueAtTime(volume, this.audioContext.currentTime);
+		gainNode.gain.setValueAtTime(safeVolume, now);
 		oscillator.connect(gainNode);
 		gainNode.connect(this.audioContext.destination);
-		oscillator.start();
-		const stopTime = this.audioContext.currentTime + duration;
-		const fadeOutTime = Math.max(.01, duration * .1);
-		gainNode.gain.exponentialRampToValueAtTime(1e-5, stopTime - fadeOutTime);
+		oscillator.start(now);
+		const fadeOutTime = Math.min(duration * .5, Math.max(.01, duration * .1));
+		const fadeOutEndTime = Math.max(now, now + (duration - fadeOutTime));
+		if (safeVolume > 0 && fadeOutEndTime > now) gainNode.gain.exponentialRampToValueAtTime(Math.min(safeVolume, MIN_FADE_OUT_GAIN), fadeOutEndTime);
 		oscillator.stop(stopTime);
 	}
 	/**
