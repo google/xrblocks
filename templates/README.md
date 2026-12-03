@@ -28,6 +28,8 @@ For example, open `http://127.0.0.1:8080/templates/00_basic/`.
   place content.
 - [`12_hand_gestures`](12_hand_gestures): Inspect built-in heuristic gestures
   for both hands.
+- [`16_system_keyboard`](16_system_keyboard): Summon, hide, and read the host OS
+  system keyboard from spatial UI (XR only).
 
 ## Sense and understand
 
