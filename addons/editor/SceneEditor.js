@@ -56,14 +56,17 @@ var SceneEditor = class extends xb.Script {
 			this.selectionManager.clearSelection();
 			this.commandHistory.clearHistory();
 		};
-		this.add(this.commandHistory);
-		this.add(this.sceneManager);
-		this.add(this.selectionManager);
-		this.add(this.modelPickerPanel);
-		this.add(this.transformGizmo);
-		this.add(this.transformInspectorPanel);
-		this.add(this.scenePanel);
-		this.add(this.hierarchyPanel);
+		this.add(this.commandHistory, this.sceneManager, this.selectionManager, this.modelPickerPanel, this.transformGizmo, this.transformInspectorPanel, this.scenePanel, this.hierarchyPanel);
+		this.syncEditorActive();
+	}
+	init() {
+		this.syncEditorActive();
+	}
+	syncEditorActive() {
+		const active = xb.core.simulatorRunning && xb.core.simulator?.controls.simulatorMode === xb.SimulatorMode.EDITOR && !this.inRealXRSession;
+		this.selectionManager.editorActive = active;
+		this.commandHistory.editorActive = active;
+		this.root.style.display = active ? "" : "none";
 	}
 	/** Editor chrome (2D panels, gizmo, selection highlights, keyboard
 	* shortcuts) is visible/interactive only while the simulator is
@@ -74,10 +77,7 @@ var SceneEditor = class extends xb.Script {
 	* Simulator-owned models are untouched by this -- they are environment
 	* content, not editor chrome, and render normally even in a real headset. */
 	update() {
-		const active = xb.core.simulatorRunning && xb.core.simulator?.controls.simulatorMode === xb.SimulatorMode.EDITOR && !this.inRealXRSession;
-		this.selectionManager.editorActive = active;
-		this.commandHistory.editorActive = active;
-		this.root.style.display = active ? "" : "none";
+		this.syncEditorActive();
 	}
 	/** Hard safety net: force the editor inert the instant a real XR
 	* session begins, regardless of whatever simulator mode was last
@@ -89,9 +89,11 @@ var SceneEditor = class extends xb.Script {
 	onXRSessionStarted() {
 		this.inRealXRSession = true;
 		this.selectionManager.clearSelection();
+		this.syncEditorActive();
 	}
 	onXRSessionEnded() {
 		this.inRealXRSession = false;
+		this.syncEditorActive();
 	}
 	dispose() {
 		this.root.remove();

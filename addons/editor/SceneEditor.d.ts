@@ -59,6 +59,8 @@ export declare class SceneEditor extends xb.Script {
    * XR" (see update()). */
   inRealXRSession: boolean;
   constructor({ modelsDir, scenesDir }?: SceneEditorOptions);
+  init(): void;
+  private syncEditorActive;
   /** Editor chrome (2D panels, gizmo, selection highlights, keyboard
    * shortcuts) is visible/interactive only while the simulator is
    * running with its interaction mode set to Editor, and no real XR

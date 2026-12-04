@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid f2d2cc8
-* @builddate 2026-12-03T19:49:25.772Z
+* @commitid 6e9040b
+* @builddate 2026-12-04T23:27:08.020Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -43,7 +43,7 @@ physical world space, also add locomotion methods like pinch to teleport.
 or generate from primitive shapes of use vox formats for voxels or
 lego-styles.
 */
-import { C as isManipulationActionEnabled, E as ManipulationAction, F as getUIPresentationObject, G as MeshScript, J as isDefaultScriptMethod, K as Script, M as collectUIRoots, N as getUIElementKind, O as objectIsDescendantOf, P as getUIPresentationBounds, R as isUIElement, S as isHandleAction, T as normalizeRotationAxis, U as resumeTransformScripts, W as suspendTransformScripts, _ as getSemanticControl, a as closeDropdownsOutside, f as measureUICardContentHeight, j as cloneUIStyle, l as UICard, n as updatePanelBackfaceVisibility, o as UIScrollView, p as measureUICardMinContentWidth, r as UIDropdown, u as getResolvedUICardSize, v as isSemanticControl, w as normalizeManipulationConfig, x as cloneScaleOptions, y as isSemanticControlDisabled } from "./PanelBackfaceVisibility.js";
+import { C as isHandleAction, D as ManipulationAction, E as normalizeRotationAxis, F as getUIPresentationBounds, G as suspendTransformScripts, I as getUIPresentationObject, K as MeshScript, M as cloneUIStyle, N as collectUIRoots, P as getUIElementKind, S as cloneScaleOptions, T as normalizeManipulationConfig, W as resumeTransformScripts, Y as isDefaultScriptMethod, _ as getSemanticControl, a as closeDropdownsOutside, b as isSemanticControlDisabled, f as measureUICardContentHeight, k as objectIsDescendantOf, l as UICard, n as updatePanelBackfaceVisibility, o as UIScrollView, p as measureUICardMinContentWidth, q as Script, r as UIDropdown, u as getResolvedUICardSize, v as hasNonScriptSemanticControls, w as isManipulationActionEnabled, y as isSemanticControl, z as isUIElement } from "./PanelBackfaceVisibility.js";
 import { a as HAND_JOINT_IDX_CONNECTION_MAP, d as XR_BLOCKS_ASSETS_PATH, n as DEFAULT_DEVICE_CAMERA_WIDTH, r as HAND_BONE_IDX_CONNECTION_MAP } from "./constants.js";
 import { _ as deepMerge, d as SimulatorOptions, g as deepFreeze$1, h as HAND_JOINT_NAMES, l as SIMULATOR_PLANE_TRACKING_MODES, m as Hands } from "./HandPoses.js";
 import { c as isWebGPUBackendActive, i as disposeObjectTree, l as isWebGPURenderer, o as RendererHolder, r as disposeObjectChildren, s as assertWebGLRenderer, t as disposeMaterial, u as isSerializerRenderer } from "./ThreeDisposal.js";
@@ -8651,7 +8651,7 @@ function hasRenderableDescendant(object) {
 	}
 	return false;
 }
-function isDescendantOf$2(object, ancestor) {
+function isDescendantOf$3(object, ancestor) {
 	let current = object;
 	while (current) {
 		if (current === ancestor) return true;
@@ -9149,7 +9149,7 @@ function isObjectInLineOfSight({ camera, object, targetPoint, raycastTargets, oc
 	return raycaster.intersectObjects(raycastTargets, true).find((hit) => {
 		if (hit.distance >= targetDistance - 1e-4) return false;
 		if (isSemanticInternalObject(hit.object)) return false;
-		if (isDescendantOf$2(hit.object, object) || isDescendantOf$2(object, hit.object)) return false;
+		if (isDescendantOf$3(hit.object, object) || isDescendantOf$3(object, hit.object)) return false;
 		if (!isOpacityOccluding(hit.object, occlusionOpacityThreshold)) return false;
 		return isObjectVisible(hit.object);
 	}) === void 0;
@@ -9529,6 +9529,7 @@ const GLOBAL_HOOKS = Object.freeze([
 	"onXRSessionEnded",
 	"onSimulatorStarted"
 ]);
+const GLOBAL_HOOK_SET = new Set(GLOBAL_HOOKS);
 const INDEXED_HOOKS = Object.freeze([
 	...TARGETED_HOOKS,
 	...GLOBAL_HOOKS,
@@ -9561,12 +9562,18 @@ var ScriptsManager = class extends THREE.EventDispatcher {
 		this.initScriptFunction = initScriptFunction;
 		this.activeScripts = /* @__PURE__ */ new Set();
 		this.hookScripts = /* @__PURE__ */ new Map();
+		this.orderedGlobalHooks = /* @__PURE__ */ new Map();
+		this.dirtyGlobalHooks = /* @__PURE__ */ new Set();
 		this.pendingInitializations = /* @__PURE__ */ new Map();
 		this.seenScripts = /* @__PURE__ */ new Set();
+		this.sceneOrderScripts = [];
+		this.offSceneActiveScripts = /* @__PURE__ */ new Set();
 		this.interactionCandidates = /* @__PURE__ */ new Set();
 		this.failedScripts = /* @__PURE__ */ new Set();
 		this.syncPromises = [];
 		this.traversalStack = [];
+		this.scriptsToStart = [];
+		this.ancestorStack = [];
 		this.disposed = false;
 		this.catchExceptions = true;
 		this.isScript = (object) => object.isXRScript === true;
@@ -9595,14 +9602,6 @@ var ScriptsManager = class extends THREE.EventDispatcher {
 		};
 		this.invokeSemantic = (object, callback) => {
 			this.callTargeted([object], "semantic control callback", callback);
-		};
-		this.checkScript = (object) => {
-			if (object.xb?.manipulation || getSemanticControl(object) || this.hasTargetHandler(object, "direct-touch")) this.interactionCandidates.add(object);
-			if (object.isXRScript) {
-				const script = object;
-				this.seenScripts.add(script);
-				if (!this.activeScripts.has(script) && !this.failedScripts.has(script)) this.syncPromises.push(this.initScript(script));
-			}
 		};
 		this.callSelecting = (event) => {
 			this.callHook("onSelecting", (script) => script.onSelecting(event));
@@ -9693,11 +9692,41 @@ var ScriptsManager = class extends THREE.EventDispatcher {
 	}
 	/**
 	* Initializes a script and adds it to the set of scripts which will receive
-	* callbacks. Concurrent calls share one initialization.
+	* callbacks. By default, uninitialized descendant scripts in its subtree are
+	* initialized bottom-up first. Concurrent calls share one initialization.
 	* @param script - The script to initialize
+	* @param options - Optional initialization behavior overrides.
 	* @returns A promise which resolves when the script is initialized.
 	*/
-	initScript(script) {
+	initScript(script, options) {
+		if (this.disposed) return Promise.reject(/* @__PURE__ */ new Error("ScriptsManager has been disposed."));
+		if (this.activeScripts.has(script) || this.failedScripts.has(script)) return SCRIPT_READY;
+		if (this.pendingInitializations.has(script)) return this.startScriptInit(script);
+		const includeDescendants = options?.includeDescendants ?? true;
+		if (includeDescendants && script.children.length > 0) this.initSubtreeDescendants(script);
+		const prerequisites = includeDescendants && this.pendingInitializations.size > 0 && script.children.length > 0 ? this.collectPendingDescendantPromises(script) : void 0;
+		return this.startScriptInit(script, prerequisites);
+	}
+	initSubtreeDescendants(root) {
+		const stack = [];
+		const postOrder = [];
+		for (let index = 0; index < root.children.length; index++) stack.push(root.children[index]);
+		while (stack.length > 0) {
+			const object = stack.pop();
+			if (object.userData.xrblocksPrivate === true) continue;
+			postOrder.push(object);
+			for (let index = 0; index < object.children.length; index++) stack.push(object.children[index]);
+		}
+		for (let index = postOrder.length - 1; index >= 0; index--) {
+			const object = postOrder[index];
+			if (!object.isXRScript) continue;
+			const descendant = object;
+			if (this.activeScripts.has(descendant) || this.failedScripts.has(descendant)) continue;
+			const prerequisites = !this.pendingInitializations.has(descendant) && this.pendingInitializations.size > 0 && descendant.children.length > 0 ? this.collectPendingDescendantPromises(descendant) : void 0;
+			this.startScriptInit(descendant, prerequisites);
+		}
+	}
+	startScriptInit(script, prerequisites) {
 		if (this.disposed) return Promise.reject(/* @__PURE__ */ new Error("ScriptsManager has been disposed."));
 		if (this.activeScripts.has(script)) return SCRIPT_READY;
 		if (this.failedScripts.has(script)) return SCRIPT_READY;
@@ -9708,6 +9737,7 @@ var ScriptsManager = class extends THREE.EventDispatcher {
 		}
 		const entry = {
 			script,
+			prerequisitesSettled: prerequisites && prerequisites.length > 0 ? Promise.allSettled(prerequisites) : void 0,
 			promise: SCRIPT_READY,
 			connection: "connected"
 		};
@@ -9719,25 +9749,29 @@ var ScriptsManager = class extends THREE.EventDispatcher {
 		let failed = false;
 		let initializationError;
 		try {
-			try {
-				await this.initScriptFunction(entry.script);
-			} catch (error) {
-				failed = true;
-				initializationError = error;
-				console.error(`An error occurred in script ${entry.script.name || entry.script.constructor.name} [init]:`, error);
-				if (entry.connection === "connected") this.failedScripts.add(entry.script);
-			}
-			if (entry.connection !== "connected") this.disposeScript(entry.script);
-			else if (!failed) {
-				this.activeScripts.add(entry.script);
-				this.failedScripts.delete(entry.script);
-				this.indexScript(entry.script);
+			if (entry.prerequisitesSettled) await entry.prerequisitesSettled;
+			if (entry.connection === "connected") {
+				try {
+					await this.initScriptFunction(entry.script);
+				} catch (error) {
+					failed = true;
+					initializationError = error;
+					console.error(`An error occurred in script ${entry.script.name || entry.script.constructor.name} [init]:`, error);
+					if (entry.connection === "connected") this.failedScripts.add(entry.script);
+				}
+				if (entry.connection !== "connected") this.disposeScript(entry.script);
+				else if (!failed) {
+					this.activeScripts.add(entry.script);
+					this.failedScripts.delete(entry.script);
+					this.indexScript(entry.script);
+				}
 			}
 		} finally {
 			if (this.pendingInitializations.get(entry.script) === entry) this.pendingInitializations.delete(entry.script);
 		}
 		if (entry.connection === "reconnected") {
-			await this.initScript(entry.script);
+			const prerequisites = this.pendingInitializations.size > 0 && entry.script.children.length > 0 ? this.collectPendingDescendantPromises(entry.script) : void 0;
+			await this.startScriptInit(entry.script, prerequisites);
 			return;
 		}
 		if (initializationError !== void 0) throw initializationError instanceof Error ? initializationError : new Error(String(initializationError));
@@ -9768,9 +9802,15 @@ var ScriptsManager = class extends THREE.EventDispatcher {
 		this.activeScripts.clear();
 		this.failedScripts.clear();
 		this.hookScripts.clear();
+		this.orderedGlobalHooks.clear();
+		this.dirtyGlobalHooks.clear();
 		this.seenScripts.clear();
+		this.sceneOrderScripts.length = 0;
+		this.offSceneActiveScripts.clear();
 		this.interactionCandidates.clear();
 		this.syncPromises.length = 0;
+		this.scriptsToStart.length = 0;
+		this.ancestorStack.length = 0;
 		this.disposalPromise = Promise.resolve().then(() => this.finishDisposal(scripts, pending));
 		return this.disposalPromise;
 	}
@@ -9802,16 +9842,98 @@ var ScriptsManager = class extends THREE.EventDispatcher {
 		run("afterDispose", () => this.afterDispose?.(script));
 		if (firstError) throw firstError;
 	}
-	scanScene(scene) {
+	collectPendingDescendantPromises(root) {
+		let prerequisites;
+		for (const [candidate, pending] of this.pendingInitializations) if (candidate !== root && isDescendantOf$2(candidate, root)) {
+			prerequisites ??= [];
+			prerequisites.push(pending.promise);
+		}
+		return prerequisites;
+	}
+	/**
+	* Scans the scene in left-to-right pre-order to collect direct-touch
+	* candidates and detect changes in deterministic scene-graph execution order
+	* for global hooks. Any newly discovered or disconnected-pending scripts are
+	* started in exact left-to-right bottom-up post-order from the collected list
+	* without a second scene traversal.
+	*/
+	scanScene(scene, hadOffSceneScripts) {
 		const stack = this.traversalStack;
+		const prevOrder = this.sceneOrderScripts;
+		const prevLength = prevOrder.length;
+		const scriptsToStart = this.scriptsToStart;
+		const checkNonScriptSemantic = hasNonScriptSemanticControls();
+		let sceneOrderIndex = 0;
+		let sceneOrderChanged = hadOffSceneScripts;
 		stack.length = 0;
+		scriptsToStart.length = 0;
 		stack.push(scene);
 		while (stack.length > 0) {
 			const object = stack.pop();
 			if (object.userData.xrblocksPrivate === true) continue;
-			this.checkScript(object);
-			for (let index = object.children.length - 1; index >= 0; index--) stack.push(object.children[index]);
+			const isScript = object.isXRScript === true;
+			if (object.xb?.manipulation || (isScript ? isSemanticControl(object) || this.hasTargetHandler(object, "direct-touch") : checkNonScriptSemantic && isSemanticControl(object))) this.interactionCandidates.add(object);
+			if (isScript) {
+				const script = object;
+				this.seenScripts.add(script);
+				if (sceneOrderIndex >= prevLength || prevOrder[sceneOrderIndex] !== script) {
+					prevOrder[sceneOrderIndex] = script;
+					sceneOrderChanged = true;
+				}
+				sceneOrderIndex++;
+				if (!this.activeScripts.has(script) && !this.failedScripts.has(script)) {
+					const pending = this.pendingInitializations.get(script);
+					if (pending && pending.connection !== "disconnected") this.syncPromises.push(pending.promise);
+					else scriptsToStart.push(script);
+				}
+			}
+			const children = object.children;
+			for (let index = children.length - 1; index >= 0; index--) stack.push(children[index]);
 		}
+		if (sceneOrderIndex !== prevLength) {
+			prevOrder.length = sceneOrderIndex;
+			sceneOrderChanged = true;
+		}
+		if (sceneOrderChanged) this.markActiveGlobalHooksDirty();
+		if (scriptsToStart.length > 0) this.startPendingScriptsBottomUp();
+	}
+	startPendingScriptsBottomUp() {
+		const scriptsToStart = this.scriptsToStart;
+		const ancestorStack = this.ancestorStack;
+		ancestorStack.length = 0;
+		try {
+			for (let index = 0; index < scriptsToStart.length; index++) {
+				const script = scriptsToStart[index];
+				while (ancestorStack.length > 0 && !isDescendantOf$2(script, ancestorStack[ancestorStack.length - 1])) this.startDiscoveredScript(ancestorStack.pop());
+				ancestorStack.push(script);
+			}
+			while (ancestorStack.length > 0) this.startDiscoveredScript(ancestorStack.pop());
+		} finally {
+			ancestorStack.length = 0;
+			scriptsToStart.length = 0;
+		}
+	}
+	startDiscoveredScript(script) {
+		const prerequisites = !this.pendingInitializations.get(script) && this.pendingInitializations.size > 0 && script.children.length > 0 ? this.collectPendingDescendantPromises(script) : void 0;
+		this.syncPromises.push(this.startScriptInit(script, prerequisites));
+	}
+	/**
+	* Uninitializes any active, pending, or failed scripts (and drops stale
+	* direct-touch candidates) that are no longer connected to `scene` (or were
+	* moved under an `xrblocksPrivate` subtree) without traversing the entire
+	* scene graph.
+	*/
+	pruneDisconnectedScripts(scene) {
+		if (this.disposed) return;
+		for (const script of this.activeScripts) if (!isConnectedToScene(script, scene)) this.uninitScript(script);
+		for (const script of this.pendingInitializations.keys()) if (!isConnectedToScene(script, scene)) this.uninitScript(script);
+		if (this.failedScripts.size > 0) {
+			for (const script of [...this.failedScripts]) if (!isConnectedToScene(script, scene)) {
+				this.failedScripts.delete(script);
+				this.disposeScript(script);
+			}
+		}
+		for (const candidate of this.interactionCandidates) if (!isConnectedToScene(candidate, scene)) this.interactionCandidates.delete(candidate);
 	}
 	/**
 	* Finds all scripts in the scene and initializes them or uninitializes them.
@@ -9821,9 +9943,11 @@ var ScriptsManager = class extends THREE.EventDispatcher {
 	syncScriptsWithScene(scene) {
 		if (this.disposed) return Promise.reject(/* @__PURE__ */ new Error("ScriptsManager has been disposed."));
 		this.seenScripts.clear();
+		const hadOffSceneScripts = this.offSceneActiveScripts.size > 0;
+		this.offSceneActiveScripts.clear();
 		this.interactionCandidates.clear();
 		this.syncPromises.length = 0;
-		this.scanScene(scene);
+		this.scanScene(scene, hadOffSceneScripts);
 		for (const script of this.activeScripts) if (!this.seenScripts.has(script)) this.uninitScript(script);
 		for (const script of this.pendingInitializations.keys()) {
 			if (this.seenScripts.has(script)) continue;
@@ -9831,15 +9955,51 @@ var ScriptsManager = class extends THREE.EventDispatcher {
 			if (pending) this.syncPromises.push(pending.promise);
 			this.uninitScript(script);
 		}
-		for (const script of [...this.failedScripts]) if (!this.seenScripts.has(script)) {
-			this.failedScripts.delete(script);
-			this.disposeScript(script);
+		if (this.failedScripts.size > 0) {
+			for (const script of [...this.failedScripts]) if (!this.seenScripts.has(script)) {
+				this.failedScripts.delete(script);
+				this.disposeScript(script);
+			}
 		}
 		return this.syncPromises.length === 0 ? NO_SCRIPT_CHANGES : Promise.allSettled(this.syncPromises);
 	}
+	markActiveGlobalHooksDirty() {
+		for (const hook of GLOBAL_HOOKS) {
+			const scripts = this.hookScripts.get(hook);
+			if (scripts && scripts.size > 0) this.dirtyGlobalHooks.add(hook);
+		}
+	}
+	rebuildOrderedGlobalHook(hook, scripts) {
+		this.dirtyGlobalHooks.delete(hook);
+		const ordered = [];
+		for (let index = 0; index < this.sceneOrderScripts.length; index++) {
+			const script = this.sceneOrderScripts[index];
+			if (scripts.has(script)) ordered.push(script);
+		}
+		if (this.offSceneActiveScripts.size > 0) {
+			for (const script of this.offSceneActiveScripts) if (scripts.has(script)) ordered.push(script);
+		}
+		this.orderedGlobalHooks.set(hook, ordered);
+		return ordered;
+	}
 	callHook(hook, callback) {
 		const scripts = this.hookScripts.get(hook);
-		if (scripts) this.callTargeted(scripts, hook, callback);
+		if (!scripts || scripts.size === 0) return;
+		if (this.sceneOrderScripts.length === 0) {
+			this.callTargeted(scripts, hook, callback);
+			return;
+		}
+		let ordered = this.orderedGlobalHooks.get(hook);
+		if (!ordered || this.dirtyGlobalHooks.has(hook)) ordered = this.rebuildOrderedGlobalHook(hook, scripts);
+		for (let index = 0; index < ordered.length; index++) {
+			const script = ordered[index];
+			if (!scripts.has(script)) continue;
+			try {
+				callback(script);
+			} catch (error) {
+				this.handleScriptError(error, script, hook);
+			}
+		}
 	}
 	hasOverriddenHook(script, hook) {
 		return !isDefaultScriptMethod(Reflect.get(script, hook));
@@ -9856,12 +10016,39 @@ var ScriptsManager = class extends THREE.EventDispatcher {
 		return scripts;
 	}
 	indexScript(script) {
-		for (const hook of INDEXED_HOOKS) if (this.hasOverriddenHook(script, hook)) this.getHookSet(hook).add(script);
+		for (const hook of INDEXED_HOOKS) if (this.hasOverriddenHook(script, hook)) {
+			this.getHookSet(hook).add(script);
+			if (GLOBAL_HOOK_SET.has(hook)) this.dirtyGlobalHooks.add(hook);
+		}
+		if (this.seenScripts.has(script)) {
+			if (this.hasTargetHandler(script, "direct-touch")) this.interactionCandidates.add(script);
+		} else this.offSceneActiveScripts.add(script);
 	}
 	unindexScript(script) {
-		for (const scripts of this.hookScripts.values()) scripts.delete(script);
+		for (const [hook, scripts] of this.hookScripts) if (scripts.delete(script) && GLOBAL_HOOK_SET.has(hook)) this.dirtyGlobalHooks.add(hook);
+		if (!script.xb?.manipulation && !isSemanticControl(script)) this.interactionCandidates.delete(script);
+		this.offSceneActiveScripts.delete(script);
 	}
 };
+function isConnectedToScene(object, scene) {
+	let current = object;
+	while (current) {
+		if (current.userData.xrblocksPrivate === true) return false;
+		if (current === scene) return true;
+		current = current.parent;
+	}
+	return false;
+}
+function isDescendantOf$2(object, ancestor) {
+	if (object.userData.xrblocksPrivate === true) return false;
+	let current = object.parent;
+	while (current) {
+		if (current.userData.xrblocksPrivate === true) return false;
+		if (current === ancestor) return true;
+		current = current.parent;
+	}
+	return false;
+}
 function controllerSelectEvent(controller) {
 	return {
 		source: getInteractionSource(controller, controller.inputSource?.hand ? "hand-ray" : controller.userData.isMouse ? "mouse" : "controller-ray"),
@@ -20962,6 +21149,7 @@ function forwardWebGPUXRFramebufferScaleFactor(xrManager) {
 //#endregion
 //#region src/core/Core.ts
 const EPSILON = 1e-9;
+const MAX_SCRIPT_INIT_PASSES = 16;
 function loadSimulatorModule() {
 	return import("./Simulator.js");
 }
@@ -21098,15 +21286,17 @@ var Core = class Core {
 			if (this.renderer.xr.isPresenting) this.renderer.xr.updateCamera(this.camera);
 			this.additiveDisplaySimulation?.update();
 			this.input.sampleSources();
-			this.scriptsManager.syncScriptsWithScene(this.scene);
+			this.scriptsManager.pruneDisconnectedScripts(this.scene);
 			this.waitFrame.onFrame();
 			this.scriptsManager.update(time, frame);
 			for (const controller of this.input.controllers) if (controller.userData.squeezing) this.scriptsManager.callSqueezing(controller);
+			this.scriptsManager.pruneDisconnectedScripts(this.scene);
 			const frameCamera = this.getFrameCamera();
 			this.uiRenderer.reconcile(deltaSeconds, frameCamera);
 			this.interaction.syncTouchCandidates(this.scriptsManager.directTouchCandidates);
 			this.scene.updateMatrixWorld();
 			this.interaction.update(this.input.getFrame(), deltaSeconds);
+			this.scriptsManager.syncScriptsWithScene(this.scene);
 			this.uiRenderer.present();
 			this.splats.sync();
 			this.renderSimulatorAndScene();
@@ -21346,7 +21536,7 @@ var Core = class Core {
 		this.registry.register(options.strokes, StrokeRecognitionOptions);
 		if (options.transition.enabled) {
 			this.transition = new XRTransition();
-			this.user.add(this.transition);
+			this.xrSystemsGroup.add(this.transition);
 			this.registry.register(this.transition);
 		}
 		const aspect = typeof window !== "undefined" && window.innerHeight > 0 ? window.innerWidth / window.innerHeight : 1;
@@ -21505,10 +21695,10 @@ var Core = class Core {
 		if (options.ai.enabled) {
 			this.registry.register(this.ai);
 			this.xrSystemsGroup.add(this.ai);
-			await this.scriptsManager.initScript(this.ai);
+			await this.scriptsManager.initScript(this.ai, { includeDescendants: false });
 			this.assertInitializing();
 		}
-		await Promise.all([this.uiRenderer.initialize(this.scene, this.renderer), this.scriptsManager.syncScriptsWithScene(this.scene)]);
+		await Promise.all([this.uiRenderer.initialize(this.scene, this.renderer), this.initializeInitialScripts()]);
 		this.assertInitializing();
 		if (isSerializerRenderer(this.renderer) && this.renderer.xr.isPresenting) await this.onXRSessionStarted(this.renderer.xr.getSession?.() ?? void 0);
 		this.uiRenderer.reconcile(0, this.camera);
@@ -21521,6 +21711,44 @@ var Core = class Core {
 			this.assertInitializing();
 		}
 		if (!loadingSpinnerManager.isLoading) loadingSpinnerManager.hideSpinner();
+	}
+	/**
+	* Initializes core engine system scripts before application scripts, then
+	* synchronizes the scene until scripts added during `init()` also settle
+	* before the first update frame runs.
+	*/
+	async initializeInitialScripts() {
+		await this.initializeCoreScripts();
+		await this.syncInitialScripts();
+	}
+	async initializeCoreScripts() {
+		const coreScripts = [
+			this.user,
+			this.sound,
+			this.world,
+			this.context
+		];
+		if (this.transition) coreScripts.push(this.transition);
+		if (this.input.headGestures) coreScripts.push(this.input.headGestures);
+		await Promise.allSettled(coreScripts.map((script) => this.scriptsManager.initScript(script, { includeDescendants: false })));
+		this.assertInitializing();
+		if (this.gestureRecognition) {
+			await Promise.allSettled([this.scriptsManager.initScript(this.gestureRecognition, { includeDescendants: false })]);
+			this.assertInitializing();
+		}
+	}
+	/**
+	* Synchronizes and initializes scripts until no additional scripts are
+	* discovered, so children added during a parent's `init()` are ready before
+	* the first update frame runs.
+	*/
+	async syncInitialScripts() {
+		for (let pass = 0; pass < MAX_SCRIPT_INIT_PASSES; pass++) {
+			const settled = await this.scriptsManager.syncScriptsWithScene(this.scene);
+			this.assertInitializing();
+			if (settled.length === 0) return;
+		}
+		console.warn(`Script initialization did not settle after ${MAX_SCRIPT_INIT_PASSES} passes; continuing startup.`);
 	}
 	/**
 	* Shares one reticle options object between the app and the reticle

@@ -46,8 +46,12 @@ export declare class PhoneCompanion extends xb.Script {
   private collisionRetries;
   constructor(options?: PhoneCompanionOptions);
   private createLink;
-  /** Resolves once signaling is open; pairing itself is reported by connected. */
-  init(dependencies: Dependencies): Promise<void>;
+  /**
+   * Registers the companion controller and starts signaling in the background;
+   * pairing readiness is reported via `onPairingChange` and startup errors via
+   * `onError`.
+   */
+  init(dependencies: Dependencies): void;
   get connected(): boolean;
   get pairing(): PhonePairing;
   get pairingOpen(): boolean;

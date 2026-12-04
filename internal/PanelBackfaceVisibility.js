@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid f2d2cc8
-* @builddate 2026-12-03T19:49:25.772Z
+* @commitid 6e9040b
+* @builddate 2026-12-04T23:27:08.020Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -997,9 +997,19 @@ function isFiniteVector(value) {
 //#endregion
 //#region src/interaction/SemanticControl.ts
 const CONTROLS = /* @__PURE__ */ new WeakMap();
+let hasNonScriptControls = false;
 /** Registers one built-in semantic control without exposing UI internals. */
 function registerSemanticControl(object, state) {
+	if (object.isXRScript !== true) hasNonScriptControls = true;
 	CONTROLS.set(object, state);
+}
+/**
+* Returns whether any non-Script Object3D has registered as a semantic control.
+* Built-in UI controls all extend Script, so scene scans can skip WeakMap
+* lookups on plain meshes when this is false.
+*/
+function hasNonScriptSemanticControls() {
+	return hasNonScriptControls;
 }
 function isSemanticControl(object) {
 	return CONTROLS.has(object);
@@ -1566,6 +1576,6 @@ function updatePanelBackfaceVisibility(root, camera) {
 	});
 }
 //#endregion
-export { UIElement as A, registerUIPresentationObject as B, isManipulationActionEnabled as C, getObjectTargetPoint as D, ManipulationAction as E, getUIPresentationObject as F, MeshScript as G, TransformScript as H, getUIRevision as I, isDefaultScriptMethod as J, Script as K, getUIStructureRevision as L, collectUIRoots as M, getUIElementKind as N, objectIsDescendantOf as O, getUIPresentationBounds as P, isUIElement as R, isHandleAction as S, normalizeRotationAxis as T, resumeTransformScripts as U, DEFAULT_GRADIENT_PANEL_PROPS as V, suspendTransformScripts as W, getSemanticControl as _, closeDropdownsOutside as a, registerSemanticControl as b, updateScrollViewLayout as c, getUICardEdgeOptions as d, measureUICardContentHeight as f, validateUIAppearance as g, setUICardContentMeasurer as h, UIDropdownOption as i, cloneUIStyle as j, traverseUtil as k, UICard as l, setResolvedUICardSize as m, updatePanelBackfaceVisibility as n, UIScrollView as o, measureUICardMinContentWidth as p, ScriptMixin as q, UIDropdown as r, bindScrollView as s, PANEL_BACKFACE_MARKER as t, getResolvedUICardSize as u, isSemanticControl as v, normalizeManipulationConfig as w, cloneScaleOptions as x, isSemanticControlDisabled as y, markUIElementDirty as z };
+export { traverseUtil as A, markUIElementDirty as B, isHandleAction as C, ManipulationAction as D, normalizeRotationAxis as E, getUIPresentationBounds as F, suspendTransformScripts as G, DEFAULT_GRADIENT_PANEL_PROPS as H, getUIPresentationObject as I, ScriptMixin as J, MeshScript as K, getUIRevision as L, cloneUIStyle as M, collectUIRoots as N, getObjectTargetPoint as O, getUIElementKind as P, getUIStructureRevision as R, cloneScaleOptions as S, normalizeManipulationConfig as T, TransformScript as U, registerUIPresentationObject as V, resumeTransformScripts as W, isDefaultScriptMethod as Y, getSemanticControl as _, closeDropdownsOutside as a, isSemanticControlDisabled as b, updateScrollViewLayout as c, getUICardEdgeOptions as d, measureUICardContentHeight as f, validateUIAppearance as g, setUICardContentMeasurer as h, UIDropdownOption as i, UIElement as j, objectIsDescendantOf as k, UICard as l, setResolvedUICardSize as m, updatePanelBackfaceVisibility as n, UIScrollView as o, measureUICardMinContentWidth as p, Script as q, UIDropdown as r, bindScrollView as s, PANEL_BACKFACE_MARKER as t, getResolvedUICardSize as u, hasNonScriptSemanticControls as v, isManipulationActionEnabled as w, registerSemanticControl as x, isSemanticControl as y, isUIElement as z };
 
 //# sourceMappingURL=PanelBackfaceVisibility.js.map

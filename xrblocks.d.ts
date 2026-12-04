@@ -6464,12 +6464,18 @@ export declare class ScriptsManager extends THREE.EventDispatcher<ScriptsManager
   private readonly initScriptFunction;
   private readonly activeScripts;
   private readonly hookScripts;
+  private readonly orderedGlobalHooks;
+  private readonly dirtyGlobalHooks;
   private readonly pendingInitializations;
   private readonly seenScripts;
+  private readonly sceneOrderScripts;
+  private readonly offSceneActiveScripts;
   private readonly interactionCandidates;
   private readonly failedScripts;
   private readonly syncPromises;
   private readonly traversalStack;
+  private readonly scriptsToStart;
+  private readonly ancestorStack;
   private disposed;
   private disposalPromise?;
   /** Whether to catch all exceptions thrown by developer scripts. */
@@ -6497,11 +6503,17 @@ export declare class ScriptsManager extends THREE.EventDispatcher<ScriptsManager
   callTargeted(path: Iterable<Script>, context: string, callback: (script: Script) => void): void;
   /**
    * Initializes a script and adds it to the set of scripts which will receive
-   * callbacks. Concurrent calls share one initialization.
+   * callbacks. By default, uninitialized descendant scripts in its subtree are
+   * initialized bottom-up first. Concurrent calls share one initialization.
    * @param script - The script to initialize
+   * @param options - Optional initialization behavior overrides.
    * @returns A promise which resolves when the script is initialized.
    */
-  initScript(script: Script): Promise<void>;
+  initScript(script: Script, options?: {
+    includeDescendants?: boolean;
+  }): Promise<void>;
+  private initSubtreeDescendants;
+  private startScriptInit;
   private finishInitialization;
   /**
    * Uninitializes a script calling dispose and removes it from the set of
@@ -6514,9 +6526,24 @@ export declare class ScriptsManager extends THREE.EventDispatcher<ScriptsManager
   dispose(): Promise<void>;
   private finishDisposal;
   private disposeScript;
-  /** Helper for scene traversal to avoid closure allocation. */
-  private checkScript;
+  private collectPendingDescendantPromises;
+  /**
+   * Scans the scene in left-to-right pre-order to collect direct-touch
+   * candidates and detect changes in deterministic scene-graph execution order
+   * for global hooks. Any newly discovered or disconnected-pending scripts are
+   * started in exact left-to-right bottom-up post-order from the collected list
+   * without a second scene traversal.
+   */
   private scanScene;
+  private startPendingScriptsBottomUp;
+  private startDiscoveredScript;
+  /**
+   * Uninitializes any active, pending, or failed scripts (and drops stale
+   * direct-touch candidates) that are no longer connected to `scene` (or were
+   * moved under an `xrblocksPrivate` subtree) without traversing the entire
+   * scene graph.
+   */
+  pruneDisconnectedScripts(scene: THREE.Scene): void;
   /**
    * Finds all scripts in the scene and initializes them or uninitializes them.
    * Returns a promise which resolves when all new scripts finish initializing.
@@ -6539,6 +6566,8 @@ export declare class ScriptsManager extends THREE.EventDispatcher<ScriptsManager
   onXRSessionStarted: (session: XRSession) => void;
   onXRSessionEnded: () => void;
   onSimulatorStarted: () => void;
+  private markActiveGlobalHooksDirty;
+  private rebuildOrderedGlobalHook;
   private callHook;
   private hasOverriddenHook;
   private hasIndexedHook;
@@ -10062,16 +10091,29 @@ export declare class Core {
   private runInitialization;
   private initialize;
   /**
+   * Initializes core engine system scripts before application scripts, then
+   * synchronizes the scene until scripts added during `init()` also settle
+   * before the first update frame runs.
+   */
+  private initializeInitialScripts;
+  private initializeCoreScripts;
+  /**
+   * Synchronizes and initializes scripts until no additional scripts are
+   * discovered, so children added during a parent's `init()` are ready before
+   * the first update frame runs.
+   */
+  private syncInitialScripts;
+  /**
    * The main update loop, called every frame by the renderer. It orchestrates
    * all per-frame updates for subsystems and scripts.
    *
    * Order:
-   * 1. Sample physical input.
-   * 2. Run Script updates.
-   * 3. Reconcile UI layout and world matrices.
+   * 1. Sample physical input and prune externally removed scripts.
+   * 2. Run Script updates in scene-graph pre-order, then prune scripts removed during update.
+   * 3. Reconcile UI layout, sync direct-touch candidates, and update world matrices.
    * 4. Raycast and resolve Interaction.
-   * 5. Present Interaction state.
-   * 6. Render the world and overlays.
+   * 5. Sync scene scripts once per frame for additions/removals from update or interaction.
+   * 6. Present Interaction state and render the world and overlays.
    * @param time - The current time in milliseconds.
    * @param frame - The WebXR frame object, if in an XR session.
    */
@@ -11256,8 +11298,10 @@ export declare function add(...object: THREE.Object3D[]): THREE.Scene<THREE.Obje
  */
 export declare function init(options?: Options): Promise<void>;
 /**
- * Manually initializes a Script and resolves after its dependencies and
- * lifecycle initialization are complete.
+ * Manually initializes a Script (and any uninitialized descendant scripts in
+ * its subtree, bottom-up) and resolves after its dependencies and lifecycle
+ * initialization are complete. Attach async scripts to the scene before
+ * calling `initScript()` so the frame loop does not treat them as removed.
  */
 export declare function initScript(script: Script): Promise<void>;
 /**
