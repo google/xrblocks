@@ -718,3 +718,54 @@ async function cardPose(host: Page) {
     return pose;
   });
 }
+
+test('renders frame 1 before signaling completes without ?local=1', async ({
+  page: host,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== 'sim-webgl',
+    'The sample uses the WebGL renderer.'
+  );
+  const errors: string[] = [];
+  host.on('pageerror', (error) => errors.push(error.message));
+  host.on('console', (message) => {
+    if (
+      message.type() === 'error' &&
+      message.text().includes('An error occurred in script')
+    )
+      errors.push(message.text());
+  });
+  // Hold the default PeerJS signaling socket pending so Frame 1 must render
+  // without waiting for broker connectivity.
+  await host.routeWebSocket(/peerjs/, () => {});
+  await host.goto(
+    `${process.env.E2E_BASE_URL}/samples/phone_companion/index.html?debug=1`
+  );
+  await host.waitForFunction(() => {
+    const xb = (window as any).xb;
+    return (
+      xb?.core.lifecycle === 'running' &&
+      xb.ui.validate().ready &&
+      xb.core.input.controllers.some(
+        (source: any) => source.name === 'Phone pointer'
+      )
+    );
+  });
+  await expect
+    .poll(() =>
+      host.evaluate(() => {
+        let statusText = '';
+        (window as any).xb.core.scene.traverse((o: any) => {
+          if (
+            typeof o.text === 'string' &&
+            o.text.includes('Connecting to signaling')
+          ) {
+            statusText = o.text;
+          }
+        });
+        return statusText;
+      })
+    )
+    .toContain('Connecting to signaling');
+  expect(errors).toEqual([]);
+});

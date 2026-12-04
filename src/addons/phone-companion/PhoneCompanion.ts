@@ -127,21 +127,22 @@ export class PhoneCompanion extends xb.Script {
     return link;
   }
 
-  /** Resolves once signaling is open; pairing itself is reported by connected. */
-  async init(dependencies: Dependencies): Promise<void> {
+  /**
+   * Registers the companion controller and starts signaling in the background;
+   * pairing readiness is reported via `onPairingChange` and startup errors via
+   * `onError`.
+   */
+  init(dependencies: Dependencies): void {
     this.dependencies = dependencies;
     dependencies.input.enableController(this.controller);
     const startingLink = this.link;
-    try {
-      await startingLink.connect();
-    } catch (error) {
+    void startingLink.connect().catch((error: unknown) => {
       if (this.disposed || this.link !== startingLink) return;
       dependencies.input.removeController(this.controller);
       this.options.onError?.(
         error instanceof Error ? error : new Error(String(error))
       );
-      throw error;
-    }
+    });
   }
 
   get connected(): boolean {
@@ -174,8 +175,17 @@ export class PhoneCompanion extends xb.Script {
     if (this.disposed || !this.dependencies)
       throw new Error('Mount the companion before replacing its phone.');
     this.link.close();
-    this.link = this.createLink(createPhonePairing());
-    await this.link.connect();
+    const nextLink = this.createLink(createPhonePairing());
+    this.link = nextLink;
+    this.dependencies.input.enableController(this.controller);
+    try {
+      await nextLink.connect();
+    } catch (error) {
+      if (!this.disposed && this.link === nextLink) {
+        this.dependencies.input.removeController(this.controller);
+      }
+      throw error;
+    }
   }
 
   /** Encode this URL as a QR locally, or present it as a clickable link. */
