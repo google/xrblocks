@@ -29,7 +29,7 @@ class MainScript extends xb.Script {
   }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+function start() {
   const options = new xb.Options();
   options.setAppTitle('TypeScript Starter');
   options.setAppDescription(
@@ -37,4 +37,12 @@ document.addEventListener('DOMContentLoaded', () => {
   );
   xb.add(new MainScript());
   void xb.init(options);
-});
+}
+
+// In dev, Vite can finish loading this module after DOMContentLoaded has
+// already fired, so start straight away if the page is ready.
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', start);
+} else {
+  start();
+}
