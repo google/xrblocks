@@ -9,6 +9,15 @@ rm -f test/gemini/recordings/*
 GEMINI_API_KEY=your-key npm run test:gemini:record
 ```
 
+In PowerShell:
+
+```powershell
+Remove-Item test/gemini/recordings/*
+$env:GEMINI_API_KEY = 'your-key'
+npm run test:gemini:record
+Remove-Item Env:GEMINI_API_KEY
+```
+
 To record only a new test, skip the `rm` and filter by name, for example `npm run test:gemini:record -- -t 'Live session'`.
 
 The proxy forwards each request to Gemini and saves the request and response in `recordings/`, or every message for a Live session in a `.websocket.log` file. API keys and the other headers listed in `test-server.yml` are removed before anything is saved. Live sends the key in its WebSocket URL, so the test also passes it to test-server as `TEST_SERVER_SECRETS`, which replaces it with `REDACTED` wherever it appears. Commit the new recordings with the change that needed them.

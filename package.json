@@ -15,7 +15,7 @@
     "build:watch": "rolldown -c -w",
     "serve": "http-server --cors -c-1 -a 127.0.0.1 -p 8080",
     "build": "echo \"Building xrblocks.js...\" && rolldown -c",
-    "build:sdk": "XRBLOCKS_BUILD=sdk rolldown -c",
+    "build:sdk": "rolldown -c --environment XRBLOCKS_BUILD:sdk",
     "build:check-imports": "node tools/check-bundle-imports.js",
     "build:check-types": "node tools/check-consumer-types.js",
     "prepare": "npm run build",
@@ -25,7 +25,7 @@
     "format:fix": "prettier \"**/*.{cjs,html,js,json,md,mdx,ts,css}\" --write",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "test:gemini:record": "GEMINI_RECORD=1 vitest run src/ai/Gemini.recorded.test.ts",
+    "test:gemini:record": "vitest run --mode record src/ai/Gemini.recorded.test.ts",
     "test:watch": "vitest",
     "test:e2e": "playwright test --config e2e/playwright.config.ts"
   },
@@ -69,7 +69,7 @@
     "@webgpu/types": "^0.1.74",
     "concurrently": "^10.0.3",
     "flatbuffers": "25.9.23",
-    "glob": "^14.0.3",
+    "glob": "^14.0.6",
     "http-server": "^14.1.1",
     "iwer": "^2.5.0",
     "js-aruco2": "2.0.0",
@@ -152,6 +152,6 @@
       "fsevents": "npm:@preact/signals-core@^1.14.0"
     },
     "axios": "1.21.0",
-    "tar": "7.5.22"
+    "tar": "8.0.2"
   }
 }
