@@ -107,8 +107,10 @@ export function init(options: Options = new Options()) {
 }
 
 /**
- * Manually initializes a Script and resolves after its dependencies and
- * lifecycle initialization are complete.
+ * Manually initializes a Script (and any uninitialized descendant scripts in
+ * its subtree, bottom-up) and resolves after its dependencies and lifecycle
+ * initialization are complete. Attach async scripts to the scene before
+ * calling `initScript()` so the frame loop does not treat them as removed.
  */
 export function initScript(script: Script) {
   return core.scriptsManager.initScript(script);

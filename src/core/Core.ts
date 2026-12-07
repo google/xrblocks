@@ -80,6 +80,7 @@ export type CoreLifecycleState =
 type SimulatorModule = typeof import('../simulator/Simulator.js');
 type SimulatorLoader = () => Promise<SimulatorModule>;
 const EPSILON = 1e-9;
+const MAX_SCRIPT_INIT_PASSES = 16;
 
 function loadSimulatorModule(): Promise<SimulatorModule> {
   return import('../simulator/Simulator.js');
@@ -578,7 +579,7 @@ export class Core {
 
     if (options.transition.enabled) {
       this.transition = new XRTransition();
-      this.user.add(this.transition);
+      this.xrSystemsGroup.add(this.transition);
       this.registry.register(this.transition);
     }
 
@@ -900,13 +901,15 @@ export class Core {
       this.registry.register(this.ai);
       this.xrSystemsGroup.add(this.ai);
       // Manually init the script in case other scripts rely on it.
-      await this.scriptsManager.initScript(this.ai);
+      await this.scriptsManager.initScript(this.ai, {
+        includeDescendants: false,
+      });
       this.assertInitializing();
     }
 
     await Promise.all([
       this.uiRenderer.initialize(this.scene, this.renderer),
-      this.scriptsManager.syncScriptsWithScene(this.scene),
+      this.initializeInitialScripts(),
     ]);
     this.assertInitializing();
     if (isSerializerRenderer(this.renderer) && this.renderer.xr.isPresenting) {
@@ -943,16 +946,77 @@ export class Core {
   }
 
   /**
+   * Initializes core engine system scripts before application scripts, then
+   * synchronizes the scene until scripts added during `init()` also settle
+   * before the first update frame runs.
+   */
+  private async initializeInitialScripts(): Promise<void> {
+    await this.initializeCoreScripts();
+    await this.syncInitialScripts();
+  }
+
+  private async initializeCoreScripts(): Promise<void> {
+    const coreScripts: Script[] = [
+      this.user,
+      this.sound,
+      this.world,
+      this.context,
+    ];
+    if (this.transition) {
+      coreScripts.push(this.transition);
+    }
+    if (this.input.headGestures) {
+      coreScripts.push(this.input.headGestures);
+    }
+    // Initialize core system scripts directly without waiting on app scripts
+    // that may have been attached under them (such as children of `xb.user`),
+    // so built-in systems are ready before any application `init()` runs.
+    await Promise.allSettled(
+      coreScripts.map((script) =>
+        this.scriptsManager.initScript(script, {includeDescendants: false})
+      )
+    );
+    this.assertInitializing();
+    if (this.gestureRecognition) {
+      await Promise.allSettled([
+        this.scriptsManager.initScript(this.gestureRecognition, {
+          includeDescendants: false,
+        }),
+      ]);
+      this.assertInitializing();
+    }
+  }
+
+  /**
+   * Synchronizes and initializes scripts until no additional scripts are
+   * discovered, so children added during a parent's `init()` are ready before
+   * the first update frame runs.
+   */
+  private async syncInitialScripts(): Promise<void> {
+    for (let pass = 0; pass < MAX_SCRIPT_INIT_PASSES; pass++) {
+      const settled = await this.scriptsManager.syncScriptsWithScene(
+        this.scene
+      );
+      this.assertInitializing();
+      if (settled.length === 0) return;
+    }
+    console.warn(
+      `Script initialization did not settle after ${MAX_SCRIPT_INIT_PASSES} ` +
+        'passes; continuing startup.'
+    );
+  }
+
+  /**
    * The main update loop, called every frame by the renderer. It orchestrates
    * all per-frame updates for subsystems and scripts.
    *
    * Order:
-   * 1. Sample physical input.
-   * 2. Run Script updates.
-   * 3. Reconcile UI layout and world matrices.
+   * 1. Sample physical input and prune externally removed scripts.
+   * 2. Run Script updates in scene-graph pre-order, then prune scripts removed during update.
+   * 3. Reconcile UI layout, sync direct-touch candidates, and update world matrices.
    * 4. Raycast and resolve Interaction.
-   * 5. Present Interaction state.
-   * 6. Render the world and overlays.
+   * 5. Sync scene scripts once per frame for additions/removals from update or interaction.
+   * 6. Present Interaction state and render the world and overlays.
    * @param time - The current time in milliseconds.
    * @param frame - The WebXR frame object, if in an XR session.
    */
@@ -990,8 +1054,8 @@ export class Core {
 
     this.input.sampleSources();
 
-    // Traverse the scene to find all scripts.
-    this.scriptsManager.syncScriptsWithScene(this.scene);
+    // Dispose any scripts removed outside the frame loop before update() runs.
+    this.scriptsManager.pruneDisconnectedScripts(this.scene);
 
     // Run callbacks that use wait frame.
     this.waitFrame.onFrame();
@@ -1005,6 +1069,10 @@ export class Core {
       }
     }
 
+    // Dispose scripts (and drop stale touch candidates) removed during update()
+    // before UI reconciliation and interaction run.
+    this.scriptsManager.pruneDisconnectedScripts(this.scene);
+
     const frameCamera = this.getFrameCamera();
     this.uiRenderer.reconcile(deltaSeconds, frameCamera);
     this.interaction.syncTouchCandidates(
@@ -1012,6 +1080,10 @@ export class Core {
     );
     this.scene.updateMatrixWorld();
     this.interaction.update(this.input.getFrame(), deltaSeconds);
+    // Run the single full-scene sync per frame after both update() and
+    // interaction callbacks so dynamically added scripts initialize before the
+    // next frame and removed scripts release before UI presentation.
+    this.scriptsManager.syncScriptsWithScene(this.scene);
     this.uiRenderer.present();
     this.splats.sync();
 

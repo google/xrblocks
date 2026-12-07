@@ -5,6 +5,7 @@ import {Options} from './Options';
 import {Script} from './Script';
 import {RendererHolder} from './RendererTypes';
 import type {SerializerRenderer} from './SerializerTypes';
+import {registerSemanticControl} from '../interaction/SemanticControl';
 
 const native = vi.hoisted(() => ({
   initialize: async () => {},
@@ -338,6 +339,466 @@ describe('Core lifetime through its actual startup path', () => {
     await core.dispose();
     expect(() => vi.advanceTimersByTime(100)).not.toThrow();
     expect(output.state.disposed).toBe(true);
+  });
+
+  it('initializes scripts added during init before the first frame update runs', async () => {
+    const output = rendererBoundary();
+    const observed: number[] = [];
+
+    class GrandChild extends Script {
+      data?: {value: number};
+      init() {
+        this.data = {value: 42};
+      }
+    }
+
+    class Child extends Script {
+      grandChild?: GrandChild;
+      async init() {
+        await Promise.resolve();
+        this.grandChild = new GrandChild();
+        this.add(this.grandChild);
+      }
+    }
+
+    class Parent extends Script {
+      child?: Child;
+      init() {
+        this.child = new Child();
+        this.add(this.child);
+      }
+      update() {
+        observed.push(this.child!.grandChild!.data!.value);
+      }
+    }
+
+    core = new Core();
+    const parent = new Parent();
+    core.scene.add(parent);
+    const options = new Options().enableSerializer(output.renderer);
+    options.catchScriptExceptions = false;
+    await core.init(options);
+
+    expect(parent.child?.grandChild?.data?.value).toBe(42);
+    output.frame(1000);
+    expect(observed).toEqual([42]);
+  });
+
+  it('initializes constructor-added child scripts before their parent init runs', async () => {
+    const output = rendererBoundary();
+    let observedInParentInit: string | undefined;
+
+    class Child extends Script {
+      state?: {label: string};
+      init() {
+        this.state = {label: 'ready'};
+      }
+      readLabel(): string {
+        return this.state!.label;
+      }
+    }
+
+    class Parent extends Script {
+      child = new Child();
+      constructor() {
+        super();
+        this.add(this.child);
+      }
+      init() {
+        observedInParentInit = this.child.readLabel();
+      }
+    }
+
+    core = new Core();
+    core.scene.add(new Parent());
+    const options = new Options().enableSerializer(output.renderer);
+    options.catchScriptExceptions = false;
+    await core.init(options);
+
+    expect(observedInParentInit).toBe('ready');
+  });
+
+  it('bounds startup script initialization passes when scripts keep spawning new children', async () => {
+    const output = rendererBoundary();
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let created = 0;
+
+    class RecursiveSpawner extends Script {
+      init() {
+        created++;
+        this.add(new RecursiveSpawner());
+      }
+    }
+
+    core = new Core();
+    core.scene.add(new RecursiveSpawner());
+    await core.init(new Options().enableSerializer(output.renderer));
+
+    expect(core.lifecycle).toBe('running');
+    expect(created).toBeGreaterThan(1);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining('did not settle')
+    );
+  });
+
+  it('initializes core user and transition scripts before app scripts even with XR transitions or user children', async () => {
+    const output = rendererBoundary();
+    let appObservedControllers = 0;
+    let appObservedSelecting = true;
+    let headChildObservedControllers = 0;
+
+    class HeadChild extends Script {
+      init() {
+        headChildObservedControllers = core.user.controllers.length;
+      }
+    }
+
+    class PaintLikeApp extends Script {
+      init() {
+        appObservedControllers = core.user.controllers.length;
+        appObservedSelecting = core.user.isSelecting();
+        core.user.enablePivots();
+        core.transition?.toVR({color: 0x000000});
+      }
+    }
+
+    core = new Core();
+    core.user.add(new HeadChild());
+    core.scene.add(new PaintLikeApp());
+    const options = new Options().enableSerializer(output.renderer);
+    options.enableXRTransitions();
+    options.catchScriptExceptions = false;
+    await core.init(options);
+
+    expect(appObservedControllers).toBeGreaterThan(0);
+    expect(appObservedSelecting).toBe(false);
+    expect(headChildObservedControllers).toBeGreaterThan(0);
+    expect(core.transition?.parent).toBe(core.scene);
+    expect(core.transition?.currentMode).toBe('VR');
+    output.frame(1000);
+    expect(core.transition?.parent).toBe(core.scene);
+  });
+
+  it('initializes scripts added during update() before the next frame and runs parent update first', async () => {
+    const output = rendererBoundary();
+    const trace: string[] = [];
+
+    class DynamicChild extends Script {
+      ready = false;
+      init() {
+        this.ready = true;
+        trace.push('child:init');
+      }
+      update() {
+        trace.push('child:update');
+      }
+    }
+
+    class SpawnerParent extends Script {
+      child?: DynamicChild;
+      update() {
+        if (!this.child) {
+          trace.push('parent:update:1');
+          this.child = new DynamicChild();
+          this.add(this.child);
+          return;
+        }
+        trace.push(`parent:update:2:ready=${this.child.ready}`);
+      }
+    }
+
+    core = new Core();
+    core.scene.add(new SpawnerParent());
+    const options = new Options().enableSerializer(output.renderer);
+    options.catchScriptExceptions = false;
+    await core.init(options);
+
+    // Frame 1 spawns child during update(); post-update sync discovers it on
+    // Frame 1 so its init() completes before Frame 2 runs.
+    output.frame(1000);
+    await vi.waitFor(() => expect(trace).toContain('child:init'));
+
+    // Frame 2 runs parent.update() (seeing child.ready === true) before
+    // child.update() in scene-graph pre-order.
+    output.frame(1016);
+    expect(trace).toEqual([
+      'parent:update:1',
+      'child:init',
+      'parent:update:2:ready=true',
+      'child:update',
+    ]);
+  });
+
+  it('initializes scripts added during a discrete interaction callback before the next frame', async () => {
+    const output = rendererBoundary();
+    const events: string[] = [];
+
+    class Spawned extends Script {
+      init() {
+        events.push('spawned:init');
+      }
+      update() {
+        events.push('spawned:update');
+      }
+    }
+
+    class Target extends Script {
+      onObjectSelectEnd() {
+        events.push('target:selectend');
+        this.add(new Spawned());
+      }
+    }
+
+    const target = new Target();
+    core = new Core();
+    core.scene.add(target);
+    const options = new Options().enableSerializer(output.renderer);
+    options.catchScriptExceptions = false;
+    await core.init(options);
+
+    const controller = output.xr.getController(0);
+    const source: XRInputSource = {
+      targetRaySpace: {} as XRSpace,
+      handedness: 'left',
+      targetRayMode: 'tracked-pointer',
+      profiles: ['generic-trigger'],
+    };
+    controller.dispatchEvent({type: 'connected', data: source});
+    controller.userData.lastIntersection = {
+      object: target,
+      point: new THREE.Vector3(0, 0, -1),
+      distance: 1,
+    };
+    controller.dispatchEvent({type: 'selectstart', data: source});
+    output.frame(1000);
+    controller.dispatchEvent({type: 'selectend', data: source});
+    output.frame(1016);
+
+    await vi.waitFor(() => expect(events).toContain('spawned:init'));
+    output.frame(1032);
+    expect(events).toEqual([
+      'target:selectend',
+      'spawned:init',
+      'spawned:update',
+    ]);
+  });
+
+  it('disposes externally removed scripts before update runs on the next frame', async () => {
+    const output = rendererBoundary();
+    let updates = 0;
+    let disposed = 0;
+
+    class Removable extends Script {
+      update() {
+        updates++;
+      }
+      dispose() {
+        disposed++;
+      }
+    }
+
+    const script = new Removable();
+    core = new Core();
+    core.scene.add(script);
+    await core.init(new Options().enableSerializer(output.renderer));
+
+    output.frame(1000);
+    expect(updates).toBe(1);
+    expect(disposed).toBe(0);
+
+    core.scene.remove(script);
+    output.frame(1016);
+    expect(updates).toBe(1);
+    expect(disposed).toBe(1);
+  });
+
+  it('runs syncScriptsWithScene strictly once per frame across clicks, slider drags, and wheel scrolling', async () => {
+    const output = rendererBoundary();
+    const surface = new THREE.Mesh(
+      new THREE.PlaneGeometry(1, 0.4),
+      new THREE.MeshBasicMaterial()
+    );
+    surface.position.set(0, 0, -1);
+
+    let sliderUpdates = 0;
+    let scrollOffset = 0;
+    let dragSpawnInits = 0;
+    let dragSpawnUpdates = 0;
+    class DragSpawned extends Script {
+      init() {
+        dragSpawnInits++;
+      }
+      update() {
+        dragSpawnUpdates++;
+      }
+    }
+    class ContinuousControl extends Script {
+      spawned = false;
+    }
+    const control = new ContinuousControl();
+    registerSemanticControl(control, {
+      kind: 'slider',
+      isDisabled: () => false,
+      activate: () => {},
+      begin: () => {},
+      update: () => {
+        sliderUpdates++;
+        if (!control.spawned) {
+          control.spawned = true;
+          control.add(new DragSpawned());
+        }
+      },
+      complete: () => {},
+      scroll: {
+        getOffset: () => scrollOffset,
+        getViewportHeight: () => 1,
+        projectPoint: (point) => new THREE.Vector2(point.x, point.y),
+        scrollBy: (delta) => {
+          scrollOffset += delta;
+          return true;
+        },
+      },
+    });
+
+    core = new Core();
+    core.scene.add(control, surface);
+    const options = new Options().enableSerializer(output.renderer);
+    options.catchScriptExceptions = false;
+    await core.init(options);
+    const unregister = core.interaction.registerHitSurface(surface, control);
+    release.push(unregister);
+
+    const controller = output.xr.getController(0);
+    const source: XRInputSource = {
+      targetRaySpace: {} as XRSpace,
+      handedness: 'left',
+      targetRayMode: 'tracked-pointer',
+      profiles: ['generic-trigger'],
+    };
+    controller.dispatchEvent({type: 'connected', data: source});
+    // Settle initial hover-enter before counting frames.
+    output.frame(1000);
+
+    const syncSpy = vi.spyOn(core.scriptsManager, 'syncScriptsWithScene');
+
+    // Discrete selectstart still runs only a single scene sync per frame.
+    controller.dispatchEvent({type: 'selectstart', data: source});
+    output.frame(1016);
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+
+    // Continuous slider drag runs only one sync per frame AND initializes
+    // scripts spawned during continuous drag callbacks before the next frame.
+    syncSpy.mockClear();
+    controller.position.x = 0.1;
+    output.frame(1032);
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(dragSpawnInits).toBe(1));
+
+    controller.position.x = 0.2;
+    output.frame(1048);
+    expect(sliderUpdates).toBeGreaterThanOrEqual(2);
+    expect(dragSpawnUpdates).toBe(1);
+    expect(syncSpy).toHaveBeenCalledTimes(2);
+
+    // Release slider, then exercise continuous wheel scrolling on a scroll control.
+    controller.dispatchEvent({type: 'selectend', data: source});
+    output.frame(1064);
+
+    syncSpy.mockClear();
+    core.interaction.queueWheelIntent(controller, 24);
+    output.frame(1080);
+    expect(scrollOffset).toBe(24);
+    expect(syncSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('prunes scripts and touch candidates removed during update() before interaction and exposes spawned touch scripts on frame N+1', async () => {
+    const output = rendererBoundary();
+    const events: string[] = [];
+
+    class TouchableSpawn extends Script {
+      onObjectTouchStart() {}
+    }
+
+    class RemovableTarget extends Script {
+      shouldRemove = false;
+      update() {
+        if (this.shouldRemove) {
+          this.removeFromParent();
+          events.push('removed-in-update');
+        }
+      }
+      onObjectTouchStart() {}
+      onObjectSelectStart() {
+        events.push('unexpected-selectstart');
+      }
+      dispose() {
+        events.push('disposed');
+      }
+    }
+
+    class Spawner extends Script {
+      spawned?: TouchableSpawn;
+      shouldSpawn = false;
+      update() {
+        if (this.shouldSpawn && !this.spawned) {
+          this.spawned = new TouchableSpawn();
+          this.add(this.spawned);
+        }
+      }
+    }
+
+    const removable = new RemovableTarget();
+    const spawner = new Spawner();
+    core = new Core();
+    core.scene.add(removable, spawner);
+    const options = new Options().enableSerializer(output.renderer);
+    options.catchScriptExceptions = false;
+    await core.init(options);
+
+    expect(core.scriptsManager.directTouchCandidates.has(removable)).toBe(true);
+
+    const touchSnapshots: THREE.Object3D[][] = [];
+    const syncTouchSpy = vi
+      .spyOn(core.interaction, 'syncTouchCandidates')
+      .mockImplementation((candidates) => {
+        touchSnapshots.push([...candidates]);
+      });
+
+    const controller = output.xr.getController(0);
+    const source: XRInputSource = {
+      targetRaySpace: {} as XRSpace,
+      handedness: 'left',
+      targetRayMode: 'tracked-pointer',
+      profiles: ['generic-trigger'],
+    };
+    controller.dispatchEvent({type: 'connected', data: source});
+    controller.userData.lastIntersection = {
+      object: removable,
+      point: new THREE.Vector3(0, 0, -1),
+      distance: 1,
+    };
+
+    // Removing during update() disposes removable and drops it from
+    // directTouchCandidates before syncTouchCandidates/interaction.update run.
+    removable.shouldRemove = true;
+    spawner.shouldSpawn = true;
+    controller.dispatchEvent({type: 'selectstart', data: source});
+    output.frame(1000);
+
+    expect(events).toEqual(['removed-in-update', 'disposed']);
+    expect(syncTouchSpy).toHaveBeenCalledTimes(1);
+    expect(touchSnapshots[0]).not.toContain(removable);
+
+    // Wait for spawner's newly added touch script to finish initializing.
+    await vi.waitFor(() =>
+      expect(
+        core.scriptsManager.directTouchCandidates.has(spawner.spawned!)
+      ).toBe(true)
+    );
+
+    // On frame N+1, syncTouchCandidates receives the newly initialized touch script.
+    output.frame(1016);
+    expect(touchSnapshots[1]).toContain(spawner.spawned);
   });
 });
 

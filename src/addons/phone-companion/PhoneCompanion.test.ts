@@ -765,4 +765,58 @@ describe('Phone input and text boundaries', () => {
       );
     });
   });
+
+  it('starts signaling without blocking script initialization and recovers after a startup failure', async () => {
+    const network = new Network();
+    const input = new Input();
+    input.options = new Options();
+    const camera = new THREE.PerspectiveCamera();
+    const scene = new THREE.Scene();
+    const callbacks = new ScriptsManager(async (script) => {
+      await script.init({input, interaction, camera});
+    });
+    const interaction = new Interaction({callbacks, scene});
+
+    const firstConnect = Promise.withResolvers<void>();
+    let attempt = 0;
+    const onPairingChange = vi.fn();
+    const onError = vi.fn();
+
+    const host = new PhoneCompanion({
+      transportFactory: () => {
+        const wire = network.create();
+        const currentAttempt = ++attempt;
+        if (currentAttempt === 1) {
+          wire.connect = () => firstConnect.promise;
+        }
+        return wire;
+      },
+      onPairingChange,
+      onError,
+    });
+    cleanup.push(() => {
+      host.dispose();
+      input.dispose();
+      void callbacks.dispose();
+    });
+
+    scene.add(host);
+    // Pass 1 must settle immediately even while signaling connect() is pending.
+    await callbacks.syncScriptsWithScene(scene);
+    expect(input.controllers).toContain(host.controller);
+    expect(host.pairingOpen).toBe(false);
+    expect(onPairingChange).not.toHaveBeenCalled();
+
+    // A background startup failure removes the controller and reports onError
+    // without causing an unhandled rejection.
+    firstConnect.reject(new Error('Broker unreachable'));
+    await settle(() => expect(onError).toHaveBeenCalledOnce());
+    expect(input.controllers).not.toContain(host.controller);
+
+    // Replacing the pairing re-enables the controller and opens a fresh code.
+    await host.replacePhone();
+    expect(input.controllers).toContain(host.controller);
+    expect(host.pairingOpen).toBe(true);
+    expect(onPairingChange).toHaveBeenCalled();
+  });
 });
