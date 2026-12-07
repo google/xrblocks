@@ -96,6 +96,7 @@ export class WebRTCTransport extends Transport {
   private _entries = new Map<string, PeerEntry>();
   private _discoveryTimer?: ReturnType<typeof setTimeout>;
   private _discoveryIntervalMs = DISCOVERY_INTERVAL_MS;
+  private _discoveryTick?: () => void;
   private _heartbeatTimer?: ReturnType<typeof setInterval>;
   private _signalingReconnect?: Promise<void>;
   private _discoveryRequested = false;
@@ -183,6 +184,7 @@ export class WebRTCTransport extends Transport {
         tick();
       }, delayMs);
     };
+    this._discoveryTick = tick;
     tick();
 
     // PeerJS broker disconnects clients that don't send periodic heartbeats.
@@ -960,7 +962,22 @@ export class WebRTCTransport extends Transport {
     } catch {
       // ignore
     }
-    if (this._peers.delete(remote)) this.emitPeerLeave(remote);
+    if (this._peers.delete(remote)) {
+      this.emitPeerLeave(remote);
+      this._restartDiscovery();
+    }
+  }
+
+  /**
+   * A peer that just left often comes straight back (a reload, or a dropped
+   * connection) and reclaims its slot. Look for it at the base interval rather
+   * than waiting out an idle room's backoff.
+   */
+  private _restartDiscovery(): void {
+    if (!this._isOpen || this._closed || !this._discoveryTick) return;
+    this._discoveryIntervalMs = DISCOVERY_INTERVAL_MS;
+    if (this._discoveryTimer) clearTimeout(this._discoveryTimer);
+    this._discoveryTick();
   }
 }
 

@@ -118,6 +118,31 @@ describe('WebRTC signaling-only recovery', () => {
     );
     expect(Peer.instances).toHaveLength(1);
   });
+  it('looks for a peer that left again straight away, not after the idle backoff', async () => {
+    vi.useFakeTimers({
+      toFake: [
+        'Date',
+        'performance',
+        'setTimeout',
+        'clearTimeout',
+        'setInterval',
+        'clearInterval',
+      ],
+    });
+    const peer = await connect();
+    // A quiet room backs discovery off to its 30 s cap. Leave just after a
+    // backed-off tick (ticks land at 92 s and 122 s), so the next scheduled one is ~30 s away.
+    await vi.advanceTimersByTimeAsync(124_000);
+    const before = Broker.instances.length;
+    // The peer in slot 0 reloads: its channel closes and it rejoins the slot.
+    peer.channel.close();
+    await vi.advanceTimersByTimeAsync(4500);
+    const probes = Broker.instances
+      .slice(before)
+      .filter((socket) => socket.id.endsWith('_0'));
+    expect(probes.length).toBeGreaterThan(0);
+    expect(Peer.instances).toHaveLength(2);
+  });
   it('coalesces repeated broker repairs without closing/recreating healthy data channels', async () => {
     const peer = await connect();
     const id = transport.localPeerId;
