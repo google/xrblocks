@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid 19f8c39
-* @builddate 2026-12-07T09:04:24.214Z
+* @commitid cd6d5e7
+* @builddate 2026-12-07T17:29:33.723Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -105,6 +105,7 @@ var SimulatorBackgroundVideo = class {
 var WebGLRenderTargetCompositor = class extends BaseSimulatorCompositor {
 	constructor(deps) {
 		super(deps);
+		this.clearColor = new THREE.Color();
 		this.stencilBuffer = deps.stencil;
 		this.virtualSceneRenderTarget = new THREE.WebGLRenderTarget(deps.renderer.domElement.width, deps.renderer.domElement.height, { stencilBuffer: this.stencilBuffer });
 		const virtualSceneMaterial = new THREE.MeshBasicMaterial({
@@ -126,6 +127,8 @@ var WebGLRenderTargetCompositor = class extends BaseSimulatorCompositor {
 			this.virtualSceneFullScreenQuad.material.map = this.virtualSceneRenderTarget.texture;
 		}
 		this.deps.renderer.setRenderTarget(this.virtualSceneRenderTarget);
+		const renderer = this.deps.renderer;
+		renderer.setClearColor(renderer.getClearColor(this.clearColor), renderer.getClearAlpha());
 		this.deps.renderer.clear();
 		this.deps.renderMainScene(renderCamera);
 		this.renderSimulatorScenePass(renderCamera, mainCamera);
