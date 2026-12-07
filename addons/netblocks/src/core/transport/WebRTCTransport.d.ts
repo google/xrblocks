@@ -27,6 +27,7 @@ export declare class WebRTCTransport extends Transport {
   private _entries;
   private _discoveryTimer?;
   private _discoveryIntervalMs;
+  private _discoveryTick?;
   private _heartbeatTimer?;
   private _signalingReconnect?;
   private _discoveryRequested;
@@ -101,5 +102,11 @@ export declare class WebRTCTransport extends Transport {
   private _connectionId;
   private _handleCandidate;
   private _teardown;
+  /**
+   * A peer that just left often comes straight back (a reload, or a dropped
+   * connection) and reclaims its slot. Look for it at the base interval rather
+   * than waiting out an idle room's backoff.
+   */
+  private _restartDiscovery;
 }
 //#endregion

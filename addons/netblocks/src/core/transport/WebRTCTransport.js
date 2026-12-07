@@ -112,6 +112,7 @@ var WebRTCTransport = class extends Transport {
 				tick();
 			}, delayMs);
 		};
+		this._discoveryTick = tick;
 		tick();
 		this._heartbeatTimer = setInterval(() => {
 			if (this._signaling?.readyState === WebSocket.OPEN) try {
@@ -653,7 +654,21 @@ var WebRTCTransport = class extends Transport {
 			entry.unreliable?.close();
 			entry.pc.close();
 		} catch {}
-		if (this._peers.delete(remote)) this.emitPeerLeave(remote);
+		if (this._peers.delete(remote)) {
+			this.emitPeerLeave(remote);
+			this._restartDiscovery();
+		}
+	}
+	/**
+	* A peer that just left often comes straight back (a reload, or a dropped
+	* connection) and reclaims its slot. Look for it at the base interval rather
+	* than waiting out an idle room's backoff.
+	*/
+	_restartDiscovery() {
+		if (!this._isOpen || this._closed || !this._discoveryTick) return;
+		this._discoveryIntervalMs = DISCOVERY_INTERVAL_MS;
+		if (this._discoveryTimer) clearTimeout(this._discoveryTimer);
+		this._discoveryTick();
 	}
 };
 function hasUnreliableCapability(metadata) {
