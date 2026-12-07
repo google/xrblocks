@@ -16,9 +16,10 @@ import {AIOptions} from './AIOptions';
 // Sends the real requests @google/genai builds for xrblocks to Gemini traffic
 // recorded from the API in test/gemini. A request the recording does not match,
 // such as a new API version or body shape, fails here without an API key.
-// After changing a request, record again with your own key:
-//   GEMINI_API_KEY=... npm run test:gemini:record
-const RECORD = process.env.GEMINI_RECORD === '1';
+// After changing a request, record again with your own key, as described in
+// test/gemini/README.md. The test:gemini:record script runs Vitest with
+// --mode record.
+const RECORD = process.env.MODE === 'record';
 // Replays never reach Google, so any key works there.
 const API_KEY = (RECORD && process.env.GEMINI_API_KEY) || 'replay-key';
 const ROOT = resolve(import.meta.dirname, '../../test/gemini');
