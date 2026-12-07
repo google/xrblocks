@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "lit": "^3.3.1",
     "three": "^0.186.0",
     "xrblocks": "0.25.0"
   },
