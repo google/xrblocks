@@ -15,7 +15,7 @@
     "build:watch": "rolldown -c -w",
     "serve": "http-server --cors -c-1 -a 127.0.0.1 -p 8080",
     "build": "echo \"Building xrblocks.js...\" && rolldown -c",
-    "build:sdk": "XRBLOCKS_BUILD=sdk rolldown -c",
+    "build:sdk": "rolldown -c --environment XRBLOCKS_BUILD:sdk",
     "build:check-imports": "node tools/check-bundle-imports.js",
     "build:check-types": "node tools/check-consumer-types.js",
     "prepare": "npm run build",
@@ -25,7 +25,7 @@
     "format:fix": "prettier \"**/*.{cjs,html,js,json,md,mdx,ts,css}\" --write",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "test:gemini:record": "GEMINI_RECORD=1 vitest run src/ai/Gemini.recorded.test.ts",
+    "test:gemini:record": "vitest run --mode record src/ai/Gemini.recorded.test.ts",
     "test:watch": "vitest",
     "test:e2e": "playwright test --config e2e/playwright.config.ts"
   },
