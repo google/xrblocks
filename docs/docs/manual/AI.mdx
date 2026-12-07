@@ -58,11 +58,69 @@ flow. Gemini Live supports ephemeral tokens.
 The browser prompt stores a key only for the current page session. Encoding a
 key or putting it in a URL does not protect it.
 
+### Server-side proxy (`interactionProvider` and `liveSessionProvider`)
+
+For production and full-stack environments where `GEMINI_API_KEY` stays strictly
+on a server, configure `interactionProvider` for bounded queries and image
+generation (`xb.ai.query()`, `xb.ai.generate()`, `GeminiDetectorBackend`, and
+`Roomcraft`):
+
+```ts
+const options = new xb.Options();
+options.enableAI();
+options.ai.gemini.interactionProvider = async (params) => {
+  const response = await fetch('/api/gemini/interaction', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    credentials: 'include',
+    body: JSON.stringify(params),
+  });
+  if (!response.ok) throw new Error('Gemini proxy request failed');
+  return response.json();
+};
+
+await xb.init(options);
+```
+
+On your server (for example, an Express route), validate the request, pin or
+allowlist the model, force `store: false`, and forward the call with
+`@google/genai`:
+
+```ts
+import {GoogleGenAI} from '@google/genai';
+
+const ai = new GoogleGenAI({apiKey: process.env.GEMINI_API_KEY});
+
+app.post('/api/gemini/interaction', async (req, res) => {
+  const interaction = await ai.interactions.create({
+    ...req.body,
+    model: ALLOWED_MODELS.has(req.body.model)
+      ? req.body.model
+      : 'gemini-3.8-flash',
+    store: false,
+  });
+  res.json({output_text: interaction.output_text, steps: interaction.steps});
+});
+```
+
+When `interactionProvider` is configured, non-Live requests work without a
+browser API key and without loading `@google/genai` in the browser. A backend
+using `ai.models.generateContent()` can also adapt its response into
+`{output_text: response.text}`.
+
+For Gemini Live over a server-side WebSocket proxy (instead of browser-side
+ephemeral tokens), configure `options.ai.gemini.liveSessionProvider`. It
+receives `LiveConnectParameters` (`model`, `config`, and wrapped `callbacks`)
+and returns a `GeminiLiveSession` (`{sendRealtimeInput, sendToolResponse, close}`),
+letting `xb.ai.startLiveSession()` and `GeminiManager` run without loading
+`@google/genai` in the browser. When set, `liveSessionProvider` takes precedence
+over `tokenProvider` and `apiKey`.
+
 ### Gemini Live ephemeral tokens
 
-For Gemini Live, production apps can keep the long-lived Gemini API key on their
-server and provide a short-lived ephemeral token to the browser. Configure an
-async token provider on Gemini options:
+For Gemini Live, production apps can also keep the long-lived Gemini API key on
+their server and provide a short-lived ephemeral token to the browser. Configure
+an async token provider on Gemini options:
 
 ```js
 const options = new xb.Options();
@@ -87,9 +145,9 @@ The provider is called for each new Live session, including after the app stops
 and starts a session again. It is not called to refresh an already-open
 connection; handle session expiry by stopping and starting a new session. The
 ephemeral token is used only for Live connections, requires the Gemini
-Developer API's `v1alpha` Live endpoint, and does not replace `apiKey` for
-Gemini queries or image generation. Keep an API key configured for those
-operations, or use a server-side proxy for them.
+Developer API's `v1alpha` Live endpoint, and does not replace `apiKey` or
+`interactionProvider` for Gemini queries or image generation. Configure
+`interactionProvider` (or a server-side endpoint) for those operations.
 
 The reference token server locks the ephemeral token to the configured Live
 model with `liveConnectConstraints.model` and sets `lockAdditionalFields: []`.

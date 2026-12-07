@@ -1,18 +1,18 @@
 import * as GoogleGenAITypes from '@google/genai';
-import {GEMINI_DEFAULT_IMAGE_MODEL, GeminiOptions} from './AIOptions';
+import {
+  GEMINI_DEFAULT_IMAGE_MODEL,
+  GeminiInteractionRequest,
+  GeminiInteractionResult,
+  GeminiLiveSession,
+  GeminiOptions,
+} from './AIOptions';
 import {GeminiResponse} from './AITypes';
 import {BaseAIModel} from './BaseAIModel';
 import {isRunningInGeminiCanvas} from '../utils/EnvironmentUtils';
 
 type InteractionContent = GoogleGenAITypes.Interactions.Content;
 type InteractionUserStep = GoogleGenAITypes.Interactions.UserInputStep;
-// Explicit `stream?: false` keeps create() overload resolution on the
-// non-streaming variant across @google/genai versions (2.27+ widened the
-// namespaced params type to include streaming).
-type InteractionParams =
-  GoogleGenAITypes.Interactions.CreateModelInteractionParamsNonStreaming & {
-    stream?: false;
-  };
+type InteractionParams = GeminiInteractionRequest;
 
 let GoogleGenAI: typeof GoogleGenAITypes.GoogleGenAI | undefined;
 let EndSensitivity: typeof GoogleGenAITypes.EndSensitivity | undefined;
@@ -20,7 +20,7 @@ let StartSensitivity: typeof GoogleGenAITypes.StartSensitivity | undefined;
 let Modality: typeof GoogleGenAITypes.Modality | undefined;
 
 // --- Attempt Dynamic Import ---
-async function loadGoogleGenAIModule() {
+async function loadGoogleGenAIModule(optional = false) {
   if (GoogleGenAI) {
     return;
   }
@@ -36,6 +36,9 @@ async function loadGoogleGenAIModule() {
       throw new Error("'@google/genai' module loaded but is not valid.");
     }
   } catch (error) {
+    if (optional) {
+      return;
+    }
     const errorMessage = `The '@google/genai' module is required for Gemini but failed to load. Error: ${
       error
     }`;
@@ -135,7 +138,7 @@ function buildInteractionInput(
 }
 
 function findFunctionCallStep(
-  interaction: GoogleGenAITypes.Interactions.Interaction
+  interaction: GeminiInteractionResult
 ): GoogleGenAITypes.Interactions.FunctionCallStep | undefined {
   for (const step of interaction.steps ?? []) {
     if (step.type === 'function_call') {
@@ -160,11 +163,11 @@ export interface GeminiQueryInput {
 
 export class Gemini extends BaseAIModel {
   inited = false;
-  liveSession?: GoogleGenAITypes.Session;
+  liveSession?: GeminiLiveSession;
   isLiveMode = false;
   liveCallbacks: Partial<GoogleGenAITypes.LiveCallbacks> = {};
   ai?: GoogleGenAITypes.GoogleGenAI;
-  private liveSessionPromise?: Promise<GoogleGenAITypes.Session>;
+  private liveSessionPromise?: Promise<GeminiLiveSession>;
   private liveSessionGeneration = 0;
   private liveSessionStopped = false;
 
@@ -173,23 +176,63 @@ export class Gemini extends BaseAIModel {
   }
 
   async init() {
-    await loadGoogleGenAIModule();
+    if (this.options.interactionProvider && this.options.liveSessionProvider) {
+      return;
+    }
+    const optional = Boolean(
+      this.options.interactionProvider || this.options.liveSessionProvider
+    );
+    await loadGoogleGenAIModule(optional);
+  }
+
+  private getDirectClient(): GoogleGenAITypes.GoogleGenAI {
+    if (!this.ai) {
+      if (!GoogleGenAI) {
+        throw new Error("The '@google/genai' module is not loaded.");
+      }
+      // Use a random string as API key to avoid Google GenAI from complaining.
+      this.ai = new GoogleGenAI({apiKey: this.options.apiKey || 'X'});
+    }
+    return this.ai;
+  }
+
+  private async createInteraction(
+    params: InteractionParams
+  ): Promise<GeminiInteractionResult> {
+    if (this.options.interactionProvider) {
+      const result = await this.options.interactionProvider(params);
+      if (!result || typeof result !== 'object') {
+        throw new Error(
+          'Gemini interactionProvider must return an interaction result object.'
+        );
+      }
+      return result;
+    }
+    return this.getDirectClient().interactions.create(params);
   }
 
   isAvailable() {
+    if (this.options.interactionProvider) {
+      this.inited = true;
+      return true;
+    }
     if (!GoogleGenAI) {
       return false;
     }
     if (!this.inited) {
-      // Use a random string as API key to avoid Google GenAI from complaining.
-      this.ai = new GoogleGenAI({apiKey: this.options.apiKey || 'X'});
+      this.getDirectClient();
       this.inited = true;
     }
     return true;
   }
 
   isLiveAvailable() {
-    return this.isAvailable() && EndSensitivity && StartSensitivity && Modality;
+    if (this.options.liveSessionProvider) {
+      return true;
+    }
+    return Boolean(
+      this.isAvailable() && EndSensitivity && StartSensitivity && Modality
+    );
   }
 
   /**
@@ -205,7 +248,7 @@ export class Gemini extends BaseAIModel {
   ) {
     if (!this.isLiveAvailable()) {
       throw new Error(
-        'Live API not available. Make sure @google/genai module is loaded.'
+        'Live API not available. Configure liveSessionProvider or make sure @google/genai module is loaded.'
       );
     }
 
@@ -228,7 +271,9 @@ export class Gemini extends BaseAIModel {
     });
 
     const defaultConfig: GoogleGenAITypes.LiveConnectConfig = {
-      responseModalities: [Modality!.AUDIO],
+      responseModalities: [
+        (Modality?.AUDIO ?? 'AUDIO') as GoogleGenAITypes.Modality,
+      ],
       speechConfig: {
         voiceConfig: {prebuiltVoiceConfig: {voiceName: 'Aoede'}},
       },
@@ -301,11 +346,22 @@ export class Gemini extends BaseAIModel {
           throw new DOMException('Live session start cancelled.', 'AbortError');
         }
         console.log('Connecting with params:', connectParams);
-        const liveClient = await this.createLiveClient();
-        if (!isRunning()) {
-          throw new DOMException('Live session start cancelled.', 'AbortError');
+        let connection: Promise<GeminiLiveSession>;
+        const liveSessionProvider = this.options.liveSessionProvider;
+        if (liveSessionProvider) {
+          connection = Promise.resolve().then(() =>
+            liveSessionProvider(connectParams)
+          );
+        } else {
+          const liveClient = await this.createLiveClient();
+          if (!isRunning()) {
+            throw new DOMException(
+              'Live session start cancelled.',
+              'AbortError'
+            );
+          }
+          connection = liveClient.live.connect(connectParams);
         }
-        const connection = liveClient.live.connect(connectParams);
         void connection.then(
           (lateSession) => {
             if (!setupCloseEvent) return;
@@ -436,7 +492,7 @@ export class Gemini extends BaseAIModel {
   protected async queryOnce(
     input: GeminiQueryInput | {prompt: string}
   ): Promise<GeminiResponse | null> {
-    if (!this.inited) {
+    if (!this.inited && !this.options.interactionProvider) {
       console.warn('Gemini not inited.');
       return null;
     }
@@ -453,7 +509,7 @@ export class Gemini extends BaseAIModel {
       // Stateless by design: never link interactions into server-side history.
       store: false,
     };
-    const interaction = await this.ai!.interactions.create(params);
+    const interaction = await this.createInteraction(params);
 
     const toolCall = findFunctionCallStep(interaction);
     if (toolCall && toolCall.name) {
@@ -524,7 +580,7 @@ export class Gemini extends BaseAIModel {
       // Stateless by design: never link interactions into server-side history.
       store: false,
     };
-    const interaction = await this.ai!.interactions.create(params);
+    const interaction = await this.createInteraction(params);
     if (type === 'image') {
       for (const step of interaction.steps ?? []) {
         if (step.type !== 'model_output') continue;

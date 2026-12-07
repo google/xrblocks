@@ -63,5 +63,13 @@ provider capability, not necessarily the literal boolean `true`.
 Prototype credentials can come from provider options, the generic or
 provider-specific URL parameter, the optional current-page prompt, or
 `keys.json`. These routes expose a long-lived key to browser code and are for
-local prototypes only. Production applications use a server-controlled proxy
-or short-lived provider credentials.
+local prototypes only. Production applications keep credentials on a server and
+wire:
+
+- `options.ai.gemini.interactionProvider` for bounded queries, image generation,
+  `GeminiDetectorBackend`, and `Roomcraft` (no browser API key or `@google/genai`
+  import required);
+- `options.ai.gemini.liveSessionProvider` for Gemini Live over a server-side
+  WebSocket bridge (no browser `@google/genai` import required), or
+  `options.ai.gemini.tokenProvider` for short-lived `v1alpha` Live ephemeral
+  tokens.

@@ -50,7 +50,10 @@ and resource ownership match the contract.
 
 ## 4. Implement the complete behavior
 
-Configure and enable the selected provider before initialization. Check
+Configure and enable the selected provider before initialization. For production
+or full-stack apps where keys stay server-side, wire
+`options.ai.gemini.interactionProvider` for queries/images and
+`options.ai.gemini.liveSessionProvider` or `tokenProvider` for Live. Check
 availability at use time, catch provider failures, and prevent unintended
 concurrent starts. Accept missing text, `null`, rejected requests,
 interruption, and disconnection as normal observable states.

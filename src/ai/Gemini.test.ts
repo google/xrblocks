@@ -1,7 +1,16 @@
+import * as THREE from 'three';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {LiveConnectParameters, Session} from '@google/genai';
+import {DeviceCameraOptions} from '../camera/CameraOptions';
+import {XRDeviceCamera} from '../camera/XRDeviceCamera';
+import {GeminiDetectorBackend} from '../world/objects/backends/GeminiDetectorBackend';
+import {WorldOptions} from '../world/WorldOptions';
 import {AI} from './AI';
-import {AIOptions} from './AIOptions';
+import {
+  AIOptions,
+  type GeminiInteractionRequest,
+  type GeminiLiveSession,
+} from './AIOptions';
 import {Gemini} from './Gemini';
 
 // Replace the remote provider boundary. AI and Gemini run their real code.
@@ -361,5 +370,316 @@ describe('Gemini queries through AI', () => {
   it('skips image generation when an array prompt produces no content blocks', async () => {
     expect(await ai.generate([])).toBeUndefined();
     expect(createInteraction).not.toHaveBeenCalled();
+  });
+});
+
+describe('Gemini server-side providers through AI', () => {
+  it('routes query() and generate() through interactionProvider without constructing GoogleGenAI or warning', async () => {
+    const warnSpy = vi.mocked(console.warn);
+    warnSpy.mockClear();
+    clientConfigs.length = 0;
+
+    const requests: GeminiInteractionRequest[] = [];
+    const proxyAI = new AI();
+    const options = new AIOptions();
+    options.enabled = options.gemini.enabled = true;
+    options.promptForApiKey = true;
+    options.gemini.config = {system_instruction: 'Reply briefly'};
+    options.gemini.interactionProvider = async (params) => {
+      requests.push(params);
+      if (params.response_format?.[0]?.type === 'image') {
+        return {
+          steps: [
+            {
+              type: 'model_output',
+              content: [{type: 'image', data: 'QkJC', mime_type: 'image/png'}],
+            },
+          ],
+        };
+      }
+      return {output_text: 'Proxied answer'};
+    };
+
+    try {
+      await proxyAI.init({aiOptions: options});
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(proxyAI.isAvailable()).toBe(true);
+      expect(await proxyAI.query({prompt: 'Hello'})).toEqual({
+        text: 'Proxied answer',
+      });
+      expect(await proxyAI.generate('a blue sphere', 'image')).toBe(
+        'data:image/png;base64,QkJC'
+      );
+      expect(clientConfigs).toEqual([]);
+      expect(createInteraction).not.toHaveBeenCalled();
+      expect(requests).toEqual([
+        expect.objectContaining({
+          input: 'Hello',
+          system_instruction: 'Reply briefly',
+          store: false,
+        }),
+        expect.objectContaining({
+          input: 'a blue sphere',
+          response_format: [{type: 'image'}],
+          store: false,
+        }),
+      ]);
+    } finally {
+      proxyAI.dispose();
+    }
+  });
+
+  it('routes tool calls and rejects invalid interactionProvider results', async () => {
+    const proxyAI = new AI();
+    const options = new AIOptions();
+    options.enabled = options.gemini.enabled = true;
+    options.gemini.interactionProvider = async () => ({
+      steps: [
+        {
+          type: 'function_call',
+          id: 'call-1',
+          name: 'set_color',
+          arguments: {color: '#ff0000'},
+        },
+      ],
+    });
+    try {
+      await proxyAI.init({aiOptions: options});
+      expect(await proxyAI.query({prompt: 'Make it red'})).toEqual({
+        toolCall: {name: 'set_color', args: {color: '#ff0000'}},
+      });
+
+      options.gemini.interactionProvider = async () =>
+        null as unknown as {output_text: string};
+      await expect(proxyAI.query({prompt: 'Broken'})).rejects.toThrow(
+        'interactionProvider must return an interaction result object'
+      );
+    } finally {
+      proxyAI.dispose();
+    }
+  });
+
+  it('powers GeminiDetectorBackend through interactionProvider without a browser API key', async () => {
+    const proxyAI = new AI();
+    const aiOptions = new AIOptions();
+    aiOptions.enabled = aiOptions.gemini.enabled = true;
+    aiOptions.gemini.interactionProvider = async () => ({
+      output_text: JSON.stringify([
+        {ymin: 200, xmin: 300, ymax: 600, xmax: 700, objectName: 'mug'},
+      ]),
+    });
+    const deviceCamera = new XRDeviceCamera(new DeviceCameraOptions());
+    const depthMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(10, 10),
+      new THREE.MeshBasicMaterial()
+    );
+    depthMesh.position.set(0, 0, -2);
+    depthMesh.updateMatrixWorld(true);
+    const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 10);
+    camera.updateMatrixWorld(true);
+    camera.updateProjectionMatrix();
+
+    vi.stubGlobal('ImageData', class {});
+    try {
+      await proxyAI.init({aiOptions});
+      const backend = new GeminiDetectorBackend({
+        options: new WorldOptions(),
+        ai: proxyAI,
+        aiOptions,
+        deviceCamera,
+      });
+      const clipFromView = camera.projectionMatrix.clone();
+      const viewFromClip = camera.projectionMatrixInverse.clone();
+      const worldFromView = camera.matrixWorld.clone();
+      const worldFromClip = new THREE.Matrix4().multiplyMatrices(
+        worldFromView,
+        viewFromClip
+      );
+      const detections = await backend.run(
+        depthMesh,
+        {
+          clipFromView,
+          viewFromClip,
+          worldFromView,
+          worldFromClip,
+        },
+        {
+          base64: 'data:image/jpeg;base64,QUFB',
+          imageData: {} as ImageData,
+        }
+      );
+      expect(detections).toHaveLength(1);
+      expect(detections[0].label).toBe('mug');
+      expect(detections[0].position.z).toBeCloseTo(-2);
+      expect(clientConfigs).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+      proxyAI.dispose();
+      deviceCamera.dispose();
+      depthMesh.geometry.dispose();
+      (depthMesh.material as THREE.Material).dispose();
+    }
+  });
+
+  it('routes Live sessions through liveSessionProvider with full lifecycle, precedence, and cleanup', async () => {
+    clientConfigs.length = 0;
+    liveConnectClients.length = 0;
+
+    let capturedParams: LiveConnectParameters | undefined;
+    const sendRealtimeInput = vi.fn();
+    const sendToolResponse = vi.fn();
+    const close = vi.fn();
+    const customSession: GeminiLiveSession = {
+      sendRealtimeInput,
+      sendToolResponse,
+      close,
+    };
+
+    const proxyAI = new AI();
+    const options = new AIOptions();
+    options.enabled = options.gemini.enabled = true;
+    options.gemini.tokenProvider = async () => {
+      throw new Error('tokenProvider should not be called');
+    };
+    options.gemini.liveSessionProvider = async (params) => {
+      capturedParams = params;
+      return customSession;
+    };
+
+    try {
+      await proxyAI.init({aiOptions: options});
+      expect(proxyAI.isLiveAvailable()).toBe(true);
+
+      const messages: unknown[] = [];
+      await proxyAI.setLiveCallbacks({
+        onmessage: (message) => messages.push(message),
+      });
+      const started = await proxyAI.startLiveSession({
+        systemInstruction: 'Proxy assistant',
+      });
+      expect(started).toBe(customSession);
+      expect(clientConfigs).toEqual([]);
+      expect(liveConnectClients).toEqual([]);
+      expect(connect).not.toHaveBeenCalled();
+      expect(capturedParams?.config?.systemInstruction).toBe('Proxy assistant');
+
+      capturedParams?.callbacks?.onopen?.();
+      expect(proxyAI.getLiveSessionStatus()).toMatchObject({
+        isActive: true,
+        hasSession: true,
+        isAvailable: true,
+      });
+
+      proxyAI.sendRealtimeInput({
+        audio: {data: 'QUFB', mimeType: 'audio/pcm;rate=16000'},
+      });
+      expect(sendRealtimeInput).toHaveBeenCalledWith({
+        audio: {data: 'QUFB', mimeType: 'audio/pcm;rate=16000'},
+      });
+
+      capturedParams?.callbacks?.onmessage({text: 'hi'} as never);
+      expect(messages).toEqual([{text: 'hi'}]);
+
+      proxyAI.dispose();
+      expect(close).toHaveBeenCalledOnce();
+      expect(proxyAI.getLiveSessionStatus()).toMatchObject({
+        isActive: false,
+        hasSession: false,
+      });
+    } finally {
+      proxyAI.dispose();
+    }
+  });
+
+  it('cancels a pending liveSessionProvider connection cleanly on stopLiveSession()', async () => {
+    let resolveSession!: (value: GeminiLiveSession) => void;
+    const close = vi.fn();
+    const proxyAI = new AI();
+    const options = new AIOptions();
+    options.enabled = options.gemini.enabled = true;
+    options.gemini.liveSessionProvider = () =>
+      new Promise<GeminiLiveSession>((resolve) => {
+        resolveSession = resolve;
+      });
+
+    try {
+      await proxyAI.init({aiOptions: options});
+      const started = proxyAI.startLiveSession();
+      const cancelled = expect(started).rejects.toMatchObject({
+        name: 'AbortError',
+      });
+      await Promise.resolve();
+      await proxyAI.stopLiveSession();
+      resolveSession({
+        sendRealtimeInput: vi.fn(),
+        sendToolResponse: vi.fn(),
+        close,
+      });
+      await cancelled;
+      expect(close).toHaveBeenCalledOnce();
+    } finally {
+      proxyAI.dispose();
+    }
+  });
+
+  it('runs interactionProvider and liveSessionProvider even when @google/genai cannot be imported', async () => {
+    vi.resetModules();
+    vi.doMock('@google/genai', () => {
+      throw new Error('Cannot find package @google/genai');
+    });
+    try {
+      const [{AI: IsolatedAI}, {AIOptions: IsolatedAIOptions}] =
+        await Promise.all([import('./AI'), import('./AIOptions')]);
+
+      const errorSpy = vi.mocked(console.error);
+      errorSpy.mockClear();
+
+      // 1. Both providers configured: no dynamic import attempted, both paths available.
+      const fullProxy = new IsolatedAI();
+      const fullOpts = new IsolatedAIOptions();
+      fullOpts.enabled = fullOpts.gemini.enabled = true;
+      fullOpts.gemini.interactionProvider = async () => ({
+        output_text: 'No browser SDK needed',
+      });
+      const liveClose = vi.fn();
+      fullOpts.gemini.liveSessionProvider = async () => ({
+        sendRealtimeInput: vi.fn(),
+        sendToolResponse: vi.fn(),
+        close: liveClose,
+      });
+
+      await fullProxy.init({aiOptions: fullOpts});
+      expect(errorSpy).not.toHaveBeenCalled();
+      expect(fullProxy.isAvailable()).toBe(true);
+      expect(fullProxy.isLiveAvailable()).toBe(true);
+      expect(await fullProxy.query({prompt: 'Ping'})).toEqual({
+        text: 'No browser SDK needed',
+      });
+      await fullProxy.startLiveSession();
+      fullProxy.dispose();
+      expect(liveClose).toHaveBeenCalledOnce();
+
+      // 2. Only interactionProvider configured: queries work, Live reports unavailable.
+      const queryOnly = new IsolatedAI();
+      const queryOpts = new IsolatedAIOptions();
+      queryOpts.enabled = queryOpts.gemini.enabled = true;
+      queryOpts.gemini.interactionProvider = async () => ({
+        output_text: 'Query only',
+      });
+      await queryOnly.init({aiOptions: queryOpts});
+      expect(errorSpy).not.toHaveBeenCalled();
+      expect(queryOnly.isAvailable()).toBe(true);
+      expect(queryOnly.isLiveAvailable()).toBe(false);
+      expect(await queryOnly.query({prompt: 'Hi'})).toEqual({
+        text: 'Query only',
+      });
+      await expect(queryOnly.startLiveSession()).rejects.toThrow(
+        'Live session is not available'
+      );
+      queryOnly.dispose();
+    } finally {
+      vi.doUnmock('@google/genai');
+      vi.resetModules();
+    }
   });
 });

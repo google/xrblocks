@@ -15,18 +15,60 @@ export type GeminiInteractionConfig = Omit<
   'model' | 'input' | 'stream' | 'store' | 'previous_interaction_id'
 >;
 
+/** Non-streaming Gemini Interactions request passed to an interaction provider. */
+export type GeminiInteractionRequest =
+  GoogleGenAITypes.Interactions.CreateModelInteractionParamsNonStreaming & {
+    stream?: false;
+  };
+
+/** Minimal structural result read by Gemini.query() and Gemini.generate(). */
+export interface GeminiInteractionResult {
+  output_text?: string | null;
+  steps?: GoogleGenAITypes.Interactions.Interaction['steps'];
+}
+
+/** Proxies non-Live Gemini Interactions requests (query / generate) via a server. */
+export type GeminiInteractionProvider = (
+  params: GeminiInteractionRequest
+) => Promise<GeminiInteractionResult>;
+
 /** Supplies a fresh Gemini ephemeral auth token for each Live session start. */
 export type GeminiTokenProvider = () => Promise<string>;
+
+/** Minimal session contract needed by Gemini Live and GeminiManager. */
+export type GeminiLiveSession = Pick<
+  GoogleGenAITypes.Session,
+  'sendRealtimeInput' | 'sendToolResponse' | 'close'
+>;
+
+/** Connects a Gemini Live session through a custom server-side bridge. */
+export type GeminiLiveSessionProvider = (
+  params: GoogleGenAITypes.LiveConnectParameters
+) => Promise<GeminiLiveSession>;
 
 export class GeminiOptions {
   apiKey = '';
   /**
+   * Optional async provider for non-Live Gemini Interactions requests
+   * (`xb.ai.query()`, `xb.ai.generate()`, `GeminiDetectorBackend`, and
+   * `Roomcraft`). Keeps the Gemini API key on a server you control and allows
+   * non-Live requests to run without loading `@google/genai` in the browser.
+   */
+  interactionProvider?: GeminiInteractionProvider;
+  /**
    * Optional async provider for Gemini Live ephemeral tokens. The returned
    * string should be the `name` from `authTokens.create()` (for example,
    * `auth_tokens/...`). It is called for every new Live session; it does not
-   * replace `apiKey` for queries or image generation.
+   * replace `apiKey` or `interactionProvider` for queries or image generation.
    */
   tokenProvider?: GeminiTokenProvider;
+  /**
+   * Optional async provider for connecting Gemini Live through a custom
+   * server-side bridge (for example, a backend WebSocket proxy). When set,
+   * `startLiveSession()` uses this provider instead of instantiating a browser
+   * `@google/genai` client, taking precedence over `tokenProvider` and `apiKey`.
+   */
+  liveSessionProvider?: GeminiLiveSessionProvider;
   urlParam = 'geminiKey';
   keyValid = false;
   enabled = false;

@@ -109,8 +109,18 @@ export class AI extends Script {
   ) {
     const resolvedKey = await this.resolveApiKeyWithSource(modelOptions);
     let apiKey = resolvedKey.key;
+    const isGeminiOptions = modelOptions instanceof GeminiOptions;
+    const hasInteractionProvider =
+      isGeminiOptions && !!modelOptions.interactionProvider;
+    const hasLiveSessionProvider =
+      isGeminiOptions && !!modelOptions.liveSessionProvider;
+    const hasGeminiLiveTokenProvider =
+      isGeminiOptions && !!modelOptions.tokenProvider;
+    const hasServerProvider = hasInteractionProvider || hasLiveSessionProvider;
     const keyBypassesPrompt =
-      resolvedKey.source === 'url' || resolvedKey.source === 'keys.json';
+      hasServerProvider ||
+      resolvedKey.source === 'url' ||
+      resolvedKey.source === 'keys.json';
     if (
       this.options.promptForApiKey &&
       !keyBypassesPrompt &&
@@ -119,11 +129,11 @@ export class AI extends Script {
       apiKey = await promptForApiKey(this.options.model, apiKey);
     }
     if (!apiKey || !this.isValidApiKey(apiKey)) {
-      const hasGeminiLiveTokenProvider =
-        modelOptions instanceof GeminiOptions && !!modelOptions.tokenProvider;
-      // Initialize the model anyway so runtime key flows (e.g. a key prompt
-      // or host-injected credentials) can still succeed later.
-      if (isRunningInGeminiCanvas()) {
+      // Initialize the model anyway so runtime key flows (e.g. a key prompt,
+      // server-side providers, or host-injected credentials) can still succeed.
+      if (hasServerProvider) {
+        // Server-side provider(s) configured; no browser API key is needed.
+      } else if (isRunningInGeminiCanvas()) {
         console.warn(
           `No explicit API key found for ${this.options.model}. ` +
             'Relying on Gemini Canvas host-injected credentials; if queries ' +
@@ -132,8 +142,8 @@ export class AI extends Script {
       } else if (hasGeminiLiveTokenProvider) {
         console.warn(
           'No API key found for Gemini queries or image generation. ' +
-            'Gemini Live will use tokenProvider; configure a key or server-side ' +
-            'proxy for non-Live requests.'
+            'Gemini Live will use tokenProvider; configure interactionProvider ' +
+            'or an API key for non-Live requests.'
         );
       } else {
         console.warn(
