@@ -19,6 +19,13 @@ function rendererBoundary(isWebGPURenderer: boolean) {
     setRenderTarget(value: THREE.RenderTarget | null) {
       target = value;
     },
+    getClearColor(out: THREE.Color) {
+      return out.set(0x000000);
+    },
+    getClearAlpha() {
+      return 0;
+    },
+    setClearColor() {},
     clear() {},
     clearDepth() {},
     render(object: THREE.Object3D, camera: THREE.Camera) {
@@ -135,5 +142,77 @@ describe.each([
       compositor.dispose();
     }
     expect(renderer.autoClearColor).toBe(true);
+  });
+});
+
+describe('WebGL render-target compositing', () => {
+  it('clears the main scene to the renderer clear colour, not the last scene background', async () => {
+    // three.js's WebGLRenderer leaves a scene's background colour as the GL
+    // clear colour after rendering it; setClearColor() resets it.
+    const rendererClear = {color: new THREE.Color(0x000000), alpha: 0};
+    let glClear = {color: rendererClear.color.getHex(), alpha: 0};
+    let target: THREE.RenderTarget | null = null;
+    const clears: {
+      target: THREE.RenderTarget | null;
+      color: number;
+      alpha: number;
+    }[] = [];
+    const renderer = {
+      isWebGPURenderer: false,
+      domElement: {width: 8, height: 6},
+      autoClear: true,
+      autoClearColor: true,
+      setRenderTarget(value: THREE.RenderTarget | null) {
+        target = value;
+      },
+      getClearColor(out: THREE.Color) {
+        return out.copy(rendererClear.color);
+      },
+      getClearAlpha() {
+        return rendererClear.alpha;
+      },
+      setClearColor(color: THREE.ColorRepresentation, alpha = 1) {
+        rendererClear.color.set(color);
+        rendererClear.alpha = alpha;
+        glClear = {color: rendererClear.color.getHex(), alpha};
+      },
+      clear() {
+        clears.push({target, ...glClear});
+      },
+      clearDepth() {},
+      render(object: THREE.Object3D) {
+        const background = (object as THREE.Scene).background;
+        if (background instanceof THREE.Color) {
+          glClear = {color: background.getHex(), alpha: 1};
+        }
+      },
+    };
+    const compositor = await createSimulatorCompositor(
+      {
+        renderer: renderer as never,
+        simulatorScene: new THREE.Scene(),
+        renderMainScene: () => {},
+        registry: new Registry(),
+        stencil: false,
+        blendingMode: 'normal',
+      },
+      true
+    );
+    try {
+      // An app renders its own scene with a background into a texture.
+      const appScene = new THREE.Scene();
+      appScene.background = new THREE.Color(0x3366aa);
+      renderer.render(appScene);
+      const camera = new THREE.PerspectiveCamera();
+      compositor.renderFrame(camera, camera);
+      const mainClear = clears.find((clear) => clear.target !== null);
+      expect(mainClear).toEqual({
+        target: expect.anything(),
+        color: 0x000000,
+        alpha: 0,
+      });
+    } finally {
+      compositor.dispose();
+    }
   });
 });
