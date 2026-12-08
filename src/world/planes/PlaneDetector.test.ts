@@ -2,13 +2,15 @@ import * as THREE from 'three';
 import {describe, expect, it} from 'vitest';
 
 import {RendererHolder} from '../../core/RendererTypes';
+import {HitRegistry} from '../../interaction/HitRegistry';
 import {WorldOptions} from '../WorldOptions';
 import {PlaneDetector} from './PlaneDetector';
 import type {SimulatorPlane} from './SimulatorPlane';
 
-function createDetector(): PlaneDetector {
+function createDetector(showDebugVisualizations = false): PlaneDetector {
   const detector = new PlaneDetector();
   const options = new WorldOptions().enablePlaneDetection();
+  options.planes.showDebugVisualizations = showDebugVisualizations;
   detector.init({
     options,
     rendererHolder: new RendererHolder({
@@ -169,6 +171,112 @@ describe('PlaneDetector raycasting and surface orientation', () => {
       const rebuiltHits = missRay.intersectObject(floor, false);
       expect(rebuiltHits).toHaveLength(1);
       expect(rebuiltHits[0].face?.normal.y).toBeCloseTo(1, 4);
+    } finally {
+      detector.dispose();
+    }
+  });
+
+  it('excludes non-debug planes from HitRegistry rays so they do not block virtual content', () => {
+    const scene = new THREE.Scene();
+    const detector = createDetector(false);
+    const virtualTarget = new THREE.Mesh(
+      new THREE.PlaneGeometry(2, 2),
+      new THREE.MeshBasicMaterial()
+    );
+    virtualTarget.position.set(0, 1.5, -2.5);
+    scene.add(detector, virtualTarget);
+
+    try {
+      const wallPosition = new THREE.Vector3(0, 1.5, -2);
+      const wallQuaternion = new THREE.Quaternion().setFromAxisAngle(
+        new THREE.Vector3(1, 0, 0),
+        Math.PI / 2
+      );
+      const xrPlane = {
+        planeSpace: {} as XRSpace,
+        orientation: 'vertical',
+        semanticLabel: 'wall',
+        lastChangedTime: 100,
+        polygon: [
+          {x: -1, y: 0, z: -1, w: 1},
+          {x: 1, y: 0, z: -1, w: 1},
+          {x: 1, y: 0, z: 1, w: 1},
+          {x: -1, y: 0, z: 1, w: 1},
+        ],
+      } as unknown as XRPlane;
+
+      detector.update(
+        0,
+        createWallFrame(xrPlane, wallPosition, wallQuaternion)
+      );
+      scene.updateMatrixWorld(true);
+
+      const registry = new HitRegistry();
+      const ray = new THREE.Ray(
+        new THREE.Vector3(0.25, 1.5, 0),
+        new THREE.Vector3(0, 0, -1)
+      );
+      const hits: THREE.Intersection[] = [];
+
+      registry.raycast(scene, ray, hits);
+      expect(hits).toHaveLength(1);
+      expect(hits[0].object).toBe(virtualTarget);
+
+      // Opting in via xb.pointerEvents = 'auto' allows HitRegistry to hit planes.
+      detector.xb = {pointerEvents: 'auto'};
+      registry.raycast(scene, ray, hits);
+      expect(hits).toHaveLength(2);
+      expect(hits[0].object).toBe(detector.get('wall')[0]);
+      expect(hits[1].object).toBe(virtualTarget);
+    } finally {
+      virtualTarget.geometry.dispose();
+      (virtualTarget.material as THREE.Material).dispose();
+      detector.dispose();
+    }
+  });
+
+  it('keeps debug-visualized planes hittable in HitRegistry', () => {
+    const scene = new THREE.Scene();
+    const detector = createDetector(true);
+    scene.add(detector);
+
+    try {
+      const wallPosition = new THREE.Vector3(0, 1.5, -2);
+      const wallQuaternion = new THREE.Quaternion().setFromAxisAngle(
+        new THREE.Vector3(1, 0, 0),
+        Math.PI / 2
+      );
+      const xrPlane = {
+        planeSpace: {} as XRSpace,
+        orientation: 'vertical',
+        semanticLabel: 'wall',
+        lastChangedTime: 100,
+        polygon: [
+          {x: -1, y: 0, z: -1, w: 1},
+          {x: 1, y: 0, z: -1, w: 1},
+          {x: 1, y: 0, z: 1, w: 1},
+          {x: -1, y: 0, z: 1, w: 1},
+        ],
+      } as unknown as XRPlane;
+
+      detector.update(
+        0,
+        createWallFrame(xrPlane, wallPosition, wallQuaternion)
+      );
+      scene.updateMatrixWorld(true);
+
+      const registry = new HitRegistry();
+      const hits: THREE.Intersection[] = [];
+      registry.raycast(
+        scene,
+        new THREE.Ray(
+          new THREE.Vector3(0.25, 1.5, 0),
+          new THREE.Vector3(0, 0, -1)
+        ),
+        hits
+      );
+      expect(hits).toHaveLength(1);
+      expect(hits[0].object).toBe(detector.get('wall')[0]);
     } finally {
       detector.dispose();
     }

@@ -42,6 +42,11 @@ export class PlaneDetector extends Script {
 
   private usingSimulatorPlanes = false;
 
+  constructor() {
+    super();
+    this.xb = {pointerEvents: 'none'};
+  }
+
   /**
    * Initializes the PlaneDetector.
    */
@@ -54,6 +59,7 @@ export class PlaneDetector extends Script {
   }) {
     this.renderer = rendererHolder.renderer;
     if (options.planes.showDebugVisualizations) {
+      this.xb = {...this.xb, pointerEvents: 'auto'};
       this._debugMaterial = new THREE.MeshBasicMaterial({
         color: 0xffff00,
         wireframe: true,
