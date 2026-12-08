@@ -59,15 +59,27 @@ export function deepMerge<T extends object, U extends object>(
       ) {
         // If both values are objects, recurse
         deepMerge(val1, val2);
-      } else if (val2 && typeof val2 === 'object') {
+      } else if (isPlainObjectOrArray(val2)) {
         // Clone val2 if val1 is not an object
         const clone = Array.isArray(val2) ? [] : {};
         deepMerge(clone, val2);
         merged[key] = clone;
       } else {
-        // Otherwise, overwrite
+        // Otherwise, overwrite. Other objects, such as a canvas element, are
+        // kept by reference because a copy would lose their prototype.
         merged[key] = val2;
       }
     }
   }
+}
+
+function isPlainObjectOrArray(value: unknown): value is object {
+  if (Array.isArray(value)) {
+    return true;
+  }
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
