@@ -14,6 +14,12 @@ it('enables dependent camera features without losing explicit camera settings', 
   expect(options.deviceCamera.videoConstraints?.facingMode).toBe('user');
 });
 
+it('keeps the canvas element passed to the constructor', () => {
+  const canvas = document.createElement('canvas');
+  const options = new Options({canvas});
+  expect(options.canvas).toBe(canvas);
+});
+
 it('enables splats with WebGPU defaults without losing explicit renderer or antialias settings', () => {
   const defaults = new Options().enableSplats();
   expect(defaults.splats.enabled).toBe(true);
