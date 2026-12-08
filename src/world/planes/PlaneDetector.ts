@@ -9,6 +9,10 @@ import {disposeMaterial} from '../../utils/ThreeDisposal';
 import {WorldOptions} from '../WorldOptions';
 
 import {DetectedPlane} from './DetectedPlane';
+import {
+  createPlaneGeometryFromVector2,
+  createPlaneGeometryFromXZ,
+} from './PlaneGeometry';
 import {SimulatorPlane} from './SimulatorPlane';
 
 /**
@@ -38,6 +42,11 @@ export class PlaneDetector extends Script {
 
   private usingSimulatorPlanes = false;
 
+  constructor() {
+    super();
+    this.xb = {pointerEvents: 'none'};
+  }
+
   /**
    * Initializes the PlaneDetector.
    */
@@ -50,6 +59,7 @@ export class PlaneDetector extends Script {
   }) {
     this.renderer = rendererHolder.renderer;
     if (options.planes.showDebugVisualizations) {
+      this.xb = {...this.xb, pointerEvents: 'auto'};
       this._debugMaterial = new THREE.MeshBasicMaterial({
         color: 0xffff00,
         wireframe: true,
@@ -105,7 +115,8 @@ export class PlaneDetector extends Script {
    */
   private _addPlaneMesh(frame: XRFrame, xrPlane: XRPlane) {
     const material =
-      this._debugMaterial || new THREE.MeshBasicMaterial({visible: false});
+      this._debugMaterial ||
+      new THREE.MeshBasicMaterial({visible: false, side: THREE.DoubleSide});
     const planeMesh = new DetectedPlane(xrPlane, material);
     this._lastChangedTimes.set(planeMesh, xrPlane.lastChangedTime);
 
@@ -122,11 +133,7 @@ export class PlaneDetector extends Script {
    * @param xrPlane - The updated plane data.
    */
   private _updatePlaneMesh(planeMesh: DetectedPlane, xrPlane: XRPlane) {
-    // Recreate geometry from the new polygon.
-    const newVertices = xrPlane.polygon.map((p) => new THREE.Vector2(p.x, p.z));
-    const newShape = new THREE.Shape(newVertices);
-    const newGeometry = new THREE.ShapeGeometry(newShape);
-    newGeometry.rotateX(Math.PI / 2);
+    const newGeometry = createPlaneGeometryFromXZ(xrPlane.polygon);
 
     planeMesh.geometry.dispose();
     planeMesh.geometry = newGeometry;
@@ -204,7 +211,8 @@ export class PlaneDetector extends Script {
 
   private _addSimulatorPlaneMesh(plane: SimulatorPlane) {
     const material =
-      this._debugMaterial || new THREE.MeshBasicMaterial({visible: false});
+      this._debugMaterial ||
+      new THREE.MeshBasicMaterial({visible: false, side: THREE.DoubleSide});
     const planeMesh = new DetectedPlane(null, material, plane);
     if (plane.lastChangedTime !== undefined) {
       this._lastChangedTimes.set(planeMesh, plane.lastChangedTime);
@@ -231,9 +239,7 @@ export class PlaneDetector extends Script {
       plane.lastChangedTime !== prevChangedTime;
 
     if (shouldRebuildGeometry) {
-      const newShape = new THREE.Shape(plane.polygon);
-      const newGeometry = new THREE.ShapeGeometry(newShape);
-      newGeometry.rotateX(Math.PI / 2);
+      const newGeometry = createPlaneGeometryFromVector2(plane.polygon);
       planeMesh.geometry.dispose();
       planeMesh.geometry = newGeometry;
       if (plane.lastChangedTime !== undefined) {
