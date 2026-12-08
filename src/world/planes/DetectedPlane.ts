@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import {
+  createPlaneGeometryFromVector2,
+  createPlaneGeometryFromXZ,
+} from './PlaneGeometry';
 import {SimulatorPlane} from './SimulatorPlane';
 
 /**
@@ -29,27 +33,9 @@ export class DetectedPlane extends THREE.Mesh {
   ) {
     let geometry;
     if (xrPlane) {
-      // Create geometry from the plane's polygon points.
-      const planePolygon = xrPlane.polygon;
-      const vertices = [];
-      for (const point of planePolygon) {
-        vertices.push(new THREE.Vector2(point.x, point.z));
-      }
-      const shape = new THREE.Shape(vertices);
-      geometry = new THREE.ShapeGeometry(shape);
-
-      // ShapeGeometry creates a mesh in the XY plane by default.
-      // We must rotate it to lie flat in the XZ plane to correctly represent
-      // horizontal surfaces before applying the world pose provided by the API.
-      geometry.rotateX(Math.PI / 2);
+      geometry = createPlaneGeometryFromXZ(xrPlane.polygon);
     } else if (simulatorPlane) {
-      const shape = new THREE.Shape(simulatorPlane.polygon);
-      geometry = new THREE.ShapeGeometry(shape);
-
-      // ShapeGeometry creates a mesh in the XY plane by default.
-      // We must rotate it to lie flat in the XZ plane to correctly represent
-      // horizontal surfaces before applying the world pose provided by the API.
-      geometry.rotateX(Math.PI / 2);
+      geometry = createPlaneGeometryFromVector2(simulatorPlane.polygon);
     }
     super(geometry, material);
     if (xrPlane) {
