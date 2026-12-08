@@ -8240,6 +8240,7 @@ export declare class PlaneDetector extends Script {
   private _xrRefSpace?;
   private renderer;
   private usingSimulatorPlanes;
+  constructor();
   /**
    * Initializes the PlaneDetector.
    */

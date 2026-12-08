@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid 70163ff
-* @builddate 2026-12-08T20:07:50.956Z
+* @commitid 04b2314
+* @builddate 2026-12-08T20:48:52.530Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -17023,6 +17023,29 @@ var ObjectDetector = class extends Script {
 	}
 };
 //#endregion
+//#region src/world/planes/PlaneGeometry.ts
+/**
+* Builds an XZ-plane ShapeGeometry whose front-face normal points along +Y,
+* matching WebXR `XRPlane.planeSpace` and `SimulatorPlane` conventions while
+* preserving local `(x, 0, z)` polygon coordinates.
+*/
+function createPlaneGeometryFromXZ(polygon) {
+	const shape = new THREE.Shape(polygon.map((point) => new THREE.Vector2(point.x, -point.z)));
+	const geometry = new THREE.ShapeGeometry(shape);
+	geometry.rotateX(-Math.PI / 2);
+	return geometry;
+}
+/**
+* Builds an XZ-plane ShapeGeometry from 2D `(x, z)` simulator polygon points
+* with a `+Y` front-face normal.
+*/
+function createPlaneGeometryFromVector2(polygon) {
+	const shape = new THREE.Shape(polygon.map((point) => new THREE.Vector2(point.x, -point.y)));
+	const geometry = new THREE.ShapeGeometry(shape);
+	geometry.rotateX(-Math.PI / 2);
+	return geometry;
+}
+//#endregion
 //#region src/world/planes/DetectedPlane.ts
 /**
 * Represents a single detected plane in the XR environment. It's a THREE.Mesh
@@ -17036,18 +17059,8 @@ var DetectedPlane = class extends THREE.Mesh {
 	*/
 	constructor(xrPlane, material, simulatorPlane) {
 		let geometry;
-		if (xrPlane) {
-			const planePolygon = xrPlane.polygon;
-			const vertices = [];
-			for (const point of planePolygon) vertices.push(new THREE.Vector2(point.x, point.z));
-			const shape = new THREE.Shape(vertices);
-			geometry = new THREE.ShapeGeometry(shape);
-			geometry.rotateX(Math.PI / 2);
-		} else if (simulatorPlane) {
-			const shape = new THREE.Shape(simulatorPlane.polygon);
-			geometry = new THREE.ShapeGeometry(shape);
-			geometry.rotateX(Math.PI / 2);
-		}
+		if (xrPlane) geometry = createPlaneGeometryFromXZ(xrPlane.polygon);
+		else if (simulatorPlane) geometry = createPlaneGeometryFromVector2(simulatorPlane.polygon);
 		super(geometry, material);
 		this.xrPlane = xrPlane;
 		this.simulatorPlane = simulatorPlane;
@@ -17069,28 +17082,35 @@ var DetectedPlane = class extends THREE.Mesh {
 * API. It creates, updates, and removes `Plane` mesh objects in the scene.
 */
 var PlaneDetector = class extends Script {
-	constructor(..._args) {
-		super(..._args);
-		this._detectedPlanes = /* @__PURE__ */ new Map();
-		this._lastChangedTimes = /* @__PURE__ */ new WeakMap();
-		this.usingSimulatorPlanes = false;
-	}
 	static {
 		this.dependencies = {
 			options: WorldOptions,
 			rendererHolder: RendererHolder
 		};
 	}
+	constructor() {
+		super();
+		this._detectedPlanes = /* @__PURE__ */ new Map();
+		this._lastChangedTimes = /* @__PURE__ */ new WeakMap();
+		this.usingSimulatorPlanes = false;
+		this.xb = { pointerEvents: "none" };
+	}
 	/**
 	* Initializes the PlaneDetector.
 	*/
 	init({ options, rendererHolder }) {
 		this.renderer = rendererHolder.renderer;
-		if (options.planes.showDebugVisualizations) this._debugMaterial = new THREE.MeshBasicMaterial({
-			color: 16776960,
-			wireframe: true,
-			side: THREE.DoubleSide
-		});
+		if (options.planes.showDebugVisualizations) {
+			this.xb = {
+				...this.xb,
+				pointerEvents: "auto"
+			};
+			this._debugMaterial = new THREE.MeshBasicMaterial({
+				color: 16776960,
+				wireframe: true,
+				side: THREE.DoubleSide
+			});
+		}
 	}
 	/**
 	* Processes the XRFrame to update plane information.
@@ -17117,7 +17137,10 @@ var PlaneDetector = class extends Script {
 	* @param xrPlane - The new WebXR plane object.
 	*/
 	_addPlaneMesh(frame, xrPlane) {
-		const planeMesh = new DetectedPlane(xrPlane, this._debugMaterial || new THREE.MeshBasicMaterial({ visible: false }));
+		const planeMesh = new DetectedPlane(xrPlane, this._debugMaterial || new THREE.MeshBasicMaterial({
+			visible: false,
+			side: THREE.DoubleSide
+		}));
 		this._lastChangedTimes.set(planeMesh, xrPlane.lastChangedTime);
 		this._updatePlanePose(frame, planeMesh, xrPlane);
 		this._detectedPlanes.set(xrPlane, planeMesh);
@@ -17130,10 +17153,7 @@ var PlaneDetector = class extends Script {
 	* @param xrPlane - The updated plane data.
 	*/
 	_updatePlaneMesh(planeMesh, xrPlane) {
-		const newVertices = xrPlane.polygon.map((p) => new THREE.Vector2(p.x, p.z));
-		const newShape = new THREE.Shape(newVertices);
-		const newGeometry = new THREE.ShapeGeometry(newShape);
-		newGeometry.rotateX(Math.PI / 2);
+		const newGeometry = createPlaneGeometryFromXZ(xrPlane.polygon);
 		planeMesh.geometry.dispose();
 		planeMesh.geometry = newGeometry;
 		this._lastChangedTimes.set(planeMesh, xrPlane.lastChangedTime);
@@ -17192,7 +17212,10 @@ var PlaneDetector = class extends Script {
 		if (this._debugMaterial) this.visible = visible;
 	}
 	_addSimulatorPlaneMesh(plane) {
-		const planeMesh = new DetectedPlane(null, this._debugMaterial || new THREE.MeshBasicMaterial({ visible: false }), plane);
+		const planeMesh = new DetectedPlane(null, this._debugMaterial || new THREE.MeshBasicMaterial({
+			visible: false,
+			side: THREE.DoubleSide
+		}), plane);
 		if (plane.lastChangedTime !== void 0) this._lastChangedTimes.set(planeMesh, plane.lastChangedTime);
 		this._detectedPlanes.set(plane, planeMesh);
 		this.add(planeMesh);
@@ -17206,9 +17229,7 @@ var PlaneDetector = class extends Script {
 		planeMesh.quaternion.copy(plane.quaternion);
 		const prevChangedTime = this._lastChangedTimes.get(planeMesh);
 		if (plane.lastChangedTime === void 0 || prevChangedTime === void 0 || plane.lastChangedTime !== prevChangedTime) {
-			const newShape = new THREE.Shape(plane.polygon);
-			const newGeometry = new THREE.ShapeGeometry(newShape);
-			newGeometry.rotateX(Math.PI / 2);
+			const newGeometry = createPlaneGeometryFromVector2(plane.polygon);
 			planeMesh.geometry.dispose();
 			planeMesh.geometry = newGeometry;
 			if (plane.lastChangedTime !== void 0) this._lastChangedTimes.set(planeMesh, plane.lastChangedTime);
