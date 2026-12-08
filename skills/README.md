@@ -16,6 +16,7 @@ platform-specific manifest or discovery mechanism.
 | [`xb-add-interactions`](xb-add-interactions/SKILL.md)   | Turn user intent into current events, feedback, and manipulation |
 | [`xb-physics`](xb-physics/SKILL.md)                     | Add engine-managed Rapier3D physics, collisions, and throwing    |
 | [`xb-add-world-sensing`](xb-add-world-sensing/SKILL.md) | Connect physical-world evidence to observable app state          |
+| [`xb-anchors`](xb-anchors/SKILL.md)                     | Pin content to real places with WebXR anchors and persistence    |
 | [`xb-add-ai`](xb-add-ai/SKILL.md)                       | Connect one AI input and provider path to an observable result   |
 | [`xb-debug-app`](xb-debug-app/SKILL.md)                 | Trace one broken behavior from red evidence to a proved repair   |
 | [`xb-contribute-sdk`](xb-contribute-sdk/SKILL.md)       | Complete one SDK change across every affected repository seam    |

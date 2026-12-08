@@ -107,12 +107,14 @@ continuous placement.
 
 ## Task workflows
 
-The repository provides six portable consumer workflows:
+The repository provides these portable consumer workflows:
 
 - `xb-build-app`
 - `xb-add-spatial-ui`
 - `xb-add-interactions`
+- `xb-physics`
 - `xb-add-world-sensing`
+- `xb-anchors`
 - `xb-add-ai`
 - `xb-debug-app`
 
