@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid cd94055
-* @builddate 2026-12-07T17:50:12.581Z
+* @commitid 70163ff
+* @builddate 2026-12-08T20:07:50.956Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -74,12 +74,18 @@ function deepMerge(obj1, obj2) {
 		const val1 = merged[key];
 		const val2 = obj2[key];
 		if (val1 && typeof val1 === "object" && val2 && typeof val2 === "object") deepMerge(val1, val2);
-		else if (val2 && typeof val2 === "object") {
+		else if (isPlainObjectOrArray(val2)) {
 			const clone = Array.isArray(val2) ? [] : {};
 			deepMerge(clone, val2);
 			merged[key] = clone;
 		} else merged[key] = val2;
 	}
+}
+function isPlainObjectOrArray(value) {
+	if (Array.isArray(value)) return true;
+	if (!value || typeof value !== "object") return false;
+	const prototype = Object.getPrototypeOf(value);
+	return prototype === Object.prototype || prototype === null;
 }
 //#endregion
 //#region src/input/components/HandJointNames.ts
