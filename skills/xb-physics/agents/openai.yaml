@@ -1,0 +1,6 @@
+interface:
+  display_name: 'Add XR Blocks Physics'
+  short_description: 'Add engine-managed Rapier3D physics and throwing'
+  default_prompt: 'Use $xb-physics to add Rapier3D physics and throwing using the engine-managed XR Blocks blended world.'
+policy:
+  allow_implicit_invocation: true

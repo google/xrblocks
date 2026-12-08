@@ -14,6 +14,7 @@ platform-specific manifest or discovery mechanism.
 | [`xb-build-app`](xb-build-app/SKILL.md)                 | Deliver one complete, testable XR Blocks experience slice        |
 | [`xb-add-spatial-ui`](xb-add-spatial-ui/SKILL.md)       | Build a usable interface with the current built-in UI            |
 | [`xb-add-interactions`](xb-add-interactions/SKILL.md)   | Turn user intent into current events, feedback, and manipulation |
+| [`xb-physics`](xb-physics/SKILL.md)                     | Add engine-managed Rapier3D physics, collisions, and throwing    |
 | [`xb-add-world-sensing`](xb-add-world-sensing/SKILL.md) | Connect physical-world evidence to observable app state          |
 | [`xb-add-ai`](xb-add-ai/SKILL.md)                       | Connect one AI input and provider path to an observable result   |
 | [`xb-debug-app`](xb-debug-app/SKILL.md)                 | Trace one broken behavior from red evidence to a proved repair   |
