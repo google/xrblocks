@@ -49,8 +49,10 @@ options.physics.RAPIER = RAPIER;
 
 There is no `enablePhysics()`. Create bodies and colliders in
 `initPhysics(physics)`, keep the rigid body authoritative, and synchronize the
-visual object during `physicsStep()`. Read the
-[Physics manual](../../../docs/docs/manual/Physics.md) and start from
+visual object during `physicsStep()`. Use
+[`../../xb-physics/SKILL.md`](../../xb-physics/SKILL.md) for full Rapier3D
+stepping, throwing, and simulator-mode launch guidance, read the
+[Physics manual](../../../docs/docs/manual/Physics.md), and start from
 [`../../../templates/10_environment_physics/`](../../../templates/10_environment_physics/).
 
 Include collision layers, release velocity, sleeping, reset behavior, and
