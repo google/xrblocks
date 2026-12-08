@@ -5,10 +5,10 @@ device, or on both.
 
 ## Shared startup
 
-Use `new xb.Options()` to keep `formFactor: 'auto'`. Load
-`xrblocks/addons/simulator/SimulatorAddons.js` when the app needs the simulator
-settings, instructions, or hand-pose panels. Use `?formFactor=desktop` for an
-exact simulator handoff URL.
+Use `new xb.Options()` to keep `formFactor: 'auto'`. The simulator settings,
+instructions, and hand-pose panels register automatically when Lit is available;
+no simulator add-on import is required. Use `?formFactor=desktop` for an exact
+simulator handoff URL.
 
 Use `onSimulatorStarted()` and `onXRSessionStarted()` only for surface-specific
 transitions. Put shared scene construction and state ownership in `init()` or a
