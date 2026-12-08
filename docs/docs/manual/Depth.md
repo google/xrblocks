@@ -26,8 +26,8 @@ depth before initialization because it affects requested WebXR session
 features. A device can reject or omit required depth support; represent that as
 an explicit unsupported or startup-failure state.
 
-Each object by access request to enable depth by calling `core.depth.resumeDepth(this)` and request to stop depth with `core.depth.pauseDepth(this)`.
-When supported by the browser, `Depth` will automatically pause depth sensing when no objects are using depth.
+Internally, each object requests depth access by calling `core.depth.resumeDepth(this)` and releases depth access with `core.depth.pauseDepth(this)`.
+When supported by the browser, `Depth` automatically pauses depth sensing when no objects are using depth.
 
 Application scripts do not call internal pause/resume ownership methods. XR
 Blocks owns sensor acquisition and mesh updates.
