@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid 05e1cd7
-* @builddate 2026-12-08T21:08:22.816Z
+* @commitid d553a59
+* @builddate 2026-12-09T20:20:36.815Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -776,6 +776,8 @@ var SimulatorControls = class {
 		this.pointerDown = false;
 		this.downKeys = /* @__PURE__ */ new Set();
 		this.simulatorMode = "User";
+		this.previousTouchAction = "";
+		this.claimsTouch = false;
 		this.connected = false;
 		this.initialized = false;
 		this.#enabled = true;
@@ -893,6 +895,7 @@ var SimulatorControls = class {
 		window.addEventListener("blur", this.onBlur);
 		document.addEventListener("visibilitychange", this.onBlur);
 		this.connected = true;
+		this.syncTouchAction();
 	}
 	disconnect() {
 		if (!this.connected) return;
@@ -914,6 +917,7 @@ var SimulatorControls = class {
 		window.removeEventListener("blur", this.onBlur);
 		document.removeEventListener("visibilitychange", this.onBlur);
 		this.connected = false;
+		this.syncTouchAction();
 		this.onBlur();
 	}
 	update() {
@@ -952,6 +956,21 @@ var SimulatorControls = class {
 			this.downKeys.clear();
 			this.cancelPointerInteraction();
 		}
+		this.syncTouchAction();
+	}
+	/**
+	* Claims touch on the canvas while the controls handle input. Otherwise the
+	* browser turns touch drags into panning and cancels them.
+	*/
+	syncTouchAction() {
+		const domElement = this.renderer?.domElement;
+		const claim = this.connected && this.#enabled;
+		if (!domElement || claim === this.claimsTouch) return;
+		if (claim) {
+			this.previousTouchAction = domElement.style.touchAction;
+			domElement.style.touchAction = "none";
+		} else domElement.style.touchAction = this.previousTouchAction;
+		this.claimsTouch = claim;
 	}
 	cancelPointerInteraction() {
 		if (!this.pointerDown && this.activePointerId === void 0) return;

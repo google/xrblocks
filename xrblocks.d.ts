@@ -7605,6 +7605,9 @@ declare class SimulatorControls {
   renderer?: WebGLOrWebGPURenderer;
   private simulatorOptions?;
   private activePointerId?;
+  /** The canvas's own touch-action, restored when touch is handed back. */
+  private previousTouchAction;
+  private claimsTouch;
   private connected;
   private initialized;
   get enabled(): boolean;
@@ -7645,6 +7648,11 @@ declare class SimulatorControls {
   private onSetSimulatorMode;
   dispose(): void;
   setEnabled(value: boolean): void;
+  /**
+   * Claims touch on the canvas while the controls handle input. Otherwise the
+   * browser turns touch drags into panning and cancels them.
+   */
+  private syncTouchAction;
   private cancelPointerInteraction;
   private endPointerInteraction;
   private capturePointer;
