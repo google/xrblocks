@@ -54,6 +54,9 @@ export class SimulatorControls {
   renderer?: WebGLOrWebGPURenderer;
   private simulatorOptions?: SimulatorOptions;
   private activePointerId?: number;
+  /** The canvas's own touch-action, restored when touch is handed back. */
+  private previousTouchAction = '';
+  private claimsTouch = false;
   private connected = false;
   private initialized = false;
   #enabled = true;
@@ -194,6 +197,7 @@ export class SimulatorControls {
     window.addEventListener('blur', this.onBlur);
     document.addEventListener('visibilitychange', this.onBlur);
     this.connected = true;
+    this.syncTouchAction();
   }
 
   disconnect() {
@@ -219,6 +223,7 @@ export class SimulatorControls {
     window.removeEventListener('blur', this.onBlur);
     document.removeEventListener('visibilitychange', this.onBlur);
     this.connected = false;
+    this.syncTouchAction();
     this.onBlur();
   }
 
@@ -374,6 +379,24 @@ export class SimulatorControls {
       this.downKeys.clear();
       this.cancelPointerInteraction();
     }
+    this.syncTouchAction();
+  }
+
+  /**
+   * Claims touch on the canvas while the controls handle input. Otherwise the
+   * browser turns touch drags into panning and cancels them.
+   */
+  private syncTouchAction() {
+    const domElement = this.renderer?.domElement;
+    const claim = this.connected && this.#enabled;
+    if (!domElement || claim === this.claimsTouch) return;
+    if (claim) {
+      this.previousTouchAction = domElement.style.touchAction;
+      domElement.style.touchAction = 'none';
+    } else {
+      domElement.style.touchAction = this.previousTouchAction;
+    }
+    this.claimsTouch = claim;
   }
 
   private cancelPointerInteraction() {
