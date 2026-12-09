@@ -158,21 +158,22 @@ class ContextBugtestScene extends xb.Script {
       createDraggableCube({
         name: 'Amber Cube',
         color: 0xffb000,
-        position: new THREE.Vector3(-0.48, xb.user.height - 0.42, -1.15),
+        position: new THREE.Vector3(-0.48, -0.42, -1.15),
       }),
       createDraggableSphere({
         name: 'Cyan Sphere',
         color: 0x42d9ff,
-        position: new THREE.Vector3(0, xb.user.height - 0.36, -1.25),
+        position: new THREE.Vector3(0, -0.36, -1.25),
       }),
       createDraggableTorus({
         name: 'Rose Knot',
         color: 0xff4f8b,
-        position: new THREE.Vector3(0.48, xb.user.height - 0.4, -1.15),
+        position: new THREE.Vector3(0.48, -0.4, -1.15),
       }),
     ];
 
     for (const object of objects) {
+      object.add(new xb.PlaceInFront());
       this.add(object);
     }
 
@@ -221,7 +222,8 @@ class ContextBugtestScene extends xb.Script {
       ],
     });
     card.name = 'XRBlocks Debug Card';
-    card.position.set(0, xb.user.height + 0.05, -1.32);
+    card.position.set(0, 0.05, -1.32);
+    card.add(new xb.PlaceInFront());
     this.add(card);
 
     return card;

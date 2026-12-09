@@ -77,7 +77,8 @@ class SpatialForms extends xb.Script {
       style,
       children,
     });
-    this.panel.position.set(0, 1.4, -PANEL_DISTANCE_METERS);
+    this.panel.position.set(0, -0.05, -PANEL_DISTANCE_METERS);
+    this.panel.add(new xb.PlaceInFront());
     this.add(this.panel);
     for (let i = 1; i <= INITIAL_HISTORY_ENTRIES; i++) {
       this.append(

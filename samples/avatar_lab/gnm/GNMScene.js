@@ -12,8 +12,8 @@ import {SAMPLE_IMAGE} from './GNMFaceFitter.js';
  * component pulse, idle sway, turntable).
  */
 
-const WORLD_HEAD_Y = 1.35; // where to place the head center in world space
-const WORLD_HEAD_Z = -0.62;
+const HEAD_Y_OFFSET = -0.15; // eye-relative vertical offset for the head center
+const HEAD_Z_OFFSET = -0.62;
 
 // Per-vertex material palette (indexed by material_id from the exporter:
 // skin, teeth, gums, tongue, scleras, irises, pupils).
@@ -83,10 +83,16 @@ export class GNMScene extends xb.Script {
     this.faceTracking = false;
     this._preTrackingState = null;
     this._lastTrackedNotify = 0;
+
+    this.stage = null;
   }
 
   init() {
     const model = this.model;
+
+    this.stage = new THREE.Group();
+    this.stage.add(new xb.PlaceInFront());
+    this.add(this.stage);
 
     // The head + overlays live under `anchor`, which is presented by the
     // current ModelViewer API after the first geometry update.
@@ -98,7 +104,7 @@ export class GNMScene extends xb.Script {
       origin: 'center',
       platformMargin: new THREE.Vector2(0.12, 0.12),
     });
-    this.add(this.modelViewer);
+    this.stage.add(this.modelViewer);
 
     // GNM geometry. With UVs the mesh carries a few hundred extra vertices,
     // split off at the texture seams; without them it is the model 1:1.
@@ -235,16 +241,16 @@ export class GNMScene extends xb.Script {
     this.anchor.add(this.skeletonGroup);
 
     const key = new THREE.DirectionalLight(0xfff1e0, 2.6);
-    key.position.set(0.7, 2.3, 0.9);
+    key.position.set(0.7, 0.8, 0.9);
     const fill = new THREE.DirectionalLight(0xbdd2ff, 1.0);
-    fill.position.set(-1.1, 1.4, 0.4);
+    fill.position.set(-1.1, -0.1, 0.4);
     const rim = new THREE.DirectionalLight(0xffffff, 1.6);
-    rim.position.set(-0.2, 1.9, -1.4);
+    rim.position.set(-0.2, 0.4, -1.4);
     const hemisphere = new THREE.HemisphereLight(0x93a4c0, 0x40382f, 0.9);
     for (const light of [key, fill, rim]) {
-      light.target.position.set(0, WORLD_HEAD_Y, WORLD_HEAD_Z);
-      this.add(light.target);
-      this.add(light);
+      light.target.position.set(0, HEAD_Y_OFFSET, HEAD_Z_OFFSET);
+      this.stage.add(light.target);
+      this.stage.add(light);
     }
     this.add(hemisphere);
 
@@ -262,13 +268,13 @@ export class GNMScene extends xb.Script {
 
   /**
    * Presents the generated head through ModelViewer, then places its centered
-   * origin at the intended world position. ModelViewer creates its current
+   * origin at the intended stage-local offset. ModelViewer creates its current
    * rotation and translation surfaces from the computed content bounds.
    */
   _setupModelViewer() {
     const viewer = this.modelViewer;
     viewer.setContent(this.anchor);
-    viewer.position.set(0, WORLD_HEAD_Y, WORLD_HEAD_Z);
+    viewer.position.set(0, HEAD_Y_OFFSET, HEAD_Z_OFFSET);
     this._modelViewerHomeY = viewer.position.y;
   }
 

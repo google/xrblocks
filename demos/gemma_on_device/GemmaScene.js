@@ -171,7 +171,8 @@ export class GemmaScene extends xb.Script {
       ),
     ];
     this.objects.forEach((object, index) => {
-      object.position.set((index - 1) * 0.32, 0.92, -1.15);
+      object.position.set((index - 1) * 0.32, -0.58, -1.15);
+      object.add(new xb.PlaceInFront());
       this.add(object);
     });
     this.add(new THREE.HemisphereLight(0xffffff, 0x596477, 3));
@@ -325,7 +326,8 @@ export class GemmaScene extends xb.Script {
       ],
     });
     this.panel.name = 'Gemma chat panel';
-    this.panel.position.set(0, 1.65, -0.75);
+    this.panel.position.set(0, 0.15, -0.75);
+    this.panel.add(new xb.PlaceInFront());
     this.add(this.panel);
   }
 

@@ -21,11 +21,8 @@ class MainScript extends xb.Script {
       opacity: 0.8,
     });
     this.cylinder = new THREE.Mesh(geometry, material);
-    this.cylinder.position.set(
-      0,
-      xb.core.user.height - 0.5,
-      -xb.core.user.objectDistance
-    );
+    this.cylinder.position.set(0, -0.3, -1.5);
+    this.cylinder.add(new xb.PlaceInFront());
     this.add(this.cylinder);
   }
 

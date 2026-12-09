@@ -77,7 +77,13 @@ Read
 Keep normal startup on `formFactor: 'auto'`. Supply an exact desktop simulator
 route for the primary action. Declare device permissions and session features
 before initialization. Share app state and scene setup across simulator and XR
-rather than creating separate applications.
+rather than creating separate applications. Position initial user-facing
+content (`UICard`, objects, or a `THREE.Group` stage) in eye-relative
+coordinates and attach `new xb.PlaceInFront()` instead of hardcoding world
+heights (`y = 1.4` or `1.5`) or static `xb.user.height`, so apps frame cleanly
+across simulator rooms and seated or standing headsets (see
+[`../../docs/docs/manual/Placement.md`](../../docs/docs/manual/Placement.md) and
+[`../../templates/01_spatial_ui/`](../../templates/01_spatial_ui/)).
 
 Complete this step when each selected surface has an exact URL, entry action,
 input instructions, expected result, and named device-only limitations.

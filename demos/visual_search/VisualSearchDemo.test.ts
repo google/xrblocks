@@ -28,6 +28,7 @@ const xbMock = vi.hoisted(() => ({
 
 vi.mock('xrblocks', async () => {
   const {Object3D, Matrix4} = await import('three');
+  const {PlaceInFront} = await import('../../src/placement/PlaceInFront');
   class UI extends Object3D {
     style: Record<string, unknown>;
     disabled = false;
@@ -45,6 +46,7 @@ vi.mock('xrblocks', async () => {
   }
   return {
     Script: Object3D,
+    PlaceInFront,
     UICard: class extends UI {},
     UIPanel: class extends UI {},
     UIText: class extends UI {},

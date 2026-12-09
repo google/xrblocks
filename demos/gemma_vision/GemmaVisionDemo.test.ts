@@ -41,6 +41,7 @@ vi.mock('xrblocks', async () => {
   }
   return {
     Script: Object3D,
+    PlaceInFront: class extends Object3D {},
     UICard: class extends UI {},
     UIPanel: class extends UI {},
     UIImage: class extends UI {},
@@ -49,7 +50,6 @@ vi.mock('xrblocks', async () => {
     UIScrollView: class extends UI {},
     UIButton: class extends UI {},
     core: {deviceCamera: null},
-    user: {height: 1.65},
   };
 });
 
@@ -254,7 +254,7 @@ describe('Gemma vision retained UI and startup', () => {
     scene.traverse((node) => nodes.push(node));
     await scene.init();
     expect(scene.card.size.width).toBe(1.2);
-    expect(scene.card.position.toArray()).toEqual([0, xb.user.height, -1]);
+    expect(scene.card.position.toArray()).toEqual([0, 0, -1]);
     expect(scene.card.children[0].style.fontSize).toBe(28);
     expect(scene.historyText.style.fontSize).toBe(22);
     expect(scene.composer.style.fontSize).toBe(22);

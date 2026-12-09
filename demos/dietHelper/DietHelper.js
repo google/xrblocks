@@ -150,14 +150,10 @@ export class DietHelper extends xb.Script {
 
   async loadDish(dish) {
     const viewer = new xb.ModelViewer({});
-    this.add(viewer);
-
     // Spawn the dish slightly below eye level, one "object distance" forward.
-    viewer.position.set(
-      0,
-      Math.max(0.6, (xb.user?.height ?? 1.6) - 0.5),
-      -(xb.user?.objectDistance ?? 1.0)
-    );
+    viewer.position.set(0, -0.5, -(xb.user?.objectDistance ?? 1.0));
+    viewer.add(new xb.PlaceInFront());
+    this.add(viewer);
 
     await viewer.load({url: dish.file, scale: dish.scale});
 
