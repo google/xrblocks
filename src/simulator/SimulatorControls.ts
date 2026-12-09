@@ -54,6 +54,7 @@ export class SimulatorControls {
   renderer?: WebGLOrWebGPURenderer;
   private simulatorOptions?: SimulatorOptions;
   private activePointerId?: number;
+  private previousTouchAction = '';
   private connected = false;
   private initialized = false;
   #enabled = true;
@@ -191,6 +192,9 @@ export class SimulatorControls {
     );
     domElement.addEventListener('wheel', this.onWheel, {passive: false});
     domElement.addEventListener('contextmenu', preventDefault);
+    // Touch drags would otherwise turn into browser panning and get cancelled.
+    this.previousTouchAction = domElement.style.touchAction;
+    domElement.style.touchAction = 'none';
     window.addEventListener('blur', this.onBlur);
     document.addEventListener('visibilitychange', this.onBlur);
     this.connected = true;
@@ -216,6 +220,7 @@ export class SimulatorControls {
     );
     domElement.removeEventListener('wheel', this.onWheel);
     domElement.removeEventListener('contextmenu', preventDefault);
+    domElement.style.touchAction = this.previousTouchAction;
     window.removeEventListener('blur', this.onBlur);
     document.removeEventListener('visibilitychange', this.onBlur);
     this.connected = false;
