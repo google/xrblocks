@@ -79,12 +79,36 @@ function canvasTouchAction(page: Page, enabled: boolean): Promise<string> {
   }, enabled);
 }
 
-/** A one-finger drag, stepping frames so interaction sees each move. */
+/** How far the camera moved along `from`'s level heading. */
+function forwardTravel(page: Page, from: CameraPose): Promise<number> {
+  return page.evaluate(({position, forward}) => {
+    const {camera} = (window as DebugWindow).xb.core;
+    const [x, , z] = camera.position.toArray();
+    return (x - position[0]) * forward[0] + (z - position[2]) * forward[2];
+  }, from);
+}
+
+type CameraPose = {position: number[]; forward: number[]};
+
+/** Camera position and level heading. */
+function cameraPose(page: Page): Promise<CameraPose> {
+  return page.evaluate(() => {
+    const {camera} = (window as DebugWindow).xb.core;
+    const forward = camera.getWorldDirection(camera.position.clone());
+    forward.y = 0;
+    forward.normalize();
+    return {position: camera.position.toArray(), forward: forward.toArray()};
+  });
+}
+
+/**
+ * Drags each finger from its start to its end point together, stepping frames
+ * so interaction sees every move. Fingers go down one frame apart.
+ */
 async function touchDrag(
   cdp: CDPSession,
   driver: XRTestDriver,
-  start: Point,
-  end: Point
+  ...fingers: [start: Point, end: Point][]
 ) {
   const touch = (
     type: 'touchStart' | 'touchMove' | 'touchEnd',
@@ -92,15 +116,22 @@ async function touchDrag(
   ) =>
     cdp.send('Input.dispatchTouchEvent', {
       type,
-      touchPoints: points.map(([x, y]) => ({x, y})),
+      touchPoints: points.map(([x, y], id) => ({x, y, id})),
     });
-  await touch('touchStart', [start]);
-  await driver.step(50);
+  const starts = fingers.map(([start]) => start);
+  for (let i = 1; i <= starts.length; i++) {
+    await touch('touchStart', starts.slice(0, i));
+    await driver.step(50);
+  }
   for (let i = 1; i <= 10; i++) {
     const t = i / 10;
-    await touch('touchMove', [
-      [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t],
-    ]);
+    await touch(
+      'touchMove',
+      fingers.map(([[x0, y0], [x1, y1]]) => [
+        x0 + (x1 - x0) * t,
+        y0 + (y1 - y0) * t,
+      ])
+    );
     await driver.step(20);
   }
   await touch('touchEnd', []);
@@ -124,7 +155,7 @@ test.describe('touch in the simulator', () => {
     page,
   }) => {
     const end: Point = [300, 420];
-    await touchDrag(cdp, driver, [120, 420], end);
+    await touchDrag(cdp, driver, [[120, 420], end]);
     expect(await rayAngleTo(page, end)).toBeLessThan(0.01);
   });
 
@@ -133,7 +164,10 @@ test.describe('touch in the simulator', () => {
     page,
   }) => {
     const before = await cameraYaw(page);
-    await touchDrag(cdp, driver, [100, 80], [300, 80]);
+    await touchDrag(cdp, driver, [
+      [100, 80],
+      [300, 80],
+    ]);
     expect(await cameraYaw(page)).toBeGreaterThan(before + 0.2);
   });
 
@@ -143,8 +177,34 @@ test.describe('touch in the simulator', () => {
   }) => {
     const before = await cameraYaw(page);
     const [x, y] = await screenPositionOf(page, 'E2E button A');
-    await touchDrag(cdp, driver, [x, y], [x + 60, y]);
+    await touchDrag(cdp, driver, [
+      [x, y],
+      [x + 60, y],
+    ]);
     expect(await cameraYaw(page)).toBeCloseTo(before, 5);
+  });
+
+  test('a two-finger drag up on empty space walks forward', async ({
+    driver,
+    page,
+  }) => {
+    const before = await cameraPose(page);
+    const yaw = await cameraYaw(page);
+    await touchDrag(
+      cdp,
+      driver,
+      [
+        [100, 760],
+        [100, 620],
+      ],
+      [
+        [300, 760],
+        [300, 620],
+      ]
+    );
+    // 140 of the harness's 1996 layout pixels, at 3 m per screen height.
+    expect(await forwardTravel(page, before)).toBeGreaterThan(0.15);
+    expect(await cameraYaw(page)).toBeCloseTo(yaw, 5);
   });
 
   test('touch goes back to the browser while the controls are disabled', async ({
