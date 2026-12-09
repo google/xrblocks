@@ -5,21 +5,22 @@ import type {XRTestDriver} from '../drivers/types';
 import {expect, test} from '../fixtures/boot';
 
 /** The parts of `?debug=1`'s `window.xb` this spec drives. */
-declare global {
-  interface Window {
-    xb: {
-      SimulatorMode: {USER: string};
-      core: {
-        camera: THREE.Camera;
-        scene: THREE.Scene;
-        input: {
-          mouseController: THREE.Object3D & {forwardVector: THREE.Vector3};
-        };
-        simulator: {controls: {setSimulatorMode(mode: string): void}};
+type DebugWindow = typeof window & {
+  xb: {
+    SimulatorMode: {USER: string};
+    core: {
+      camera: THREE.Camera;
+      scene: THREE.Scene;
+      renderer: {domElement: HTMLCanvasElement};
+      input: {
+        mouseController: THREE.Object3D & {forwardVector: THREE.Vector3};
+      };
+      simulator: {
+        controls: {enabled: boolean; setSimulatorMode(mode: string): void};
       };
     };
-  }
-}
+  };
+};
 
 test.use({hasTouch: true, isMobile: true, viewport: {width: 412, height: 839}});
 
@@ -29,7 +30,7 @@ type Point = [number, number];
 function rayAngleTo(page: Page, [x, y]: Point): Promise<number> {
   return page.evaluate(
     ([x, y]) => {
-      const {camera, input} = window.xb.core;
+      const {camera, input} = (window as DebugWindow).xb.core;
       const controller = input.mouseController;
       const ray = controller.forwardVector
         .clone()
@@ -49,7 +50,7 @@ function rayAngleTo(page: Page, [x, y]: Point): Promise<number> {
 /** Camera heading in radians, positive when turned left. */
 function cameraYaw(page: Page): Promise<number> {
   return page.evaluate(() => {
-    const {camera} = window.xb.core;
+    const {camera} = (window as DebugWindow).xb.core;
     const forward = camera.getWorldDirection(camera.position.clone());
     return Math.atan2(-forward.x, -forward.z);
   });
@@ -58,7 +59,7 @@ function cameraYaw(page: Page): Promise<number> {
 /** Screen position of a named object's origin, in CSS pixels. */
 function screenPositionOf(page: Page, name: string): Promise<Point> {
   return page.evaluate((name) => {
-    const {camera, scene} = window.xb.core;
+    const {camera, scene} = (window as DebugWindow).xb.core;
     const object = scene.getObjectByName(name)!;
     const ndc = object.getWorldPosition(camera.position.clone());
     ndc.project(camera);
@@ -67,6 +68,15 @@ function screenPositionOf(page: Page, name: string): Promise<Point> {
       ((1 - ndc.y) / 2) * innerHeight,
     ] as Point;
   }, name);
+}
+
+/** The browser's touch-action for the canvas while controls are on or off. */
+function canvasTouchAction(page: Page, enabled: boolean): Promise<string> {
+  return page.evaluate((enabled) => {
+    const {core} = (window as DebugWindow).xb;
+    core.simulator.controls.enabled = enabled;
+    return getComputedStyle(core.renderer.domElement).touchAction;
+  }, enabled);
 }
 
 /** A one-finger drag, stepping frames so interaction sees each move. */
@@ -102,11 +112,10 @@ test.describe('touch in the simulator', () => {
   test.beforeEach(async ({driver, page}) => {
     test.skip(driver.webgpu, 'Touch handling does not depend on the backend.');
     // Automation boots in pose mode; phones get the default user mode.
-    await page.evaluate(() =>
-      window.xb.core.simulator.controls.setSimulatorMode(
-        window.xb.SimulatorMode.USER
-      )
-    );
+    await page.evaluate(() => {
+      const {xb} = window as DebugWindow;
+      xb.core.simulator.controls.setSimulatorMode(xb.SimulatorMode.USER);
+    });
     cdp = await page.context().newCDPSession(page);
   });
 
@@ -136,5 +145,12 @@ test.describe('touch in the simulator', () => {
     const [x, y] = await screenPositionOf(page, 'E2E button A');
     await touchDrag(cdp, driver, [x, y], [x + 60, y]);
     expect(await cameraYaw(page)).toBeCloseTo(before, 5);
+  });
+
+  test('touch goes back to the browser while the controls are disabled', async ({
+    page,
+  }) => {
+    expect(await canvasTouchAction(page, false)).toBe('auto');
+    expect(await canvasTouchAction(page, true)).toBe('none');
   });
 });
