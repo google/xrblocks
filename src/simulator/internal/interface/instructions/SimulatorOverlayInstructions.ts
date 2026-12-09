@@ -10,8 +10,18 @@ export interface OverlayInstructionItem {
 }
 
 export function getOverlayInstructionsForMode(
-  mode: SimulatorMode
+  mode: SimulatorMode,
+  touch = false
 ): OverlayInstructionItem[][] {
+  if (touch && mode === SimulatorMode.USER) {
+    return [
+      [
+        {keys: ['One finger'], label: 'Drag to look around'},
+        {keys: ['Tap'], label: 'Select'},
+      ],
+      [{keys: ['Two fingers'], label: 'Drag to move'}],
+    ];
+  }
   switch (mode) {
     case SimulatorMode.POSE:
       return [
@@ -119,6 +129,8 @@ export class SimulatorOverlayInstructions extends LitElement {
       font-size: 0.85rem;
       font-weight: 600;
       line-height: 1;
+      white-space: nowrap;
+      flex-shrink: 0;
       text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
     }
@@ -149,7 +161,10 @@ export class SimulatorOverlayInstructions extends LitElement {
   }
 
   render() {
-    const rows = getOverlayInstructionsForMode(this.simulatorMode);
+    const touch =
+      typeof matchMedia === 'function' &&
+      matchMedia('(pointer: coarse)').matches;
+    const rows = getOverlayInstructionsForMode(this.simulatorMode, touch);
     return html`
       ${rows.map(
         (row) =>
