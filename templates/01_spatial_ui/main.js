@@ -141,6 +141,18 @@ class SpatialUiScene extends xb.Script {
     });
     card.position.set(0, 1.45, -1.1);
     this.add(card);
+    this.card = card;
+  }
+
+  onSimulatorStarted() {
+    // Place the card in front of the user.
+    const camera = xb.core.camera;
+    camera.updateMatrixWorld();
+    this.card.position.set(0, 0, -1.1).applyMatrix4(camera.matrixWorld);
+    xb.extractYaw(
+      this.card.quaternion.setFromRotationMatrix(camera.matrixWorld),
+      this.card.quaternion
+    );
   }
 }
 

@@ -136,6 +136,10 @@ options.simulator.activeEnvironmentIndex = 0;
   "scenePlanesPath": "./room-planes.json",
   "navMeshPath": "./room-navmesh.glb",
   "position": [0, 0, 0],
+  "initialCameraPose": {
+    "position": [0, 1.2, 0],
+    "quaternion": [0, 0, 0, 1]
+  },
   "locations": {
     "wall-primary": {
       "description": "Clear wall point for ray interaction.",
@@ -157,6 +161,13 @@ options.simulator.activeEnvironmentIndex = 0;
 
 Use `scenePath` or `videoPath`, not both. Paths can be manifest-relative, root-relative,
 or absolute URLs. Object physics can be `false`, `fixed`, or `dynamic`.
+
+Built-in simulator environments align their floor to `y = 0` so world coordinates match
+WebXR's default `local-floor` reference space, and each manifest supplies an
+`initialCameraPose` (`position` and optional `quaternion`). Set
+`options.simulator.initialCameraPosition` before startup only when an application needs
+to override the initial environment's camera position. Switching environments at runtime
+applies the newly loaded manifest's `initialCameraPose` when present.
 
 Load another environment at runtime with:
 

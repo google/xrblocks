@@ -33,7 +33,10 @@ import {SimulatorPlaneTracker} from './planes/SimulatorPlaneTracker';
 import {SimulatorScene} from './scene/SimulatorScene';
 import {SimulatorUser} from './SimulatorUser';
 import {SimulatorEnvironmentManager} from './scene/SimulatorEnvironmentManager';
-import type {SimulatorLocations} from './scene/SimulatorEnvironmentManifest';
+import type {
+  ResolvedSimulatorSceneManifest,
+  SimulatorLocations,
+} from './scene/SimulatorEnvironmentManifest';
 import {SimulatorObjectDetectionSource} from '../world/objects/SimulatorObjectDetectionSource';
 import {
   type SimulatorObjects,
@@ -47,6 +50,8 @@ export interface SimulatorUserPath {
   target: THREE.Vector3;
   path: THREE.Vector3[];
 }
+
+const FALLBACK_INITIAL_CAMERA_POSITION = {x: 0, y: 1.5, z: 0};
 
 export class Simulator extends Script {
   private static readonly dependencies = {
@@ -183,7 +188,6 @@ export class Simulator extends Script {
     this.navMesh.showDebugVisualizations(
       this.options.navMesh.showDebugVisualizations
     );
-    camera.position.copy(this.options.initialCameraPosition);
     if (
       deviceCamera &&
       !this.simulatorCamera &&
@@ -243,6 +247,9 @@ export class Simulator extends Script {
       );
     }
     await this.environment.setEnvironment(initialEnvironment);
+    this.applyEnvironmentCameraPose(this.activeEnvironmentManifest, {
+      useOptionsOverride: true,
+    });
     await this.environment.resolveEnvironmentNames(this.options.environments);
     await this.userInterface.init(
       simulatorOptions,
@@ -337,9 +344,48 @@ export class Simulator extends Script {
       this.options.activeEnvironmentIndex = index;
     }
     await this.environment.setEnvironment(environment);
+    this.applyEnvironmentCameraPose(this.activeEnvironmentManifest);
     await this.syncPlaneTrackingState({resetTracker: false});
     this.userInterface.syncLightingState();
     this.userInterface.syncPlaneTrackingState();
+  }
+
+  private applyEnvironmentCameraPose(
+    manifest: ResolvedSimulatorSceneManifest | undefined,
+    {useOptionsOverride = false} = {}
+  ) {
+    const manifestPose = manifest?.initialCameraPose;
+    if (useOptionsOverride) {
+      if (this.options.initialCameraPosition) {
+        this.mainCamera.position.copy(this.options.initialCameraPosition);
+      } else if (manifestPose?.position) {
+        this.mainCamera.position.fromArray(manifestPose.position);
+      } else {
+        this.mainCamera.position.copy(FALLBACK_INITIAL_CAMERA_POSITION);
+      }
+      if (manifestPose?.quaternion) {
+        this.mainCamera.quaternion
+          .fromArray(manifestPose.quaternion)
+          .normalize();
+      } else {
+        this.mainCamera.quaternion.identity();
+      }
+      this.mainCamera.updateMatrixWorld(true);
+      this.navMesh.setDefaultEyeHeight(this.mainCamera.position.y);
+      return;
+    }
+
+    if (!manifestPose) return;
+    if (manifestPose.position) {
+      this.mainCamera.position.fromArray(manifestPose.position);
+    }
+    if (manifestPose.quaternion) {
+      this.mainCamera.quaternion.fromArray(manifestPose.quaternion).normalize();
+    } else if (manifestPose.position) {
+      this.mainCamera.quaternion.identity();
+    }
+    this.mainCamera.updateMatrixWorld(true);
+    this.navMesh.setDefaultEyeHeight(this.mainCamera.position.y);
   }
 
   /** Current simulator plane tracking mode (`'auto'`, `'hardcoded'`, or `'realistic'`). */

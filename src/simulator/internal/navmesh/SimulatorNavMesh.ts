@@ -61,7 +61,7 @@ interface SimulatorNavMeshPath {
 
 interface PreparedSimulatorNavMesh {
   enabled: boolean;
-  eyeHeight: number;
+  eyeHeight?: number;
   pathfinding?: PathfindingInstance;
   zone?: PathfindingZone;
   debugGeometry?: THREE.BufferGeometry;
@@ -89,7 +89,8 @@ export class SimulatorNavMesh {
   private zoneId = DEFAULT_ZONE_ID;
   private groupId: number | null = null;
   private currentNode: PathfindingNode | null = null;
-  private eyeHeight = 1.5;
+  private configuredEyeHeight?: number;
+  private defaultEyeHeight?: number;
   private debugVisualizationVisible = false;
 
   constructor() {
@@ -163,13 +164,22 @@ export class SimulatorNavMesh {
 
   commitEnvironment(prepared: PreparedSimulatorNavMesh) {
     this.enabled = prepared.enabled;
-    this.eyeHeight = prepared.eyeHeight;
+    this.configuredEyeHeight = prepared.eyeHeight;
     this.pathfinding = prepared.pathfinding;
     this.zone = prepared.zone;
     this.ready = !!prepared.pathfinding;
     this.groupId = null;
     this.currentNode = null;
     this.setDebugGeometry(prepared.debugGeometry);
+  }
+
+  /** Sets the fallback eye height used when `options.navMesh.eyeHeight` is unset. */
+  setDefaultEyeHeight(eyeHeight: number) {
+    this.defaultEyeHeight = eyeHeight;
+  }
+
+  private resolveEyeHeight(cameraY: number) {
+    return this.configuredEyeHeight ?? this.defaultEyeHeight ?? cameraY;
   }
 
   dispose() {
@@ -228,10 +238,11 @@ export class SimulatorNavMesh {
       return;
     }
 
+    const eyeHeight = this.resolveEyeHeight(camera.position.y);
     startGroundPosition.copy(camera.position);
-    startGroundPosition.y -= this.eyeHeight;
+    startGroundPosition.y -= eyeHeight;
     desiredGroundPosition.copy(desiredCameraPosition);
-    desiredGroundPosition.y -= this.eyeHeight;
+    desiredGroundPosition.y -= eyeHeight;
 
     if (this.groupId === null || this.currentNode === null) {
       this.groupId = this.pathfinding.getGroup(
@@ -271,7 +282,7 @@ export class SimulatorNavMesh {
     );
     camera.position.set(
       clampedGroundPosition.x,
-      clampedGroundPosition.y + this.eyeHeight,
+      clampedGroundPosition.y + eyeHeight,
       clampedGroundPosition.z
     );
   }
@@ -282,7 +293,7 @@ export class SimulatorNavMesh {
   ) {
     if (!this.constrained || !this.pathfinding) return null;
     const start = startGroundPosition.copy(startCameraPosition);
-    start.y -= this.eyeHeight;
+    start.y -= this.resolveEyeHeight(startCameraPosition.y);
     const groupId = this.getGroup(start);
     if (groupId === null) return null;
     return this.pathfinding.findPath(
@@ -298,7 +309,7 @@ export class SimulatorNavMesh {
   ): SimulatorNavMeshPath | null {
     if (!this.constrained || !this.pathfinding || !this.zone) return null;
     const start = startGroundPosition.copy(startCameraPosition);
-    start.y -= this.eyeHeight;
+    start.y -= this.resolveEyeHeight(startCameraPosition.y);
     const groupId = this.getGroup(start);
     if (groupId === null) return null;
 

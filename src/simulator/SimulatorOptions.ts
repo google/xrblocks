@@ -68,7 +68,12 @@ export interface SimulatorHandPhysicsOptions {
 }
 
 export class SimulatorOptions {
-  initialCameraPosition = {x: 0, y: 1.5, z: 0};
+  /**
+   * Optional app-level override for the initial simulator camera position.
+   * When omitted, the active environment manifest's `initialCameraPose` is used
+   * (falling back to `{x: 0, y: 1.5, z: 0}` if the manifest defines none).
+   */
+  initialCameraPosition?: {x: number; y: number; z: number};
   environments = DEFAULT_ENVIRONMENTS.map((environment) => ({...environment}));
   activeEnvironmentIndex = 0;
   defaultMode = SimulatorMode.USER;
@@ -102,10 +107,14 @@ export class SimulatorOptions {
   stereo = {
     enabled: false,
   };
-  navMesh = {
+  navMesh: {
+    enabled: boolean;
+    showDebugVisualizations: boolean;
+    /** Optional eye height above the navmesh in meters; defaults to the initial camera height. */
+    eyeHeight?: number;
+  } = {
     enabled: false,
     showDebugVisualizations: false,
-    eyeHeight: 1.5,
   };
   /** Controls the isolated physics world used by the desktop simulator. */
   physics = {

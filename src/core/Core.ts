@@ -589,7 +589,7 @@ export class Core {
         : 1;
     this.camera.copy(
       new THREE.PerspectiveCamera(
-        /*fov=*/ 90,
+        /*fov=*/ 75,
         aspect,
         /*near=*/ options.camera.near,
         /*far=*/ options.camera.far

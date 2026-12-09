@@ -121,6 +121,7 @@ export type {
 } from './simulator/scene/SimulatorDepth';
 export type {SimulatorDepthMaterial} from './simulator/scene/SimulatorDepthMaterial';
 export type {
+  SimulatorCameraPoseDefinition,
   SimulatorDayNightLightingDefinition,
   SimulatorLocationDefinition,
   SimulatorLocations,

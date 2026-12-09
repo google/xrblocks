@@ -1,5 +1,9 @@
 import {expect, it} from 'vitest';
-import {parseSimulatorSceneManifest} from './SimulatorEnvironmentManifest';
+import {DEFAULT_ENVIRONMENTS} from '../DefaultManifests';
+import {
+  loadSimulatorSceneManifest,
+  parseSimulatorSceneManifest,
+} from './SimulatorEnvironmentManifest';
 
 it('resolves scene resources relative to the manifest and preserves absolute URLs', () => {
   const manifest = parseSimulatorSceneManifest(
@@ -28,4 +32,46 @@ it('rejects lighting without a usable night scene', () => {
       'https://example.com/manifest.json'
     )
   ).toThrow(/nightScenePath/);
+});
+
+it('parses valid initialCameraPose and rejects unknown keys or zero quaternions', () => {
+  const manifest = parseSimulatorSceneManifest(
+    {
+      initialCameraPose: {
+        position: [0.5, 1.2, -0.25],
+        quaternion: [0, 0.7071, 0, 0.7071],
+      },
+    },
+    'https://example.com/manifest.json'
+  );
+  expect(manifest.initialCameraPose).toEqual({
+    position: [0.5, 1.2, -0.25],
+    quaternion: [0, 0.7071, 0, 0.7071],
+  });
+
+  expect(() =>
+    parseSimulatorSceneManifest(
+      {initialCameraPose: {position: [0, 1.2, 0], extra: true}},
+      'https://example.com/manifest.json'
+    )
+  ).toThrow(/unknown field 'extra'/);
+
+  expect(() =>
+    parseSimulatorSceneManifest(
+      {initialCameraPose: {quaternion: [0, 0, 0, 0]}},
+      'https://example.com/manifest.json'
+    )
+  ).toThrow(/non-zero quaternion/);
+});
+
+it('aligns all default simulator environments to y = 0 with a floor-relative initialCameraPose', async () => {
+  for (const environment of DEFAULT_ENVIRONMENTS) {
+    const manifest = await loadSimulatorSceneManifest(environment.manifestPath);
+    expect(manifest.position?.[1]).toBe(0);
+    expect(manifest.initialCameraPose?.position).toEqual([0, 1.2, 0]);
+  }
+  const livingRoom = await loadSimulatorSceneManifest(
+    DEFAULT_ENVIRONMENTS[0].manifestPath
+  );
+  expect(livingRoom.locations?.['floor-near-obstacle']?.position[1]).toBe(0);
 });
