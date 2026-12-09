@@ -137,7 +137,7 @@ options.simulator.activeEnvironmentIndex = 0;
   "navMeshPath": "./room-navmesh.glb",
   "position": [0, 0, 0],
   "initialCameraPose": {
-    "position": [0, 1.2, 0],
+    "position": [0, 1.5, 0],
     "quaternion": [0, 0, 0, 1]
   },
   "locations": {
@@ -166,8 +166,11 @@ Built-in simulator environments align their floor to `y = 0` so world coordinate
 WebXR's default `local-floor` reference space, and each manifest supplies an
 `initialCameraPose` (`position` and optional `quaternion`). Set
 `options.simulator.initialCameraPosition` before startup only when an application needs
-to override the initial environment's camera position. Switching environments at runtime
-applies the newly loaded manifest's `initialCameraPose` when present.
+to override the initial environment's camera position; it overrides only position, while
+`manifest.initialCameraPose.quaternion` (when set) still supplies the initial orientation.
+Switching environments at runtime preserves the current camera pose by default; pass
+`{resetCameraPose: true}` to `setEnvironment()` to re-apply the initial camera pose using
+the same precedence as startup.
 
 Load another environment at runtime with:
 

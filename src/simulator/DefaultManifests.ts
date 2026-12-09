@@ -13,7 +13,7 @@ const DEFAULT_MANIFESTS: SimulatorSceneManifest[] = [
     navMeshPath: `${SIMULATOR_SCENES_PATH}XREmulatorsceneV5_livingRoom_navmesh.glb`,
     position: [-1.6, 0, 0],
     initialCameraPose: {
-      position: [0, 1.2, 0],
+      position: [0, 1.5, 0],
     },
     locations: {
       start: {
@@ -79,7 +79,7 @@ const DEFAULT_MANIFESTS: SimulatorSceneManifest[] = [
     navMeshPath: `${SIMULATOR_SCENES_PATH}XREmulatorsceneV5_office_navmesh.glb`,
     position: [3, 0, -2],
     initialCameraPose: {
-      position: [0, 1.2, 0],
+      position: [0, 1.5, 0],
     },
     locations: {
       start: {
@@ -150,7 +150,7 @@ const DEFAULT_MANIFESTS: SimulatorSceneManifest[] = [
     },
     position: [-1.6, 0, 0],
     initialCameraPose: {
-      position: [0, 1.2, 0],
+      position: [0, 1.5, 0],
     },
     objects: [],
   },
@@ -161,7 +161,7 @@ const DEFAULT_MANIFESTS: SimulatorSceneManifest[] = [
     navMeshPath: `${SIMULATOR_SCENES_PATH}XREmulatorsceneV5_navmesh.glb`,
     position: [-1.6, 0, 0],
     initialCameraPose: {
-      position: [0, 1.2, 0],
+      position: [0, 1.5, 0],
     },
     objects: [],
   },

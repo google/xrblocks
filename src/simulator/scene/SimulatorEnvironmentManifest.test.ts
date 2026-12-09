@@ -64,11 +64,11 @@ it('parses valid initialCameraPose and rejects unknown keys or zero quaternions'
   ).toThrow(/non-zero quaternion/);
 });
 
-it('aligns all default simulator environments to y = 0 with a floor-relative initialCameraPose', async () => {
+it('aligns all default simulator environments to y = 0 with a standing initialCameraPose', async () => {
   for (const environment of DEFAULT_ENVIRONMENTS) {
     const manifest = await loadSimulatorSceneManifest(environment.manifestPath);
     expect(manifest.position?.[1]).toBe(0);
-    expect(manifest.initialCameraPose?.position).toEqual([0, 1.2, 0]);
+    expect(manifest.initialCameraPose?.position).toEqual([0, 1.5, 0]);
   }
   const livingRoom = await loadSimulatorSceneManifest(
     DEFAULT_ENVIRONMENTS[0].manifestPath

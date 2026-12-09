@@ -108,8 +108,11 @@ export * from './simulator/handPoses/HandPoseFK';
 export * from './simulator/handPoses/HandPoseJoints';
 export * from './simulator/handPoses/HandPoseRotations';
 export * from './simulator/handPoses/HandPoses';
-export type {Simulator} from './simulator/Simulator';
-export type {SimulatorUserPath} from './simulator/Simulator';
+export type {
+  Simulator,
+  SimulatorSetEnvironmentOptions,
+  SimulatorUserPath,
+} from './simulator/Simulator';
 export type {SimulatorCamera} from './simulator/SimulatorCamera';
 export type {SimulatorControllerState} from './simulator/SimulatorControllerState';
 export type {SimulatorControls} from './simulator/SimulatorControls';

@@ -272,6 +272,7 @@ export class Options {
   splats = new SplatsOptions();
   transition = new XRTransitionOptions();
   camera = {
+    fov: 75,
     near: 0.01,
     far: 500,
   };

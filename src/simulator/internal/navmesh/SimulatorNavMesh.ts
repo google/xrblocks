@@ -3,6 +3,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import type {GLTF} from 'three/addons/loaders/GLTFLoader.js';
 
 import {SimulatorOptions} from '../../SimulatorOptions';
+import {hasNavMeshEyeHeightOverride} from '../SimulatorOptionsState';
 import {ResolvedSimulatorSceneManifest} from '../../scene/SimulatorEnvironmentManifest';
 
 const DEFAULT_ZONE_ID = 'simulator';
@@ -117,7 +118,9 @@ export class SimulatorNavMesh {
   ): Promise<PreparedSimulatorNavMesh> {
     const prepared: PreparedSimulatorNavMesh = {
       enabled: options.navMesh.enabled,
-      eyeHeight: options.navMesh.eyeHeight,
+      eyeHeight: hasNavMeshEyeHeightOverride(options)
+        ? options.navMesh.eyeHeight
+        : undefined,
     };
     const shouldLoad =
       prepared.enabled || options.navMesh.showDebugVisualizations;
