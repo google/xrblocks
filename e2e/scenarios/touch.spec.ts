@@ -232,6 +232,85 @@ test.describe('touch in the simulator', () => {
     expect(await forwardTravel(page, before)).toBeCloseTo(0, 5);
   });
 
+  test('lifting one of two walking fingers stops the walk', async ({
+    driver,
+    page,
+  }) => {
+    const touch = (
+      type: 'touchStart' | 'touchMove',
+      points: [id: number, x: number, y: number][]
+    ) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: points.map(([id, x, y]) => ({id, x, y})),
+      });
+    await touch('touchStart', [[0, 100, 760]]);
+    await driver.step(50);
+    await touch('touchStart', [
+      [0, 100, 760],
+      [1, 300, 760],
+    ]);
+    await driver.step(50);
+    for (let y = 740; y >= 640; y -= 20) {
+      await touch('touchMove', [
+        [0, 100, y],
+        [1, 300, y],
+      ]);
+      await driver.step(20);
+    }
+    // Lift the first finger; the second keeps dragging up on its own.
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [{id: 0, x: 100, y: 640}],
+    });
+    await driver.step(50);
+    const before = await cameraPose(page);
+    const yaw = await cameraYaw(page);
+    for (let y = 620; y >= 420; y -= 20) {
+      await touch('touchMove', [[1, 300, y]]);
+      await driver.step(20);
+    }
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    });
+    expect(await forwardTravel(page, before)).toBeCloseTo(0, 5);
+    expect(await cameraYaw(page)).toBeCloseTo(yaw, 5);
+  });
+
+  test('lifting the first finger releases what it pressed', async ({
+    driver,
+    page,
+  }) => {
+    const clicks = () =>
+      page.evaluate(() => window.__e2e.buttonClicks().a as number);
+    const [x, y] = await screenPositionOf(page, 'E2E button A');
+    const before = await clicks();
+    const touch = (points: [id: number, x: number, y: number][]) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: points.map(([id, x, y]) => ({id, x, y})),
+      });
+    await touch([[0, x, y]]);
+    await driver.step(50);
+    await touch([
+      [0, x, y],
+      [1, 300, 120],
+    ]);
+    await driver.step(50);
+    // Lift the first finger while the second stays down.
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [{id: 0, x, y}],
+    });
+    await driver.step(100);
+    expect(await clicks()).toBe(before + 1);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    });
+  });
+
   test('touch goes back to the browser while the controls are disabled', async ({
     page,
   }) => {
