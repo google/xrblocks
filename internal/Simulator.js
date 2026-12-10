@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid 2dbda86
-* @builddate 2026-12-10T01:29:28.853Z
+* @commitid 0d9fd5c
+* @builddate 2026-12-10T17:20:08.000Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -583,15 +583,23 @@ var SimulatorControllerMode = class extends SimulatorControlMode {
 //#endregion
 //#region src/simulator/controlModes/SimulatorUserMode.ts
 const WHEEL_LINE_HEIGHT = 16;
+/** Meters a two-finger drag walks per screen height. */
+const TOUCH_WALK_DISTANCE = 3;
 function isTouch(event) {
-	return "pointerType" in event && event.pointerType === "touch";
+	return !!event && "pointerType" in event && event.pointerType === "touch";
 }
 var SimulatorUserMode = class extends SimulatorControlMode {
+	constructor(..._args) {
+		super(..._args);
+		this.touches = /* @__PURE__ */ new Map();
+	}
 	onModeActivated() {
 		this.disableSimulatorHands();
 		this.input.mouseController.connect();
 	}
 	onModeDeactivated() {
+		this.touches.clear();
+		this.walking = void 0;
 		this.input.mouseController.disconnect();
 	}
 	/**
@@ -603,40 +611,62 @@ var SimulatorUserMode = class extends SimulatorControlMode {
 		super.cycleHandPose(direction);
 	}
 	onPointerDown(event) {
+		if (isTouch(event)) {
+			this.touches.set(event.pointerId, {
+				x: event.clientX,
+				y: event.clientY
+			});
+			if (this.touches.size > 1) return;
+		}
 		if (event.buttons & 1) {
 			this.input.mouseController.updateMousePositionFromEvent(event);
 			this.input.mouseController.callSelectStart();
 		}
-		if (isTouch(event) && !this.lookTouch) this.lookTouch = {
-			pointerId: event.pointerId,
-			x: event.clientX,
-			y: event.clientY
-		};
 	}
-	onPointerUp() {
-		this.lookTouch = void 0;
+	onPointerUp(event) {
+		if (isTouch(event)) {
+			this.touches.delete(event.pointerId);
+			if (this.touches.size > 0) return;
+		}
+		this.touches.clear();
+		this.walking = void 0;
 		if (this.input.mouseController.userData.selected) this.input.mouseController.callSelectEnd();
 	}
 	onPointerMove(event) {
+		if (isTouch(event)) {
+			this.onTouchMove(event);
+			return;
+		}
 		this.input.mouseController.updateMousePositionFromEvent(event);
 		if (event.buttons & 2) this.rotateOnPointerMove(event, this.camera.quaternion);
-		this.lookOnTouchDrag(event);
 	}
 	/**
-	* Touch has no right button, so a finger dragged from empty space turns the
-	* view. A drag that starts on something interactive stays with it.
+	* Touch has no right button or keys. A finger dragged from empty space
+	* turns the view, and two fingers walk. A drag that starts on something
+	* interactive stays with it.
 	*/
-	lookOnTouchDrag(event) {
-		const touch = this.lookTouch;
-		if (!touch || !isTouch(event) || event.pointerId !== touch.pointerId) return;
-		const movementX = event.clientX - touch.x;
-		const movementY = event.clientY - touch.y;
-		touch.x = event.clientX;
-		touch.y = event.clientY;
-		if (this.interaction?.isSelectingNothing(this.input.mouseController)) this.rotateOnPointerMove({
+	onTouchMove(event) {
+		const last = this.touches.get(event.pointerId);
+		if (!last) return;
+		const movementX = event.clientX - last.x;
+		const movementY = event.clientY - last.y;
+		last.x = event.clientX;
+		last.y = event.clientY;
+		if (this.touches.size > 1) this.walking ??= this.isSelectingNothing();
+		if (this.walking) {
+			const meters = TOUCH_WALK_DISTANCE / ((this.domElement?.clientHeight || window.innerHeight) * this.touches.size);
+			this.applyYawRelativeMovement(movementX * meters, 0, movementY * meters, 1);
+			return;
+		}
+		if (event.pointerId !== this.touches.keys().next().value) return;
+		this.input.mouseController.updateMousePositionFromEvent(event);
+		if (this.isSelectingNothing()) this.rotateOnPointerMove({
 			movementX,
 			movementY
 		}, this.camera.quaternion);
+	}
+	isSelectingNothing() {
+		return this.interaction?.isSelectingNothing(this.input.mouseController) ?? false;
 	}
 	onWheel(event) {
 		let deltaY = event.deltaY;

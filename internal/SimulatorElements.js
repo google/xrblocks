@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid 2dbda86
-* @builddate 2026-12-10T01:29:28.853Z
+* @commitid 0d9fd5c
+* @builddate 2026-12-10T17:20:08.000Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -411,7 +411,17 @@ __decorate([property()], SimulatorInstructions.prototype, "step", void 0);
 SimulatorInstructions = __decorate([customElement("xrblocks-simulator-instructions")], SimulatorInstructions);
 //#endregion
 //#region src/simulator/internal/interface/instructions/SimulatorOverlayInstructions.ts
-function getOverlayInstructionsForMode(mode) {
+function getOverlayInstructionsForMode(mode, touch = false) {
+	if (touch && mode === "User") return [[{
+		keys: ["One finger"],
+		label: "Drag to look around"
+	}, {
+		keys: ["Tap"],
+		label: "Select"
+	}], [{
+		keys: ["Two fingers"],
+		label: "Drag to move"
+	}]];
 	switch (mode) {
 		case "Navigation": return [[{
 			keys: [
@@ -556,6 +566,8 @@ let SimulatorOverlayInstructions = class SimulatorOverlayInstructions extends Li
       font-size: 0.85rem;
       font-weight: 600;
       line-height: 1;
+      white-space: nowrap;
+      flex-shrink: 0;
       text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
     }
@@ -581,7 +593,8 @@ let SimulatorOverlayInstructions = class SimulatorOverlayInstructions extends Li
     `;
 	}
 	render() {
-		const rows = getOverlayInstructionsForMode(this.simulatorMode);
+		const touch = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+		const rows = getOverlayInstructionsForMode(this.simulatorMode, touch);
 		return html`
       ${rows.map((row) => html`<div class="row">
             ${row.map((item) => this.renderGroup(item))}
