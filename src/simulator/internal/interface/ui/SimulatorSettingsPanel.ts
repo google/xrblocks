@@ -235,21 +235,53 @@ export class SimulatorSettingsPanel
       document.addEventListener('pointerdown', this._onDocumentPointerDown, {
         capture: true,
       });
+      document.addEventListener('keydown', this._onDocumentKeyDown);
     } else {
       document.removeEventListener('pointerdown', this._onDocumentPointerDown, {
         capture: true,
       });
+      document.removeEventListener('keydown', this._onDocumentKeyDown);
     }
   }
 
   disconnectedCallback() {
     this._setOpen(false);
+    this._stopSwallowingClick();
     super.disconnectedCallback();
   }
 
-  /** A tap or click outside the open panel closes it. */
+  /**
+   * A tap or click outside the open panel only closes it. It doesn't also
+   * select, look, walk or lock the pointer in the scene underneath.
+   */
   private _onDocumentPointerDown = (event: PointerEvent) => {
-    if (!event.composedPath().includes(this)) this._setOpen(false);
+    if (event.composedPath().includes(this)) return;
+    event.stopPropagation();
+    event.preventDefault();
+    this._setOpen(false);
+    // The click that follows this press belongs to the dismiss too.
+    document.addEventListener('click', this._swallowClick, {capture: true});
+    document.addEventListener('pointerdown', this._stopSwallowingClick, {
+      capture: true,
+    });
+  };
+
+  private _swallowClick = (event: MouseEvent) => {
+    event.stopPropagation();
+    event.preventDefault();
+    this._stopSwallowingClick();
+  };
+
+  /** A press that produced no click must not leave the next click blocked. */
+  private _stopSwallowingClick = () => {
+    document.removeEventListener('click', this._swallowClick, {capture: true});
+    document.removeEventListener('pointerdown', this._stopSwallowingClick, {
+      capture: true,
+    });
+  };
+
+  private _onDocumentKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') this._setOpen(false);
   };
 
   private _onEnvironmentChange(e: Event) {

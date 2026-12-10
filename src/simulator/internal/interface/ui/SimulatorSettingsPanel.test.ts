@@ -41,7 +41,7 @@ it('clears the time slider and disables it when lighting is switched off', async
   }
 });
 
-it('closes when you tap outside it and stays open for taps inside', async () => {
+it('closes on an outside tap without passing the tap on, and on Escape', async () => {
   if (!customElements.get('xrblocks-simulator-settings'))
     customElements.define(
       'xrblocks-simulator-settings',
@@ -50,29 +50,54 @@ it('closes when you tap outside it and stays open for taps inside', async () => 
   const panel = document.createElement(
     'xrblocks-simulator-settings'
   ) as SimulatorSettingsPanel;
-  document.body.append(panel);
+  const scene = document.createElement('canvas');
+  document.body.append(panel, scene);
+  const sceneEvents: string[] = [];
+  for (const type of ['pointerdown', 'click']) {
+    scene.addEventListener(type, () => sceneEvents.push(type));
+  }
   const isOpen = () =>
     panel.shadowRoot!.querySelector('.panel')!.classList.contains('open');
-  const tap = (target: EventTarget) =>
+  const tap = (target: EventTarget) => {
     target.dispatchEvent(
       new PointerEvent('pointerdown', {bubbles: true, composed: true})
     );
-  try {
-    await panel.updateComplete;
+    target.dispatchEvent(
+      new MouseEvent('click', {bubbles: true, composed: true})
+    );
+  };
+  const open = async () => {
     panel
       .shadowRoot!.querySelector<HTMLButtonElement>('.settings-btn')!
       .click();
     await panel.updateComplete;
     expect(isOpen()).toBe(true);
+  };
+  try {
+    await panel.updateComplete;
+    await open();
 
     tap(panel.shadowRoot!.querySelector('h3')!);
     await panel.updateComplete;
     expect(isOpen()).toBe(true);
 
-    tap(document.body);
+    tap(scene);
+    await panel.updateComplete;
+    expect(isOpen()).toBe(false);
+    expect(sceneEvents).toEqual([]);
+
+    // Once closed, taps reach the scene again.
+    tap(scene);
+    expect(sceneEvents).toEqual(['pointerdown', 'click']);
+
+    await open();
+    document.dispatchEvent(
+      new KeyboardEvent('keydown', {key: 'Escape', bubbles: true})
+    );
     await panel.updateComplete;
     expect(isOpen()).toBe(false);
   } finally {
     panel.remove();
+    scene.remove();
   }
 });
