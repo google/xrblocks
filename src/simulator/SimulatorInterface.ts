@@ -5,12 +5,12 @@ import {Input} from '../input/Input.js';
 import {SimulatorControls} from './SimulatorControls.js';
 import {ISimulatorSettingsPanelElement} from './interfaces/ISimulatorSettingsPanelElement.js';
 import {SimulatorHands} from './SimulatorHands.js';
-import type {
-  SimulatorCustomInstruction,
-  SimulatorEnvironment,
+import {
   SimulatorMode,
-  SimulatorOptions,
-  SimulatorPlaneTrackingMode,
+  type SimulatorCustomInstruction,
+  type SimulatorEnvironment,
+  type SimulatorOptions,
+  type SimulatorPlaneTrackingMode,
 } from './SimulatorOptions.js';
 import {SetSimulatorEnvironmentEvent} from './events/SimulatorEnvironmentEvents.js';
 import {ShowSimulatorInstructionsEvent} from './events/SimulatorInstructionsEvents.js';
@@ -111,15 +111,30 @@ function isTouchscreen() {
   );
 }
 
-/** The touch joystick only appears on touchscreens. */
-function touchJoystickAvailable(simulatorOptions: SimulatorOptions) {
-  return simulatorOptions.touchJoystick.enabled && isTouchscreen();
+/** Whether any pointer is a finger, including on a mouse-first laptop. */
+function hasTouchscreen() {
+  return (
+    (typeof matchMedia === 'function' &&
+      matchMedia('(any-pointer: coarse)').matches) ||
+    (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0)
+  );
 }
+
+/** Hands mode moves the hand rather than the camera, so the stick can't walk. */
+const TOUCH_JOYSTICK_HIDDEN_MODES: readonly SimulatorMode[] = [
+  SimulatorMode.CONTROLLER,
+];
 
 export class SimulatorInterface {
   private elements: HTMLElement[] = [];
   private interfaceVisible = true;
   private touchJoystickElement?: HTMLElement;
+  /** Whether the settings and options want the touch joystick. */
+  private touchJoystickWanted = false;
+  /** Whether the user has touched the screen, or the main pointer is touch. */
+  private touchSeen = false;
+  private simulatorMode = SimulatorMode.USER;
+  private simulatorControls?: SimulatorControls;
   private _gamepadToast?: GamepadToastElement;
   private _gamepadSettings?: GamepadSettingsElement;
   private gamepadController?: GamepadController;
@@ -220,11 +235,11 @@ export class SimulatorInterface {
       settingsElement.handPhysicsAvailable = handPhysicsAvailable;
       settingsElement.handPhysicsEnabled = simulatorOptions.handPhysics.enabled;
       settingsElement.touchJoystickAvailable =
-        touchJoystickAvailable(simulatorOptions);
+        simulatorOptions.touchJoystick.enabled && hasTouchscreen();
       settingsElement.touchJoystickEnabled =
         settingsElement.touchJoystickAvailable;
       settingsElement.twoFingerWalkAvailable =
-        isTouchscreen() && simulatorOptions.twoFingerWalk.enabled;
+        hasTouchscreen() && simulatorOptions.twoFingerWalk.enabled;
       settingsElement.twoFingerWalkEnabled =
         settingsElement.twoFingerWalkAvailable;
       this.settingsElement = settingsElement;
@@ -292,11 +307,8 @@ export class SimulatorInterface {
         SetSimulatorTouchJoystickEvent.type,
         (event: Event) => {
           if (event instanceof SetSimulatorTouchJoystickEvent) {
-            this.setTouchJoystickShown(
-              event.enabled,
-              simulatorOptions,
-              simulatorControls
-            );
+            this.touchJoystickWanted = event.enabled;
+            this.syncTouchJoystick();
           }
         }
       );
@@ -305,6 +317,9 @@ export class SimulatorInterface {
         (event: Event) => {
           if (event instanceof SetSimulatorTwoFingerWalkEvent) {
             simulatorOptions.twoFingerWalk.enabled = event.enabled;
+            if (this.overlayInstructionsElement) {
+              this.overlayInstructionsElement.twoFingerWalk = event.enabled;
+            }
           }
         }
       );
@@ -407,27 +422,50 @@ export class SimulatorInterface {
     simulatorOptions: SimulatorOptions,
     simulatorControls: SimulatorControls
   ) {
-    if (touchJoystickAvailable(simulatorOptions)) {
-      this.setTouchJoystickShown(true, simulatorOptions, simulatorControls);
+    this.simulatorControls = simulatorControls;
+    this.simulatorMode = simulatorControls.simulatorMode;
+    this.touchJoystickWanted =
+      simulatorOptions.touchJoystick.enabled && hasTouchscreen();
+    this.touchSeen = isTouchscreen();
+    if (this.touchJoystickWanted && !this.touchSeen) {
+      // A mouse-first laptop gets the stick once its screen is touched.
+      document.addEventListener('pointerdown', this.onFirstTouch, {
+        capture: true,
+      });
     }
+    this.syncTouchJoystick();
   }
 
-  private setTouchJoystickShown(
-    shown: boolean,
-    simulatorOptions: SimulatorOptions,
-    simulatorControls: SimulatorControls
-  ) {
+  private onFirstTouch = (event: PointerEvent) => {
+    if (event.pointerType !== 'touch') return;
+    document.removeEventListener('pointerdown', this.onFirstTouch, {
+      capture: true,
+    });
+    this.touchSeen = true;
+    this.syncTouchJoystick();
+  };
+
+  /** Shows the joystick only where it can walk, and keeps the hint in step. */
+  private syncTouchJoystick() {
+    const shown =
+      this.touchJoystickWanted &&
+      this.touchSeen &&
+      !TOUCH_JOYSTICK_HIDDEN_MODES.includes(this.simulatorMode);
+    if (this.overlayInstructionsElement) {
+      this.overlayInstructionsElement.touchJoystick = shown;
+    }
     if (!shown) {
       // Removing it releases the stick, so walking stops.
       this.touchJoystickElement?.remove();
       this.touchJoystickElement = undefined;
       return;
     }
-    if (this.touchJoystickElement) return;
+    if (this.touchJoystickElement || !this.simulatorOptions) return;
     const joystick = document.createElement(
-      simulatorOptions.touchJoystick.element
+      this.simulatorOptions.touchJoystick.element
     ) as HTMLElement & {axes: Vector2};
-    joystick.axes = simulatorControls.simulatorControllerState.touchJoystick;
+    joystick.axes =
+      this.simulatorControls!.simulatorControllerState.touchJoystick;
     if (!this.interfaceVisible) joystick.style.display = 'none';
     document.body.appendChild(joystick);
     this.elements.push(joystick);
@@ -447,7 +485,7 @@ export class SimulatorInterface {
         simulatorOptions.instructions.overlayElement
       ) as SimulatorOverlayInstructionsHTMLElement;
       element.simulatorMode = simulatorMode;
-      element.touchJoystick = touchJoystickAvailable(simulatorOptions);
+      element.touchJoystick = !!this.touchJoystickElement;
       element.twoFingerWalk = simulatorOptions.twoFingerWalk.enabled;
       element.visible = false;
       document.body.appendChild(element);
@@ -516,6 +554,8 @@ export class SimulatorInterface {
     if (this.overlayInstructionsElement) {
       this.overlayInstructionsElement.simulatorMode = mode;
     }
+    this.simulatorMode = mode;
+    this.syncTouchJoystick();
   }
 
   private clearOverlayTimers() {
@@ -580,6 +620,10 @@ export class SimulatorInterface {
     this.overlayInstructionsElement?.remove();
     this.overlayInstructionsElement = undefined;
     this.touchJoystickElement = undefined;
+    document.removeEventListener('pointerdown', this.onFirstTouch, {
+      capture: true,
+    });
+    this.simulatorControls = undefined;
     this.simulatorOptions = undefined;
     this.settingsElement = undefined;
     this.lighting = undefined;
