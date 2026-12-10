@@ -19,7 +19,10 @@ import {
   SetSimulatorTimeOfDayEvent,
 } from './events/SimulatorLightingEvents.js';
 import {SetSimulatorHandPhysicsEvent} from './events/SimulatorPhysicsEvents.js';
-import {SetSimulatorTouchJoystickEvent} from './events/SimulatorTouchJoystickEvents.js';
+import {
+  SetSimulatorTouchJoystickEvent,
+  SetSimulatorTwoFingerWalkEvent,
+} from './events/SimulatorTouchEvents.js';
 import {SetSimulatorPlaneTrackingModeEvent} from './events/SimulatorPlaneTrackingEvents.js';
 
 /**
@@ -97,16 +100,20 @@ type SimulatorInstructionsHTMLElement = HTMLElement & {
 type SimulatorOverlayInstructionsHTMLElement = HTMLElement & {
   simulatorMode: SimulatorMode;
   touchJoystick: boolean;
+  twoFingerWalk: boolean;
   visible: boolean;
 };
 
+/** Whether the primary pointer is a finger. */
+function isTouchscreen() {
+  return (
+    typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
+  );
+}
+
 /** The touch joystick only appears on touchscreens. */
 function touchJoystickAvailable(simulatorOptions: SimulatorOptions) {
-  return (
-    simulatorOptions.touchJoystick.enabled &&
-    typeof matchMedia === 'function' &&
-    matchMedia('(pointer: coarse)').matches
-  );
+  return simulatorOptions.touchJoystick.enabled && isTouchscreen();
 }
 
 export class SimulatorInterface {
@@ -216,6 +223,10 @@ export class SimulatorInterface {
         touchJoystickAvailable(simulatorOptions);
       settingsElement.touchJoystickEnabled =
         settingsElement.touchJoystickAvailable;
+      settingsElement.twoFingerWalkAvailable =
+        isTouchscreen() && simulatorOptions.twoFingerWalk.enabled;
+      settingsElement.twoFingerWalkEnabled =
+        settingsElement.twoFingerWalkAvailable;
       this.settingsElement = settingsElement;
       this.syncLightingState();
       this.syncPlaneTrackingState();
@@ -286,6 +297,14 @@ export class SimulatorInterface {
               simulatorOptions,
               simulatorControls
             );
+          }
+        }
+      );
+      settingsElement.addEventListener(
+        SetSimulatorTwoFingerWalkEvent.type,
+        (event: Event) => {
+          if (event instanceof SetSimulatorTwoFingerWalkEvent) {
+            simulatorOptions.twoFingerWalk.enabled = event.enabled;
           }
         }
       );
@@ -429,6 +448,7 @@ export class SimulatorInterface {
       ) as SimulatorOverlayInstructionsHTMLElement;
       element.simulatorMode = simulatorMode;
       element.touchJoystick = touchJoystickAvailable(simulatorOptions);
+      element.twoFingerWalk = simulatorOptions.twoFingerWalk.enabled;
       element.visible = false;
       document.body.appendChild(element);
       this.overlayInstructionsElement = element;

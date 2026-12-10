@@ -10,7 +10,7 @@ import {SimulatorNavMesh} from '../../navmesh/SimulatorNavMesh';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('turns the touch joystick off and on from the settings panel', async () => {
+it('turns touch movement methods off and on from the settings panel', async () => {
   // jsdom has no media queries; report a touchscreen.
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: query === '(pointer: coarse)',
@@ -51,6 +51,16 @@ it('turns the touch joystick off and on from the settings panel', async () => {
     toggle.checked = true;
     toggle.dispatchEvent(new Event('change'));
     expect(joystick()).not.toBeNull();
+
+    const twoFingers = [
+      ...panel.shadowRoot!.querySelectorAll('input[type=checkbox]'),
+    ].find((input) =>
+      input.closest('label')?.textContent?.includes('Two-Finger Move')
+    ) as HTMLInputElement;
+    expect(twoFingers.checked).toBe(true);
+    twoFingers.checked = false;
+    twoFingers.dispatchEvent(new Event('change'));
+    expect(options.twoFingerWalk.enabled).toBe(false);
   } finally {
     controls.dispose();
     ui.dispose();

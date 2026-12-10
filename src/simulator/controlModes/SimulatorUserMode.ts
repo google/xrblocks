@@ -88,7 +88,9 @@ export class SimulatorUserMode extends SimulatorControlMode {
     last.y = event.clientY;
 
     if (this.touches.size > 1) {
-      this.walking ??= this.isSelectingNothing();
+      this.walking ??=
+        (this.simulatorOptions?.twoFingerWalk.enabled ?? true) &&
+        this.isSelectingNothing();
     }
     if (this.walking) {
       // Each finger's share adds up to how far their midpoint moved.

@@ -16,6 +16,7 @@ type DebugWindow = typeof window & {
         mouseController: THREE.Object3D & {forwardVector: THREE.Vector3};
       };
       simulator: {
+        options: {twoFingerWalk: {enabled: boolean}};
         controls: {enabled: boolean; setSimulatorMode(mode: string): void};
       };
     };
@@ -205,6 +206,30 @@ test.describe('touch in the simulator', () => {
     // 140 of the harness's 1996 layout pixels, at 3 m per screen height.
     expect(await forwardTravel(page, before)).toBeGreaterThan(0.15);
     expect(await cameraYaw(page)).toBeCloseTo(yaw, 5);
+  });
+
+  test('a two-finger drag stays put when two-finger move is off', async ({
+    driver,
+    page,
+  }) => {
+    await page.evaluate(() => {
+      (window as DebugWindow).xb.core.simulator.options.twoFingerWalk.enabled =
+        false;
+    });
+    const before = await cameraPose(page);
+    await touchDrag(
+      cdp,
+      driver,
+      [
+        [100, 760],
+        [100, 620],
+      ],
+      [
+        [300, 760],
+        [300, 620],
+      ]
+    );
+    expect(await forwardTravel(page, before)).toBeCloseTo(0, 5);
   });
 
   test('touch goes back to the browser while the controls are disabled', async ({

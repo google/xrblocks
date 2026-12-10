@@ -11,7 +11,10 @@ import {
 } from '../../../events/SimulatorLightingEvents.js';
 import {SetSimulatorModeEvent} from '../../../events/SimulatorModeEvents.js';
 import {SetSimulatorHandPhysicsEvent} from '../../../events/SimulatorPhysicsEvents.js';
-import {SetSimulatorTouchJoystickEvent} from '../../../events/SimulatorTouchJoystickEvents.js';
+import {
+  SetSimulatorTouchJoystickEvent,
+  SetSimulatorTwoFingerWalkEvent,
+} from '../../../events/SimulatorTouchEvents.js';
 import {SetSimulatorPlaneTrackingModeEvent} from '../../../events/SimulatorPlaneTrackingEvents.js';
 import {ISimulatorSettingsPanelElement} from '../../../interfaces/ISimulatorSettingsPanelElement.js';
 import {
@@ -218,6 +221,8 @@ export class SimulatorSettingsPanel
   @property({type: Boolean}) handPhysicsEnabled = false;
   @property({type: Boolean}) touchJoystickAvailable = false;
   @property({type: Boolean}) touchJoystickEnabled = false;
+  @property({type: Boolean}) twoFingerWalkAvailable = false;
+  @property({type: Boolean}) twoFingerWalkEnabled = false;
   @property({type: Boolean}) dayNightAvailable = false;
   @property({type: Boolean}) dayNightEnabled = false;
   @property({type: Number}) timeOfDay = 0;
@@ -258,6 +263,14 @@ export class SimulatorSettingsPanel
     this.touchJoystickEnabled = input.checked;
     this.dispatchEvent(
       new SetSimulatorTouchJoystickEvent(this.touchJoystickEnabled)
+    );
+  }
+
+  private _onTwoFingerWalkChange(e: Event) {
+    const input = e.target as HTMLInputElement;
+    this.twoFingerWalkEnabled = input.checked;
+    this.dispatchEvent(
+      new SetSimulatorTwoFingerWalkEvent(this.twoFingerWalkEnabled)
     );
   }
 
@@ -427,6 +440,20 @@ export class SimulatorSettingsPanel
                     type="checkbox"
                     .checked=${this.touchJoystickEnabled}
                     @change=${this._onTouchJoystickChange}
+                  />
+                </label>
+              </div>
+            `
+          : ''}
+        ${this.twoFingerWalkAvailable
+          ? html`
+              <div class="form-group">
+                <label class="checkbox-label">
+                  <span>Two-Finger Move</span>
+                  <input
+                    type="checkbox"
+                    .checked=${this.twoFingerWalkEnabled}
+                    @change=${this._onTwoFingerWalkChange}
                   />
                 </label>
               </div>

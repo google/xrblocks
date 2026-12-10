@@ -100,6 +100,10 @@ export class SimulatorOptions {
     enabled: true,
     element: 'xrblocks-simulator-touch-joystick',
   };
+  /** Walking by dragging two fingers on a touchscreen. */
+  twoFingerWalk = {
+    enabled: true,
+  };
   geminiLivePanel = {
     enabled: false,
     element: 'xrblocks-simulator-geminilive',
