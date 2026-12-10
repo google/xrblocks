@@ -225,8 +225,32 @@ export class SimulatorSettingsPanel
   @state() private _isOpen = false;
 
   private _togglePanel() {
-    this._isOpen = !this._isOpen;
+    this._setOpen(!this._isOpen);
   }
+
+  private _setOpen(open: boolean) {
+    this._isOpen = open;
+    // Listen only while open, so a closed panel costs nothing per tap.
+    if (open) {
+      document.addEventListener('pointerdown', this._onDocumentPointerDown, {
+        capture: true,
+      });
+    } else {
+      document.removeEventListener('pointerdown', this._onDocumentPointerDown, {
+        capture: true,
+      });
+    }
+  }
+
+  disconnectedCallback() {
+    this._setOpen(false);
+    super.disconnectedCallback();
+  }
+
+  /** A tap or click outside the open panel closes it. */
+  private _onDocumentPointerDown = (event: PointerEvent) => {
+    if (!event.composedPath().includes(this)) this._setOpen(false);
+  };
 
   private _onEnvironmentChange(e: Event) {
     const select = e.target as HTMLSelectElement;
@@ -275,7 +299,7 @@ export class SimulatorSettingsPanel
   }
 
   private _onShowInstructions() {
-    this._isOpen = false;
+    this._setOpen(false);
     this.dispatchEvent(new ShowSimulatorInstructionsEvent(this.simulatorMode));
   }
 

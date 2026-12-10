@@ -40,3 +40,39 @@ it('clears the time slider and disables it when lighting is switched off', async
     panel.remove();
   }
 });
+
+it('closes when you tap outside it and stays open for taps inside', async () => {
+  if (!customElements.get('xrblocks-simulator-settings'))
+    customElements.define(
+      'xrblocks-simulator-settings',
+      SimulatorSettingsPanel
+    );
+  const panel = document.createElement(
+    'xrblocks-simulator-settings'
+  ) as SimulatorSettingsPanel;
+  document.body.append(panel);
+  const isOpen = () =>
+    panel.shadowRoot!.querySelector('.panel')!.classList.contains('open');
+  const tap = (target: EventTarget) =>
+    target.dispatchEvent(
+      new PointerEvent('pointerdown', {bubbles: true, composed: true})
+    );
+  try {
+    await panel.updateComplete;
+    panel
+      .shadowRoot!.querySelector<HTMLButtonElement>('.settings-btn')!
+      .click();
+    await panel.updateComplete;
+    expect(isOpen()).toBe(true);
+
+    tap(panel.shadowRoot!.querySelector('h3')!);
+    await panel.updateComplete;
+    expect(isOpen()).toBe(true);
+
+    tap(document.body);
+    await panel.updateComplete;
+    expect(isOpen()).toBe(false);
+  } finally {
+    panel.remove();
+  }
+});
