@@ -213,4 +213,46 @@ test.describe('touch in the simulator', () => {
     expect(await canvasTouchAction(page, false)).toBe('auto');
     expect(await canvasTouchAction(page, true)).toBe('none');
   });
+
+  test('holding the joystick up walks forward without turning', async ({
+    driver,
+    page,
+  }) => {
+    const joystick = page.locator('xrblocks-simulator-touch-joystick');
+    await expect(joystick).toBeVisible();
+    const box = (await joystick.boundingBox())!;
+    const center: Point = [box.x + box.width / 2, box.y + box.height / 2];
+    const before = await cameraPose(page);
+    const yaw = await cameraYaw(page);
+    const touch = (
+      type: 'touchStart' | 'touchMove' | 'touchEnd',
+      points: Point[]
+    ) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: points.map(([x, y]) => ({x, y})),
+      });
+    await touch('touchStart', [center]);
+    await touch('touchMove', [[center[0], center[1] - box.height]]);
+    await driver.step(1000);
+    await touch('touchEnd', []);
+    const walked = await forwardTravel(page, before);
+    // A full push walks about 1 m/s, like a gamepad's left stick.
+    expect(walked).toBeGreaterThan(0.5);
+    expect(await cameraYaw(page)).toBeCloseTo(yaw, 5);
+
+    await driver.step(500);
+    expect(await forwardTravel(page, before)).toBeCloseTo(walked, 5);
+  });
+});
+
+test.describe('the touch joystick with a mouse', () => {
+  test.use({hasTouch: false, isMobile: false});
+
+  test('is not shown', async ({driver, page}) => {
+    test.skip(driver.webgpu, 'Touch handling does not depend on the backend.');
+    await expect(
+      page.locator('xrblocks-simulator-touch-joystick')
+    ).not.toBeVisible();
+  });
 });

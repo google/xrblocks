@@ -95,6 +95,11 @@ export class SimulatorOptions {
     enabled: true,
     element: 'xrblocks-simulator-hand-pose-panel',
   };
+  /** An on-screen thumbstick for walking, shown only on touchscreens. */
+  touchJoystick = {
+    enabled: true,
+    element: 'xrblocks-simulator-touch-joystick',
+  };
   geminiLivePanel = {
     enabled: false,
     element: 'xrblocks-simulator-geminilive',

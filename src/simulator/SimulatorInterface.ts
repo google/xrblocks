@@ -1,3 +1,5 @@
+import type {Vector2} from 'three';
+
 import {GamepadController} from '../input/GamepadController.js';
 import {Input} from '../input/Input.js';
 import {SimulatorControls} from './SimulatorControls.js';
@@ -149,6 +151,7 @@ export class SimulatorInterface {
     }
     this.showGeminiLivePanel(simulatorOptions);
     this.createHandPosePanel(simulatorOptions, simulatorHands);
+    this.createTouchJoystick(simulatorOptions, simulatorControls);
     this.createOverlayInstructions(
       simulatorOptions,
       simulatorControls.simulatorMode
@@ -351,6 +354,22 @@ export class SimulatorInterface {
       simulatorHands.setHandPosePanelElement(handsPanelElement);
       this.elements.push(handsPanelElement);
     }
+  }
+
+  createTouchJoystick(
+    simulatorOptions: SimulatorOptions,
+    simulatorControls: SimulatorControls
+  ) {
+    const touchscreen =
+      typeof matchMedia === 'function' &&
+      matchMedia('(pointer: coarse)').matches;
+    if (!simulatorOptions.touchJoystick.enabled || !touchscreen) return;
+    const joystick = document.createElement(
+      simulatorOptions.touchJoystick.element
+    ) as HTMLElement & {axes: Vector2};
+    joystick.axes = simulatorControls.simulatorControllerState.touchJoystick;
+    document.body.appendChild(joystick);
+    this.elements.push(joystick);
   }
 
   createOverlayInstructions(
