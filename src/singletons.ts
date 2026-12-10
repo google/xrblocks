@@ -90,7 +90,7 @@ export {ui};
 /**
  * A shortcut for `core.scene.add()`. Adds one or more objects to the scene.
  * @param object - The object(s) to add.
- * @see {@link three#Object3D.add}
+ * @see {@link THREE.Object3D.add}
  */
 export function add(...object: THREE.Object3D[]) {
   return scene.add(...object);
@@ -107,8 +107,10 @@ export function init(options: Options = new Options()) {
 }
 
 /**
- * Manually initializes a Script and resolves after its dependencies and
- * lifecycle initialization are complete.
+ * Manually initializes a Script (and any uninitialized descendant scripts in
+ * its subtree, bottom-up) and resolves after its dependencies and lifecycle
+ * initialization are complete. Attach async scripts to the scene before
+ * calling `initScript()` so the frame loop does not treat them as removed.
  */
 export function initScript(script: Script) {
   return core.scriptsManager.initScript(script);

@@ -44,6 +44,7 @@ const sidebars: SidebarsConfig = {
     'templates/Hand-Gestures',
     'templates/TypeScript-Vite',
     'templates/Simulator-Setup',
+    'templates/System-Keyboard',
   ],
 
   samplesSidebar: [
@@ -104,6 +105,7 @@ const sidebars: SidebarsConfig = {
         'samples/Super-Resolution',
         'samples/Gemma-Vision',
         'samples/Offline-Captions',
+        'samples/Visual-Search',
         'samples/Gemma-On-Device',
         'samples/Magic-Cutout',
       ],

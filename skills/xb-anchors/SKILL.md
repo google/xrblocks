@@ -6,7 +6,8 @@ description: >-
   map of the room, or when an app should remember where things were left. Covers
   `enableAnchors()`, `enableAnchorPersistence()`, creating and restoring anchors,
   the `capability` states, and the desktop fallback that lets anchor code be
-  developed without a headset. Pair with xb-world for detecting what to anchor to.
+  developed without a headset. Pair with xb-add-world-sensing for detecting what
+  to anchor to.
 ---
 
 # xb-anchors: spatial anchors & persistence

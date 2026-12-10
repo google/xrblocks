@@ -30,6 +30,8 @@ import type {Simulator} from '../simulator/Simulator';
 import {SimulatorOptions} from '../simulator/SimulatorOptions';
 import {CoreSound} from '../sound/CoreSound';
 import {SoundOptions} from '../sound/SoundOptions';
+import {RadixSplatManager} from '../splats/RadixSplatManager';
+import {SplatsOptions} from '../splats/SplatsOptions';
 import {callInitWithDependencyInjection} from '../utils/DependencyInjection';
 import {loadingSpinnerManager} from '../utils/LoadingSpinnerManager';
 import {World} from '../world/World';
@@ -55,8 +57,12 @@ import {User} from './User';
 import {PermissionsManager} from './components/PermissionsManager';
 import {XRReferenceSpaceCache} from './components/XRReferenceSpaceCache';
 import {XRSystems} from './components/XRSystems';
-import {isWebGPUXRUnavailable} from './components/WebGPUXRSupport';
 import {
+  forwardWebGPUXRFramebufferScaleFactor,
+  resolveWebGPURendererSetup,
+} from './components/WebGPUXRSupport';
+import {
+  isWebGPUBackendActive,
   isWebGPURenderer,
   RendererHolder,
   type SupportedRenderer,
@@ -74,6 +80,7 @@ export type CoreLifecycleState =
 type SimulatorModule = typeof import('../simulator/Simulator.js');
 type SimulatorLoader = () => Promise<SimulatorModule>;
 const EPSILON = 1e-9;
+const MAX_SCRIPT_INIT_PASSES = 16;
 
 function loadSimulatorModule(): Promise<SimulatorModule> {
   return import('../simulator/Simulator.js');
@@ -125,6 +132,9 @@ export class Core {
   /** Manages all (spatial) audio playback. */
   sound = new CoreSound();
 
+  /** Manages `@sparkjsdev/radix` 3D Gaussian Splatting on WebGPURenderer. */
+  splats!: RadixSplatManager;
+
   /** A container to hold all the systems in the scene hierarchy. */
   xrSystemsGroup = new XRSystems();
 
@@ -169,14 +179,28 @@ export class Core {
   simulatorRunning = false;
   private startingSimulator?: Promise<Simulator>;
   private onBeforeWebXRSessionStart = (event: {session: XRSession}) => {
-    if (
-      this.options?.framebufferScaleFactor === 'native' &&
-      typeof XRWebGLLayer !== 'undefined'
-    ) {
-      const maxScale = XRWebGLLayer.getNativeFramebufferScaleFactor(
-        event.session
-      );
-      this.renderer.xr.setFramebufferScaleFactor(maxScale);
+    if (this.options?.framebufferScaleFactor === 'native') {
+      const gpuBindingCtor = (
+        globalThis as {
+          XRGPUBinding?: {
+            getNativeFramebufferScaleFactor?: (session: XRSession) => number;
+          };
+        }
+      ).XRGPUBinding;
+      const isWebGPUSession = isWebGPUBackendActive(this._renderer);
+      if (
+        isWebGPUSession &&
+        typeof gpuBindingCtor?.getNativeFramebufferScaleFactor === 'function'
+      ) {
+        this.renderer.xr.setFramebufferScaleFactor(
+          gpuBindingCtor.getNativeFramebufferScaleFactor(event.session)
+        );
+      } else if (typeof XRWebGLLayer !== 'undefined') {
+        const maxScale = XRWebGLLayer.getNativeFramebufferScaleFactor(
+          event.session
+        );
+        this.renderer.xr.setFramebufferScaleFactor(maxScale);
+      }
     }
   };
   private onWebXRSessionStarted = (event: {session: XRSession}) => {
@@ -320,6 +344,11 @@ export class Core {
       (error, root) =>
         this.scriptsManager.reportError(error, root, 'UI renderer load')
     );
+    this.splats = new RadixSplatManager(
+      this.scene,
+      () => this._renderer,
+      () => this.options?.splats ?? new SplatsOptions()
+    );
     this.scriptsManager.beforeDispose = (script) =>
       this.interaction.cancelObject(script, 'removed');
     this.scriptsManager.afterDispose = (script) => {
@@ -343,6 +372,7 @@ export class Core {
     this.registry.register(this.user);
     this.registry.register(this.interaction);
     this.registry.register(this.sound);
+    this.registry.register(this.splats);
     this.registry.register(this.scriptsManager);
     this.registry.register(this.depth);
     this.registry.register(this.world);
@@ -401,6 +431,7 @@ export class Core {
       },
       () => this.interaction.clear(),
       () => this.uiRenderer.dispose(),
+      () => this.splats.dispose(),
       () => this.input.dispose(),
       () => this.depth.dispose(),
       () => {
@@ -541,13 +572,14 @@ export class Core {
     this.registry.register(options.world.meshes, MeshDetectionOptions);
     this.registry.register(options.ai, AIOptions);
     this.registry.register(options.sound, SoundOptions);
+    this.registry.register(options.splats, SplatsOptions);
     this.registry.register(options.gestures, GestureRecognitionOptions);
     this.registry.register(options.headGestures, HeadGestureRecognitionOptions);
     this.registry.register(options.strokes, StrokeRecognitionOptions);
 
     if (options.transition.enabled) {
       this.transition = new XRTransition();
-      this.user.add(this.transition);
+      this.xrSystemsGroup.add(this.transition);
       this.registry.register(this.transition);
     }
 
@@ -575,8 +607,15 @@ export class Core {
     } else if (options.rendererBackend === 'webgpu') {
       const {WebGPURenderer} = await import('three/webgpu');
       this.assertInitializing();
-      const forceWebGL =
-        options.webgpuOptions?.forceWebGL ?? (await isWebGPUXRUnavailable());
+      // Check WebXR+WebGPU availability separately from 2D `navigator.gpu` and
+      // clamp baseline device limits in a single adapter query. On Android XR,
+      // 2D WebGPU is enabled by default while WebXR+WebGPU is behind Chrome
+      // flags; without this check, WebGPURenderer would lock the canvas to a
+      // WebGPU context and fail on session start instead of using its WebGL2
+      // backend (which drives `@sparkjsdev/radix`'s WebGL2 + worker fallback).
+      const {forceWebGL, requiredLimits} = await resolveWebGPURendererSetup(
+        options.webgpuOptions
+      );
       this.assertInitializing();
       if (forceWebGL && options.webgpuOptions?.forceWebGL === undefined) {
         console.info(
@@ -588,9 +627,12 @@ export class Core {
         antialias: options.antialias,
         stencil: options.stencil,
         alpha: true,
+        logarithmicDepthBuffer: options.logarithmicDepthBuffer,
         forceWebGL,
+        ...(requiredLimits ? {requiredLimits} : {}),
       });
       this.renderer.xr.enabled = true;
+      forwardWebGPUXRFramebufferScaleFactor(this.renderer.xr);
       await this.renderer.init();
       this.assertInitializing();
     } else {
@@ -641,7 +683,7 @@ export class Core {
 
     this.renderer.xr.setReferenceSpaceType(options.referenceSpaceType);
     if (typeof options.framebufferScaleFactor === 'number') {
-      this.renderer.xr.setFramebufferScaleFactor(
+      this.renderer.xr.setFramebufferScaleFactor?.(
         options.framebufferScaleFactor
       );
     }
@@ -705,9 +747,7 @@ export class Core {
       webXROptionalFeatures.push(options.referenceSpaceType);
     }
     if (
-      isWebGPURenderer(this.renderer) &&
-      'isWebGPUBackend' in this.renderer.backend &&
-      this.renderer.backend.isWebGPUBackend === true &&
+      isWebGPUBackendActive(this.renderer) &&
       !webXROptionalFeatures.includes('webgpu')
     ) {
       webXROptionalFeatures.push('webgpu');
@@ -861,13 +901,15 @@ export class Core {
       this.registry.register(this.ai);
       this.xrSystemsGroup.add(this.ai);
       // Manually init the script in case other scripts rely on it.
-      await this.scriptsManager.initScript(this.ai);
+      await this.scriptsManager.initScript(this.ai, {
+        includeDescendants: false,
+      });
       this.assertInitializing();
     }
 
     await Promise.all([
       this.uiRenderer.initialize(this.scene, this.renderer),
-      this.scriptsManager.syncScriptsWithScene(this.scene),
+      this.initializeInitialScripts(),
     ]);
     this.assertInitializing();
     if (isSerializerRenderer(this.renderer) && this.renderer.xr.isPresenting) {
@@ -904,16 +946,77 @@ export class Core {
   }
 
   /**
+   * Initializes core engine system scripts before application scripts, then
+   * synchronizes the scene until scripts added during `init()` also settle
+   * before the first update frame runs.
+   */
+  private async initializeInitialScripts(): Promise<void> {
+    await this.initializeCoreScripts();
+    await this.syncInitialScripts();
+  }
+
+  private async initializeCoreScripts(): Promise<void> {
+    const coreScripts: Script[] = [
+      this.user,
+      this.sound,
+      this.world,
+      this.context,
+    ];
+    if (this.transition) {
+      coreScripts.push(this.transition);
+    }
+    if (this.input.headGestures) {
+      coreScripts.push(this.input.headGestures);
+    }
+    // Initialize core system scripts directly without waiting on app scripts
+    // that may have been attached under them (such as children of `xb.user`),
+    // so built-in systems are ready before any application `init()` runs.
+    await Promise.allSettled(
+      coreScripts.map((script) =>
+        this.scriptsManager.initScript(script, {includeDescendants: false})
+      )
+    );
+    this.assertInitializing();
+    if (this.gestureRecognition) {
+      await Promise.allSettled([
+        this.scriptsManager.initScript(this.gestureRecognition, {
+          includeDescendants: false,
+        }),
+      ]);
+      this.assertInitializing();
+    }
+  }
+
+  /**
+   * Synchronizes and initializes scripts until no additional scripts are
+   * discovered, so children added during a parent's `init()` are ready before
+   * the first update frame runs.
+   */
+  private async syncInitialScripts(): Promise<void> {
+    for (let pass = 0; pass < MAX_SCRIPT_INIT_PASSES; pass++) {
+      const settled = await this.scriptsManager.syncScriptsWithScene(
+        this.scene
+      );
+      this.assertInitializing();
+      if (settled.length === 0) return;
+    }
+    console.warn(
+      `Script initialization did not settle after ${MAX_SCRIPT_INIT_PASSES} ` +
+        'passes; continuing startup.'
+    );
+  }
+
+  /**
    * The main update loop, called every frame by the renderer. It orchestrates
    * all per-frame updates for subsystems and scripts.
    *
    * Order:
-   * 1. Sample physical input.
-   * 2. Run Script updates.
-   * 3. Reconcile UI layout and world matrices.
+   * 1. Sample physical input and prune externally removed scripts.
+   * 2. Run Script updates in scene-graph pre-order, then prune scripts removed during update.
+   * 3. Reconcile UI layout, sync direct-touch candidates, and update world matrices.
    * 4. Raycast and resolve Interaction.
-   * 5. Present Interaction state.
-   * 6. Render the world and overlays.
+   * 5. Sync scene scripts once per frame for additions/removals from update or interaction.
+   * 6. Present Interaction state and render the world and overlays.
    * @param time - The current time in milliseconds.
    * @param frame - The WebXR frame object, if in an XR session.
    */
@@ -951,8 +1054,8 @@ export class Core {
 
     this.input.sampleSources();
 
-    // Traverse the scene to find all scripts.
-    this.scriptsManager.syncScriptsWithScene(this.scene);
+    // Dispose any scripts removed outside the frame loop before update() runs.
+    this.scriptsManager.pruneDisconnectedScripts(this.scene);
 
     // Run callbacks that use wait frame.
     this.waitFrame.onFrame();
@@ -966,6 +1069,10 @@ export class Core {
       }
     }
 
+    // Dispose scripts (and drop stale touch candidates) removed during update()
+    // before UI reconciliation and interaction run.
+    this.scriptsManager.pruneDisconnectedScripts(this.scene);
+
     const frameCamera = this.getFrameCamera();
     this.uiRenderer.reconcile(deltaSeconds, frameCamera);
     this.interaction.syncTouchCandidates(
@@ -973,7 +1080,12 @@ export class Core {
     );
     this.scene.updateMatrixWorld();
     this.interaction.update(this.input.getFrame(), deltaSeconds);
+    // Run the single full-scene sync per frame after both update() and
+    // interaction callbacks so dynamically added scripts initialize before the
+    // next frame and removed scripts release before UI presentation.
+    this.scriptsManager.syncScriptsWithScene(this.scene);
     this.uiRenderer.present();
+    this.splats.sync();
 
     this.renderSimulatorAndScene();
     if (!isSerializerRenderer(this.renderer)) {

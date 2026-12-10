@@ -42,7 +42,7 @@ class SpatialUiScene extends xb.Script {
       max: 100,
       step: 10,
       value: 100,
-      style: {width: '100%', height: 40},
+      style: {width: '100%', height: 24},
       onInput: (value) => {
         image.style.opacity = value / 100;
         brightness.text = `${value}%`;
@@ -74,31 +74,41 @@ class SpatialUiScene extends xb.Script {
         }),
         imageFrame,
         new xb.UIPanel({
-          style: {
-            width: '100%',
-            flexDirection: 'row',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          },
+          appearance: 'cluster',
           children: [
-            new xb.UIText({
-              text: 'Image brightness',
-              style: {fontSize: 18},
+            new xb.UIPanel({
+              style: {flexDirection: 'column', gap: 8},
+              children: [
+                new xb.UIPanel({
+                  style: {
+                    width: '100%',
+                    flexDirection: 'row',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                  },
+                  children: [
+                    new xb.UIText({
+                      text: 'Image brightness',
+                      style: {fontSize: 18},
+                    }),
+                    brightness,
+                  ],
+                }),
+                slider,
+              ],
             }),
-            brightness,
-          ],
-        }),
-        slider,
-        new xb.UIPanel({
-          style: {
-            width: '100%',
-            flexDirection: 'row',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-          },
-          children: [
-            new xb.UIText({text: 'Show photo', style: {fontSize: 18}}),
-            showPhoto,
+            new xb.UIPanel({
+              style: {
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 16,
+              },
+              children: [
+                new xb.UIText({text: 'Show photo', style: {fontSize: 18}}),
+                showPhoto,
+              ],
+            }),
           ],
         }),
         new xb.UIPanel({
@@ -126,6 +136,7 @@ class SpatialUiScene extends xb.Script {
           ],
         }),
         status,
+        new xb.UIExitButton(),
       ],
     });
     card.position.set(0, 1.45, -1.1);

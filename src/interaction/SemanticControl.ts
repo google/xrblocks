@@ -33,13 +33,26 @@ export interface SemanticControlState {
 }
 
 const CONTROLS = new WeakMap<THREE.Object3D, SemanticControlState>();
+let hasNonScriptControls = false;
 
 /** Registers one built-in semantic control without exposing UI internals. */
 export function registerSemanticControl(
   object: THREE.Object3D,
   state: SemanticControlState
 ): void {
+  if ((object as THREE.Object3D & {isXRScript?: boolean}).isXRScript !== true) {
+    hasNonScriptControls = true;
+  }
   CONTROLS.set(object, state);
+}
+
+/**
+ * Returns whether any non-Script Object3D has registered as a semantic control.
+ * Built-in UI controls all extend Script, so scene scans can skip WeakMap
+ * lookups on plain meshes when this is false.
+ */
+export function hasNonScriptSemanticControls(): boolean {
+  return hasNonScriptControls;
 }
 
 export function isSemanticControl(object: THREE.Object3D): boolean {

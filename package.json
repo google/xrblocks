@@ -1,6 +1,6 @@
 {
   "name": "xrblocks",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "description": "XR Blocks SDK",
   "main": "build/xrblocks.js",
   "types": "build/xrblocks.d.ts",
@@ -15,7 +15,7 @@
     "build:watch": "rolldown -c -w",
     "serve": "http-server --cors -c-1 -a 127.0.0.1 -p 8080",
     "build": "echo \"Building xrblocks.js...\" && rolldown -c",
-    "build:sdk": "XRBLOCKS_BUILD=sdk rolldown -c",
+    "build:sdk": "rolldown -c --environment XRBLOCKS_BUILD:sdk",
     "build:check-imports": "node tools/check-bundle-imports.js",
     "build:check-types": "node tools/check-consumer-types.js",
     "prepare": "npm run build",
@@ -25,6 +25,7 @@
     "format:fix": "prettier \"**/*.{cjs,html,js,json,md,mdx,ts,css}\" --write",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
+    "test:gemini:record": "vitest run --mode record src/ai/Gemini.recorded.test.ts",
     "test:watch": "vitest",
     "test:e2e": "playwright test --config e2e/playwright.config.ts"
   },
@@ -49,7 +50,7 @@
     "@dimforge/rapier3d-simd-compat": "^0.17.3",
     "@emnapi/core": "^1.11.1",
     "@emnapi/runtime": "^1.11.1",
-    "@google/genai": "^2.27.0",
+    "@google/genai": "^3.6.1",
     "@iwer/sem": "^2.5.0",
     "@litertjs/core": "^2.5.3",
     "@mediapipe/tasks-audio": "^0.10.35",
@@ -58,6 +59,7 @@
     "@playwright/test": "^1.63.0",
     "@pmndrs/uikit": "1.0.77",
     "@preact/signals-core": "^1.14.0",
+    "@sparkjsdev/radix": "^0.0.1",
     "@sparkjsdev/spark": "^2.2.0",
     "@types/dom-speech-recognition": "^0.0.7",
     "@types/node": "^25.0.8",
@@ -67,7 +69,7 @@
     "@webgpu/types": "^0.1.74",
     "concurrently": "^10.0.3",
     "flatbuffers": "25.9.23",
-    "glob": "^11.1.0",
+    "glob": "^14.0.6",
     "http-server": "^14.1.1",
     "iwer": "^2.5.0",
     "js-aruco2": "2.0.0",
@@ -79,18 +81,21 @@
     "prettier": "^3.6.2",
     "rolldown": "^1.2.11",
     "rolldown-plugin-dts": "^0.28.6",
+    "test-server-sdk": "^0.2.9",
     "three-mesh-bvh": "^0.9.10",
+    "three-pathfinding": "^1.3.0",
     "typescript": "^7.0.2",
     "vitest": "^5.0.3",
     "ws": "^8.22.0"
   },
   "peerDependencies": {
-    "@google/genai": "*",
+    "@google/genai": "^3.0.0",
     "@litertjs/core": "*",
     "@mediapipe/tasks-audio": "*",
     "@mediapipe/tasks-vision": "*",
     "@pmndrs/uikit": "1.0.77",
     "@preact/signals-core": "^1.14.0",
+    "@sparkjsdev/radix": "*",
     "@sparkjsdev/spark": "*",
     "@types/three": "*",
     "@webgpu/types": "*",
@@ -111,6 +116,9 @@
       "optional": true
     },
     "@mediapipe/tasks-vision": {
+      "optional": true
+    },
+    "@sparkjsdev/radix": {
       "optional": true
     },
     "@sparkjsdev/spark": {
@@ -139,6 +147,11 @@
     }
   },
   "overrides": {
-    "shell-quote": "^1.11.0"
+    "shell-quote": "^1.11.0",
+    "@sparkjsdev/radix": {
+      "fsevents": "npm:@preact/signals-core@^1.14.0"
+    },
+    "axios": "1.21.0",
+    "tar": "8.0.2"
   }
 }

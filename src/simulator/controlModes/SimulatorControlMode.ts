@@ -332,7 +332,7 @@ export class SimulatorControlMode {
   }
 
   rotateOnPointerMove(
-    event: MouseEvent,
+    event: Pick<MouseEvent, 'movementX' | 'movementY'>,
     objectQuaternion: THREE.Quaternion,
     multiplier = 0.002
   ) {

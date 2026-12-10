@@ -368,6 +368,11 @@ export class Interaction {
     return false;
   }
 
+  /** Whether `controller` is selecting but started on nothing interactive. */
+  isSelectingNothing(controller: Controller): boolean {
+    return this.captures.get(controller)?.kind === 'none';
+  }
+
   isHovered(object: THREE.Object3D): boolean {
     for (const resolved of this.resolvedRays.values()) {
       if (objectIsDescendantOf(resolved.target ?? resolved.surface, object)) {

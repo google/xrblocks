@@ -1,163 +1,89 @@
-import {describe, expect, it, vi} from 'vitest';
-import type * as THREE from 'three';
+import {describe, expect, it} from 'vitest';
 
-import {
-  UIElement,
-  UICard,
-  UIOverlay,
-  UIPanel,
-  UIButton,
-  UIProgress,
-  UISlider,
-  UIText,
-  UIToggle,
-  UIImage,
-  UIIcon,
-} from './index';
+import {UIButton} from './components/UIButton';
 
-interface CustomUIEventMap extends THREE.Object3DEventMap {
-  customEvent: {value: number};
-  stateChange: {active: boolean};
-}
-
-class TestCustomUIElement extends UIElement<CustomUIEventMap> {
-  constructor() {
-    super('panel');
-  }
-
-  triggerCustomEvent(value: number) {
-    this.dispatchEvent({type: 'customEvent', value});
-  }
-}
-
-describe('UIElement TEventMap generic', () => {
-  it('supports typed custom event maps on custom UIElement subclasses', () => {
-    const element = new TestCustomUIElement();
-    const handler = vi.fn();
-
-    element.addEventListener('customEvent', (event) => {
-      handler(event.value);
-    });
-
-    element.triggerCustomEvent(42);
-    expect(handler).toHaveBeenCalledWith(42);
-  });
-
-  it('supports typed custom event maps on UICard', () => {
-    interface CardEvents extends THREE.Object3DEventMap {
-      cardResized: {width: number; height: number};
-    }
-
-    const card = new UICard<CardEvents>({size: {width: 1, height: 1}});
-    const handler = vi.fn();
-
-    card.addEventListener('cardResized', (event) => {
-      handler(event.width, event.height);
-    });
-
-    card.dispatchEvent({type: 'cardResized', width: 2, height: 3});
-    expect(handler).toHaveBeenCalledWith(2, 3);
-  });
-
-  it('supports typed custom event maps on UIButton', () => {
-    interface ButtonEvents extends THREE.Object3DEventMap {
-      pressed: {timestamp: number};
-    }
-
-    const button = new UIButton<ButtonEvents>({label: 'Click'});
-    const handler = vi.fn();
-
-    button.addEventListener('pressed', (event) => {
-      handler(event.timestamp);
-    });
-
-    button.dispatchEvent({type: 'pressed', timestamp: 1000});
-    expect(handler).toHaveBeenCalledWith(1000);
-  });
-
-  it('supports typed custom event maps on UIToggle', () => {
-    interface ToggleEvents extends THREE.Object3DEventMap {
-      settled: {checked: boolean};
-    }
-
-    const toggle = new UIToggle<ToggleEvents>({ariaLabel: 'Wi-Fi'});
-    const handler = vi.fn();
-
-    toggle.addEventListener('settled', (event) => {
-      handler(event.checked);
-    });
-
-    toggle.dispatchEvent({type: 'settled', checked: true});
-    expect(handler).toHaveBeenCalledWith(true);
-  });
-
-  it('supports typed custom event maps on UIProgress', () => {
-    interface ProgressEvents extends THREE.Object3DEventMap {
-      finished: {elapsed: number};
-    }
-
-    const progress = new UIProgress<ProgressEvents>({ariaLabel: 'Upload'});
-    const handler = vi.fn();
-
-    progress.addEventListener('finished', (event) => {
-      handler(event.elapsed);
-    });
-
-    progress.dispatchEvent({type: 'finished', elapsed: 3});
-    expect(handler).toHaveBeenCalledWith(3);
-  });
-
-  it('supports typed custom event maps on UISlider, UIPanel, UIOverlay, UIText, UIImage, UIIcon', () => {
-    interface ExtendedEvents extends THREE.Object3DEventMap {
-      valueUpdated: {newValue: number};
-    }
-
-    const slider = new UISlider<ExtendedEvents>({ariaLabel: 'Volume'});
-    const panel = new UIPanel<ExtendedEvents>();
-    const overlay = new UIOverlay<ExtendedEvents>();
-    const text = new UIText<ExtendedEvents>({text: 'Hello'});
-    const image = new UIImage<ExtendedEvents>({src: 'test.png'});
-    const icon = new UIIcon<ExtendedEvents>({icon: 'home'});
-
-    const sliderHandler = vi.fn();
-    slider.addEventListener('valueUpdated', (e) => sliderHandler(e.newValue));
-    slider.dispatchEvent({type: 'valueUpdated', newValue: 0.5});
-    expect(sliderHandler).toHaveBeenCalledWith(0.5);
-
-    expect(panel.isUI).toBe(true);
-    expect(overlay.isUI).toBe(true);
-    expect(text.text).toBe('Hello');
-    expect(image.src).toBe('test.png');
-    expect(icon.icon).toBe('home');
-  });
-
-  it('maintains default THREE.Object3DEventMap behavior when untyped', () => {
-    const card = new UICard({size: {width: 1, height: 1}});
-    const addedHandler = vi.fn();
-
-    card.addEventListener('added', addedHandler);
-    card.dispatchEvent({type: 'added'});
-
-    expect(addedHandler).toHaveBeenCalled();
-  });
-
-  it('validates per-corner border radii as non-negative numbers', () => {
-    const panel = new UIPanel({
+describe('UIElement style clearing', () => {
+  it('clears paint and color style properties when assigned an empty string', () => {
+    const button = new UIButton({
+      label: 'Mode',
       style: {
-        borderRadius: 4,
-        borderTopLeftRadius: 16,
-        borderTopRightRadius: 16,
-        borderBottomRightRadius: 4,
-        borderBottomLeftRadius: 4,
+        backgroundColor: '#3b82f6',
+        borderColor: '#1d4ed8',
+        innerShadowColor: '#93c5fd',
+        dropShadowColor: '#000000',
+        color: '#ffffff',
+        ':hover': {
+          backgroundColor: '#2563eb',
+          color: '#f8fafc',
+        },
       },
     });
-    expect(panel.style.borderTopLeftRadius).toBe(16);
-    expect(panel.style.borderTopRightRadius).toBe(16);
-    expect(panel.style.borderBottomRightRadius).toBe(4);
-    expect(panel.style.borderBottomLeftRadius).toBe(4);
+
+    button.style.backgroundColor = '';
+    button.style.borderColor = '';
+    button.style.innerShadowColor = '';
+    button.style.dropShadowColor = '';
+    button.style.color = '';
+    button.style[':hover']!.backgroundColor = '';
+
+    expect(button.style.backgroundColor).toBeUndefined();
+    expect('backgroundColor' in button.style).toBe(false);
+    expect(button.style.borderColor).toBeUndefined();
+    expect('borderColor' in button.style).toBe(false);
+    expect(button.style.innerShadowColor).toBeUndefined();
+    expect('innerShadowColor' in button.style).toBe(false);
+    expect(button.style.dropShadowColor).toBeUndefined();
+    expect('dropShadowColor' in button.style).toBe(false);
+    expect(button.style.color).toBeUndefined();
+    expect('color' in button.style).toBe(false);
+    expect(button.style[':hover']?.backgroundColor).toBeUndefined();
+    expect('backgroundColor' in button.style[':hover']!).toBe(false);
+    expect(button.style[':hover']?.color).toBe('#f8fafc');
+
+    button.style = {
+      backgroundColor: '',
+      ':hover': {backgroundColor: '', borderColor: '#ffffff'},
+    };
+    expect('backgroundColor' in button.style).toBe(false);
+    expect('backgroundColor' in button.style[':hover']!).toBe(false);
+    expect(button.style[':hover']?.borderColor).toBe('#ffffff');
+
+    button.style[':hover'] = {
+      backgroundColor: '',
+      color: '#e2e8f0',
+    };
+    expect(button.style[':hover']?.backgroundColor).toBeUndefined();
+    expect('backgroundColor' in button.style[':hover']!).toBe(false);
+    expect(button.style[':hover']?.color).toBe('#e2e8f0');
+  });
+
+  it('still rejects whitespace-only strings, empty gradient stops, and non-color empty strings', () => {
+    const button = new UIButton({label: 'Mode'});
 
     expect(() => {
-      panel.setStyle({borderTopLeftRadius: -2});
-    }).toThrow();
+      button.style.backgroundColor = '   ';
+    }).toThrow('UI style "backgroundColor" must be a valid paint.');
+
+    expect(() => {
+      button.style.color = '   ';
+    }).toThrow('UI style "color" must be a valid color.');
+
+    expect(() => {
+      button.style.backgroundColor = {
+        gradientType: 'linear',
+        stops: [
+          {position: 0, color: ''},
+          {position: 1, color: '#ffffff'},
+        ],
+      };
+    }).toThrow('UI style "backgroundColor" must be a valid paint.');
+
+    expect(() => {
+      button.style.borderWidth = '' as never;
+    }).toThrow('UI style "borderWidth" must be a finite number.');
+
+    expect(() => {
+      button.style[':hover'] = '' as never;
+    }).toThrow('UI style ":hover" must be an object.');
   });
 });

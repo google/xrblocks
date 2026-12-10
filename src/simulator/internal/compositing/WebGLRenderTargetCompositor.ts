@@ -14,6 +14,7 @@ export class WebGLRenderTargetCompositor extends BaseSimulatorCompositor {
   virtualSceneRenderTarget: THREE.WebGLRenderTarget;
   virtualSceneFullScreenQuad: FullScreenQuad;
   private readonly stencilBuffer: boolean;
+  private readonly clearColor = new THREE.Color();
 
   constructor(deps: SimulatorCompositorDeps) {
     super(deps);
@@ -58,6 +59,15 @@ export class WebGLRenderTargetCompositor extends BaseSimulatorCompositor {
     }
 
     this.deps.renderer.setRenderTarget(this.virtualSceneRenderTarget);
+    // A scene rendered earlier with a background colour (for example an app
+    // rendering into its own texture) leaves that colour as the GL clear
+    // colour. Reset it so the main scene starts transparent and the simulator
+    // room shows through.
+    const renderer = this.deps.renderer as THREE.WebGLRenderer;
+    renderer.setClearColor(
+      renderer.getClearColor(this.clearColor),
+      renderer.getClearAlpha()
+    );
     this.deps.renderer.clear();
     this.deps.renderMainScene(renderCamera);
     this.renderSimulatorScenePass(renderCamera, mainCamera);
