@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid d553a59
-* @builddate 2026-12-09T20:20:36.815Z
+* @commitid 2dbda86
+* @builddate 2026-12-10T01:29:28.853Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -583,6 +583,9 @@ var SimulatorControllerMode = class extends SimulatorControlMode {
 //#endregion
 //#region src/simulator/controlModes/SimulatorUserMode.ts
 const WHEEL_LINE_HEIGHT = 16;
+function isTouch(event) {
+	return "pointerType" in event && event.pointerType === "touch";
+}
 var SimulatorUserMode = class extends SimulatorControlMode {
 	onModeActivated() {
 		this.disableSimulatorHands();
@@ -604,13 +607,36 @@ var SimulatorUserMode = class extends SimulatorControlMode {
 			this.input.mouseController.updateMousePositionFromEvent(event);
 			this.input.mouseController.callSelectStart();
 		}
+		if (isTouch(event) && !this.lookTouch) this.lookTouch = {
+			pointerId: event.pointerId,
+			x: event.clientX,
+			y: event.clientY
+		};
 	}
 	onPointerUp() {
+		this.lookTouch = void 0;
 		if (this.input.mouseController.userData.selected) this.input.mouseController.callSelectEnd();
 	}
 	onPointerMove(event) {
 		this.input.mouseController.updateMousePositionFromEvent(event);
 		if (event.buttons & 2) this.rotateOnPointerMove(event, this.camera.quaternion);
+		this.lookOnTouchDrag(event);
+	}
+	/**
+	* Touch has no right button, so a finger dragged from empty space turns the
+	* view. A drag that starts on something interactive stays with it.
+	*/
+	lookOnTouchDrag(event) {
+		const touch = this.lookTouch;
+		if (!touch || !isTouch(event) || event.pointerId !== touch.pointerId) return;
+		const movementX = event.clientX - touch.x;
+		const movementY = event.clientY - touch.y;
+		touch.x = event.clientX;
+		touch.y = event.clientY;
+		if (this.interaction?.isSelectingNothing(this.input.mouseController)) this.rotateOnPointerMove({
+			movementX,
+			movementY
+		}, this.camera.quaternion);
 	}
 	onWheel(event) {
 		let deltaY = event.deltaY;

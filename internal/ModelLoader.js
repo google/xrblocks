@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid d553a59
-* @builddate 2026-12-09T20:20:36.815Z
+* @commitid 2dbda86
+* @builddate 2026-12-10T01:29:28.853Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -7097,6 +7097,10 @@ var Interaction = class {
 	isSelectingAt(object) {
 		for (const capture of this.captures.values()) if (captureSelects(capture, object)) return true;
 		return false;
+	}
+	/** Whether `controller` is selecting but started on nothing interactive. */
+	isSelectingNothing(controller) {
+		return this.captures.get(controller)?.kind === "none";
 	}
 	isHovered(object) {
 		for (const resolved of this.resolvedRays.values()) if (objectIsDescendantOf(resolved.target ?? resolved.surface, object)) return true;

@@ -2036,6 +2036,8 @@ export declare class Interaction {
   getResolvedRay(controller: Controller): ResolvedRay | undefined;
   isPointingAt(object: THREE.Object3D): boolean;
   isSelectingAt(object: THREE.Object3D): boolean;
+  /** Whether `controller` is selecting but started on nothing interactive. */
+  isSelectingNothing(controller: Controller): boolean;
   isHovered(object: THREE.Object3D): boolean;
   getIntersectionAt(object: THREE.Object3D, controller?: Controller): THREE.Intersection | null;
   /**
@@ -7479,7 +7481,7 @@ declare class SimulatorControlMode {
   private getHandOrigin;
   limitMovementAtReachEdge(idx: number, localPos: THREE.Vector3, delta: THREE.Vector3): void;
   updateControllerPositions(): void;
-  rotateOnPointerMove(event: MouseEvent, objectQuaternion: THREE.Quaternion, multiplier?: number): void;
+  rotateOnPointerMove(event: Pick<MouseEvent, 'movementX' | 'movementY'>, objectQuaternion: THREE.Quaternion, multiplier?: number): void;
   enableSimulatorHands(): void;
   disableSimulatorHands(): void;
 }
