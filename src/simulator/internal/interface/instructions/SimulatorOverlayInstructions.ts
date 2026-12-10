@@ -11,15 +11,19 @@ export interface OverlayInstructionItem {
 
 export function getOverlayInstructionsForMode(
   mode: SimulatorMode,
-  touch = false
+  touch = false,
+  touchJoystick = false
 ): OverlayInstructionItem[][] {
   if (touch && mode === SimulatorMode.USER) {
+    const twoFingers = {keys: ['Two fingers'], label: 'Drag to move'};
     return [
       [
         {keys: ['One finger'], label: 'Drag to look around'},
         {keys: ['Tap'], label: 'Select'},
       ],
-      [{keys: ['Two fingers'], label: 'Drag to move'}],
+      touchJoystick
+        ? [{keys: ['Joystick'], label: 'Move'}, twoFingers]
+        : [twoFingers],
     ];
   }
   switch (mode) {
@@ -147,6 +151,9 @@ export class SimulatorOverlayInstructions extends LitElement {
 
   @property({type: String}) simulatorMode: SimulatorMode = SimulatorMode.USER;
 
+  /** Whether the on-screen touch joystick is shown. */
+  @property({type: Boolean}) touchJoystick = false;
+
   @property({type: Boolean, reflect: true}) visible = false;
 
   private renderGroup(item: OverlayInstructionItem): TemplateResult {
@@ -164,7 +171,11 @@ export class SimulatorOverlayInstructions extends LitElement {
     const touch =
       typeof matchMedia === 'function' &&
       matchMedia('(pointer: coarse)').matches;
-    const rows = getOverlayInstructionsForMode(this.simulatorMode, touch);
+    const rows = getOverlayInstructionsForMode(
+      this.simulatorMode,
+      touch,
+      this.touchJoystick
+    );
     return html`
       ${rows.map(
         (row) =>

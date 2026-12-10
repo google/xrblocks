@@ -22,6 +22,12 @@ export class SimulatorTouchJoystick extends LitElement {
       touch-action: none;
       user-select: none;
       -webkit-user-select: none;
+      opacity: 0.4;
+      transition: opacity 0.2s ease;
+    }
+
+    :host([active]) {
+      opacity: 1;
     }
 
     .base {
@@ -75,6 +81,7 @@ export class SimulatorTouchJoystick extends LitElement {
     if (this.pointerId !== undefined) return;
     event.preventDefault();
     this.pointerId = event.pointerId;
+    this.toggleAttribute('active', true);
     this.setPointerCapture(event.pointerId);
     const rect = this.getBoundingClientRect();
     this.center = {
@@ -97,6 +104,7 @@ export class SimulatorTouchJoystick extends LitElement {
   private release = (event?: PointerEvent) => {
     if (event && event.pointerId !== this.pointerId) return;
     this.pointerId = undefined;
+    this.toggleAttribute('active', false);
     this.axes.set(0, 0);
     this.moveThumb(this.axes);
   };

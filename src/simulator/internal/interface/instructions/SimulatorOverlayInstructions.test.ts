@@ -50,12 +50,14 @@ it('shows touch gestures instead of keys on a touchscreen', async () => {
   const overlay = document.createElement(
     'xrblocks-simulator-overlay-instructions'
   ) as SimulatorOverlayInstructions;
+  overlay.touchJoystick = true;
   document.body.append(overlay);
   try {
     await overlay.updateComplete;
     const text = overlay.shadowRoot!.textContent!;
     expect(text).toContain('look around');
     expect(text).toContain('Two fingers');
+    expect(text).toContain('Joystick');
     expect(text).not.toContain('Right Click');
   } finally {
     overlay.remove();

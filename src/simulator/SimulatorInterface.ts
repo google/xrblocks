@@ -19,6 +19,7 @@ import {
   SetSimulatorTimeOfDayEvent,
 } from './events/SimulatorLightingEvents.js';
 import {SetSimulatorHandPhysicsEvent} from './events/SimulatorPhysicsEvents.js';
+import {SetSimulatorTouchJoystickEvent} from './events/SimulatorTouchJoystickEvents.js';
 import {SetSimulatorPlaneTrackingModeEvent} from './events/SimulatorPlaneTrackingEvents.js';
 
 /**
@@ -95,12 +96,23 @@ type SimulatorInstructionsHTMLElement = HTMLElement & {
 
 type SimulatorOverlayInstructionsHTMLElement = HTMLElement & {
   simulatorMode: SimulatorMode;
+  touchJoystick: boolean;
   visible: boolean;
 };
+
+/** The touch joystick only appears on touchscreens. */
+function touchJoystickAvailable(simulatorOptions: SimulatorOptions) {
+  return (
+    simulatorOptions.touchJoystick.enabled &&
+    typeof matchMedia === 'function' &&
+    matchMedia('(pointer: coarse)').matches
+  );
+}
 
 export class SimulatorInterface {
   private elements: HTMLElement[] = [];
   private interfaceVisible = true;
+  private touchJoystickElement?: HTMLElement;
   private _gamepadToast?: GamepadToastElement;
   private _gamepadSettings?: GamepadSettingsElement;
   private gamepadController?: GamepadController;
@@ -200,6 +212,10 @@ export class SimulatorInterface {
         simulatorOptions.instructions.enabled;
       settingsElement.handPhysicsAvailable = handPhysicsAvailable;
       settingsElement.handPhysicsEnabled = simulatorOptions.handPhysics.enabled;
+      settingsElement.touchJoystickAvailable =
+        touchJoystickAvailable(simulatorOptions);
+      settingsElement.touchJoystickEnabled =
+        settingsElement.touchJoystickAvailable;
       this.settingsElement = settingsElement;
       this.syncLightingState();
       this.syncPlaneTrackingState();
@@ -258,6 +274,18 @@ export class SimulatorInterface {
         (event: Event) => {
           if (event instanceof SetSimulatorHandPhysicsEvent) {
             simulatorOptions.handPhysics.enabled = event.enabled;
+          }
+        }
+      );
+      settingsElement.addEventListener(
+        SetSimulatorTouchJoystickEvent.type,
+        (event: Event) => {
+          if (event instanceof SetSimulatorTouchJoystickEvent) {
+            this.setTouchJoystickShown(
+              event.enabled,
+              simulatorOptions,
+              simulatorControls
+            );
           }
         }
       );
@@ -360,16 +388,31 @@ export class SimulatorInterface {
     simulatorOptions: SimulatorOptions,
     simulatorControls: SimulatorControls
   ) {
-    const touchscreen =
-      typeof matchMedia === 'function' &&
-      matchMedia('(pointer: coarse)').matches;
-    if (!simulatorOptions.touchJoystick.enabled || !touchscreen) return;
+    if (touchJoystickAvailable(simulatorOptions)) {
+      this.setTouchJoystickShown(true, simulatorOptions, simulatorControls);
+    }
+  }
+
+  private setTouchJoystickShown(
+    shown: boolean,
+    simulatorOptions: SimulatorOptions,
+    simulatorControls: SimulatorControls
+  ) {
+    if (!shown) {
+      // Removing it releases the stick, so walking stops.
+      this.touchJoystickElement?.remove();
+      this.touchJoystickElement = undefined;
+      return;
+    }
+    if (this.touchJoystickElement) return;
     const joystick = document.createElement(
       simulatorOptions.touchJoystick.element
     ) as HTMLElement & {axes: Vector2};
     joystick.axes = simulatorControls.simulatorControllerState.touchJoystick;
+    if (!this.interfaceVisible) joystick.style.display = 'none';
     document.body.appendChild(joystick);
     this.elements.push(joystick);
+    this.touchJoystickElement = joystick;
   }
 
   createOverlayInstructions(
@@ -385,6 +428,7 @@ export class SimulatorInterface {
         simulatorOptions.instructions.overlayElement
       ) as SimulatorOverlayInstructionsHTMLElement;
       element.simulatorMode = simulatorMode;
+      element.touchJoystick = touchJoystickAvailable(simulatorOptions);
       element.visible = false;
       document.body.appendChild(element);
       this.overlayInstructionsElement = element;
@@ -515,6 +559,7 @@ export class SimulatorInterface {
     this.clearOverlayTimers();
     this.overlayInstructionsElement?.remove();
     this.overlayInstructionsElement = undefined;
+    this.touchJoystickElement = undefined;
     this.simulatorOptions = undefined;
     this.settingsElement = undefined;
     this.lighting = undefined;
