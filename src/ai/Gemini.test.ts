@@ -1,7 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import type {LiveConnectParameters, Session} from '@google/genai';
 import {AI} from './AI';
-import {AIOptions} from './AIOptions';
+import {AIOptions, GEMINI_DEFAULT_IMAGE_MODEL} from './AIOptions';
 import {Gemini} from './Gemini';
 
 // Replace the remote provider boundary. AI and Gemini run their real code.
@@ -356,6 +356,80 @@ describe('Gemini queries through AI', () => {
         ],
       })
     );
+  });
+
+  it('forwards Nano Banana 3 image options, uses v1beta for PNG/transparency, and forwards abort signal', async () => {
+    const controller = new AbortController();
+    createInteraction.mockResolvedValue({
+      steps: [
+        {
+          type: 'model_output',
+          content: [{type: 'image', data: 'QkJC', mime_type: 'image/png'}],
+        },
+      ],
+    });
+    expect(
+      await ai.generate(
+        'a ceramic teapot',
+        'image',
+        'Render a 4-angle sprite sheet',
+        GEMINI_DEFAULT_IMAGE_MODEL,
+        {
+          aspectRatio: '4:3',
+          imageSize: '2K',
+          mimeType: 'image/png',
+          background: 'transparent',
+          thinkingLevel: 'medium',
+          signal: controller.signal,
+        }
+      )
+    ).toBe('data:image/png;base64,QkJC');
+    expect(clientConfigs).toEqual([
+      {apiKey: 'query-key', apiVersion: undefined},
+    ]);
+    expect(createInteraction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        api_version: 'v1beta',
+        model: 'gemini-nano-banana-3',
+        system_instruction: 'Render a 4-angle sprite sheet',
+        store: false,
+        response_format: [
+          {
+            type: 'image',
+            aspect_ratio: '4:3',
+            image_size: '2K',
+            mime_type: 'image/png',
+            background: 'transparent',
+          },
+        ],
+        generation_config: {
+          thinking_level: 'medium',
+        },
+      }),
+      {signal: controller.signal}
+    );
+  });
+
+  it('keeps non-beta image options on the default API version without generation_config', async () => {
+    createInteraction.mockResolvedValue({
+      steps: [
+        {
+          type: 'model_output',
+          content: [{type: 'image', data: 'Q0ND', mime_type: 'image/jpeg'}],
+        },
+      ],
+    });
+    expect(
+      await ai.generate('a sunset', 'image', 'Generate an image', undefined, {
+        aspectRatio: '16:9',
+      })
+    ).toBe('data:image/jpeg;base64,Q0ND');
+    const [params] = createInteraction.mock.calls[0];
+    expect(params.api_version).toBeUndefined();
+    expect(params.generation_config).toBeUndefined();
+    expect(params.response_format).toEqual([
+      {type: 'image', aspect_ratio: '16:9'},
+    ]);
   });
 
   it('skips image generation when an array prompt produces no content blocks', async () => {
