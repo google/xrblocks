@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid 0d9fd5c
-* @builddate 2026-12-10T17:20:08.000Z
+* @commitid dbb8055
+* @builddate 2026-12-11T00:55:09.667Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -48,7 +48,7 @@ import { Et as WaitFrame, Nt as Interaction, V as callInitWithDependencyInjectio
 import { a as ShowSimulatorInstructionsEvent, c as SetSimulatorEnvironmentEvent, d as SimulatorOptions, f as Keycodes, h as HAND_JOINT_NAMES, i as SetSimulatorHandPhysicsEvent, n as SimulatorHandPose, o as SetSimulatorModeEvent, r as SetSimulatorPlaneTrackingModeEvent, s as SimulatorHandPoseChangeRequestEvent } from "./HandPoses.js";
 import { i as disposeObjectTree, l as isWebGPURenderer, r as disposeObjectChildren } from "./ThreeDisposal.js";
 import { n as BaseSimulatorCompositor, t as WebGLDirectCompositor } from "./WebGLDirectCompositor.js";
-import { n as SetSimulatorTimeOfDayEvent, t as SetSimulatorDayNightEvent } from "./SimulatorLightingEvents.js";
+import { i as SetSimulatorTimeOfDayEvent, n as SetSimulatorTwoFingerWalkEvent, r as SetSimulatorDayNightEvent, t as SetSimulatorTouchJoystickEvent } from "./SimulatorTouchEvents.js";
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -285,6 +285,7 @@ var SimulatorControllerState = class {
 		this.localControllerPositions = [new THREE.Vector3(-.3, -.1, -.3), new THREE.Vector3(.3, -.1, -.3)];
 		this.localControllerOrientations = [new THREE.Quaternion(), new THREE.Quaternion()];
 		this.currentControllerIndex = 0;
+		this.touchJoystick = new THREE.Vector2();
 	}
 };
 //#endregion
@@ -360,6 +361,8 @@ var SimulatorControlMode = class {
 		const cameraRotation = this.camera.quaternion;
 		const downKeys = this.downKeys;
 		this.applyYawRelativeMovement(Number(downKeys.has(D_CODE$1)) - Number(downKeys.has(A_CODE$1)), this.navMesh.constrained ? 0 : Number(downKeys.has(Q_CODE$1)) - Number(downKeys.has(E_CODE$1)), Number(downKeys.has(S_CODE$1)) - Number(downKeys.has(W_CODE$1)), deltaTime);
+		const { touchJoystick } = this.simulatorControllerState;
+		if (touchJoystick.x !== 0 || touchJoystick.y !== 0) this.applyYawRelativeMovement(touchJoystick.x, 0, touchJoystick.y, deltaTime);
 		if (gp.userData.connected && document.hasFocus()) {
 			const [lx, ly, rx, ry] = gp.getAxes();
 			if (lx !== 0 || ly !== 0) this.applyYawRelativeMovement(lx, 0, ly, deltaTime);
@@ -598,8 +601,7 @@ var SimulatorUserMode = class extends SimulatorControlMode {
 		this.input.mouseController.connect();
 	}
 	onModeDeactivated() {
-		this.touches.clear();
-		this.walking = void 0;
+		this.resetTouches();
 		this.input.mouseController.disconnect();
 	}
 	/**
@@ -612,11 +614,13 @@ var SimulatorUserMode = class extends SimulatorControlMode {
 	}
 	onPointerDown(event) {
 		if (isTouch(event)) {
+			const startsGesture = this.touches.size === 0;
 			this.touches.set(event.pointerId, {
 				x: event.clientX,
 				y: event.clientY
 			});
-			if (this.touches.size > 1) return;
+			if (!startsGesture) return;
+			this.primaryTouch = event.pointerId;
 		}
 		if (event.buttons & 1) {
 			this.input.mouseController.updateMousePositionFromEvent(event);
@@ -626,11 +630,25 @@ var SimulatorUserMode = class extends SimulatorControlMode {
 	onPointerUp(event) {
 		if (isTouch(event)) {
 			this.touches.delete(event.pointerId);
-			if (this.touches.size > 0) return;
+			if (this.touches.size < 2) this.walking = void 0;
+			if (this.touches.size > 0) {
+				if (event.pointerId === this.primaryTouch) {
+					this.primaryTouch = void 0;
+					this.endSelection();
+				}
+				return;
+			}
 		}
-		this.touches.clear();
-		this.walking = void 0;
+		this.resetTouches();
+		this.endSelection();
+	}
+	endSelection() {
 		if (this.input.mouseController.userData.selected) this.input.mouseController.callSelectEnd();
+	}
+	resetTouches() {
+		this.touches.clear();
+		this.primaryTouch = void 0;
+		this.walking = void 0;
 	}
 	onPointerMove(event) {
 		if (isTouch(event)) {
@@ -652,13 +670,13 @@ var SimulatorUserMode = class extends SimulatorControlMode {
 		const movementY = event.clientY - last.y;
 		last.x = event.clientX;
 		last.y = event.clientY;
-		if (this.touches.size > 1) this.walking ??= this.isSelectingNothing();
+		if (this.touches.size > 1) this.walking ??= (this.simulatorOptions?.twoFingerWalk.enabled ?? true) && this.primaryTouch !== void 0 && this.isSelectingNothing();
 		if (this.walking) {
 			const meters = TOUCH_WALK_DISTANCE / ((this.domElement?.clientHeight || window.innerHeight) * this.touches.size);
 			this.applyYawRelativeMovement(movementX * meters, 0, movementY * meters, 1);
 			return;
 		}
-		if (event.pointerId !== this.touches.keys().next().value) return;
+		if (event.pointerId !== this.primaryTouch) return;
 		this.input.mouseController.updateMousePositionFromEvent(event);
 		if (this.isSelectingNothing()) this.rotateOnPointerMove({
 			movementX,
@@ -1770,12 +1788,31 @@ const BUTTON_NAMES = {
 function btnName(index) {
 	return BUTTON_NAMES[index] ?? `Btn ${index}`;
 }
+/** Whether the primary pointer is a finger. */
+function isTouchscreen() {
+	return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+}
+/** Whether any pointer is a finger, including on a mouse-first laptop. */
+function hasTouchscreen() {
+	return typeof matchMedia === "function" && matchMedia("(any-pointer: coarse)").matches || typeof navigator !== "undefined" && navigator.maxTouchPoints > 0;
+}
+/** Hands mode moves the hand rather than the camera, so the stick can't walk. */
+const TOUCH_JOYSTICK_HIDDEN_MODES = ["Hands"];
 var SimulatorInterface = class {
 	constructor(simulatorElementsLoader = loadSimulatorElements) {
 		this.simulatorElementsLoader = simulatorElementsLoader;
 		this.elements = [];
 		this.interfaceVisible = true;
+		this.touchJoystickWanted = false;
+		this.touchSeen = false;
+		this.simulatorMode = "User";
 		this.hasUserInteracted = false;
+		this.onFirstTouch = (event) => {
+			if (event.pointerType !== "touch") return;
+			document.removeEventListener("pointerdown", this.onFirstTouch, { capture: true });
+			this.touchSeen = true;
+			this.syncTouchJoystick();
+		};
 		this.onGamepadConnected = () => {
 			const gp = this.gamepadController;
 			if (!gp || gp.hasShownToast) return;
@@ -1796,6 +1833,7 @@ var SimulatorInterface = class {
 		if (setEnvironment) this.createSimulatorSettingsPanel(simulatorOptions, simulatorControls, setEnvironment, handPhysicsAvailable, lighting, planeTracking);
 		this.showGeminiLivePanel(simulatorOptions);
 		this.createHandPosePanel(simulatorOptions, simulatorHands);
+		this.createTouchJoystick(simulatorOptions, simulatorControls);
 		this.createOverlayInstructions(simulatorOptions, simulatorControls.simulatorMode);
 		this.simulatorHands = simulatorHands;
 		simulatorHands.onHandednessChanged = (handedness) => {
@@ -1819,6 +1857,10 @@ var SimulatorInterface = class {
 			settingsElement.instructionsEnabled = simulatorOptions.instructions.enabled;
 			settingsElement.handPhysicsAvailable = handPhysicsAvailable;
 			settingsElement.handPhysicsEnabled = simulatorOptions.handPhysics.enabled;
+			settingsElement.touchJoystickAvailable = simulatorOptions.touchJoystick.enabled && hasTouchscreen();
+			settingsElement.touchJoystickEnabled = settingsElement.touchJoystickAvailable;
+			settingsElement.twoFingerWalkAvailable = hasTouchscreen() && simulatorOptions.twoFingerWalk.enabled;
+			settingsElement.twoFingerWalkEnabled = settingsElement.twoFingerWalkAvailable;
 			this.settingsElement = settingsElement;
 			this.syncLightingState();
 			this.syncPlaneTrackingState();
@@ -1850,6 +1892,18 @@ var SimulatorInterface = class {
 			});
 			settingsElement.addEventListener(SetSimulatorHandPhysicsEvent.type, (event) => {
 				if (event instanceof SetSimulatorHandPhysicsEvent) simulatorOptions.handPhysics.enabled = event.enabled;
+			});
+			settingsElement.addEventListener(SetSimulatorTouchJoystickEvent.type, (event) => {
+				if (event instanceof SetSimulatorTouchJoystickEvent) {
+					this.touchJoystickWanted = event.enabled;
+					this.syncTouchJoystick();
+				}
+			});
+			settingsElement.addEventListener(SetSimulatorTwoFingerWalkEvent.type, (event) => {
+				if (event instanceof SetSimulatorTwoFingerWalkEvent) {
+					simulatorOptions.twoFingerWalk.enabled = event.enabled;
+					if (this.overlayInstructionsElement) this.overlayInstructionsElement.twoFingerWalk = event.enabled;
+				}
 			});
 			settingsElement.addEventListener(SetSimulatorPlaneTrackingModeEvent.type, (event) => {
 				if (event instanceof SetSimulatorPlaneTrackingModeEvent && planeTracking) Promise.resolve(planeTracking.setMode(event.mode)).then(() => {
@@ -1912,11 +1966,38 @@ var SimulatorInterface = class {
 			this.elements.push(handsPanelElement);
 		}
 	}
+	createTouchJoystick(simulatorOptions, simulatorControls) {
+		this.simulatorControls = simulatorControls;
+		this.simulatorMode = simulatorControls.simulatorMode;
+		this.touchJoystickWanted = simulatorOptions.touchJoystick.enabled && hasTouchscreen();
+		this.touchSeen = isTouchscreen();
+		if (this.touchJoystickWanted && !this.touchSeen) document.addEventListener("pointerdown", this.onFirstTouch, { capture: true });
+		this.syncTouchJoystick();
+	}
+	/** Shows the joystick only where it can walk, and keeps the hint in step. */
+	syncTouchJoystick() {
+		const shown = this.touchJoystickWanted && this.touchSeen && !TOUCH_JOYSTICK_HIDDEN_MODES.includes(this.simulatorMode);
+		if (this.overlayInstructionsElement) this.overlayInstructionsElement.touchJoystick = shown;
+		if (!shown) {
+			this.touchJoystickElement?.remove();
+			this.touchJoystickElement = void 0;
+			return;
+		}
+		if (this.touchJoystickElement || !this.simulatorOptions) return;
+		const joystick = document.createElement(this.simulatorOptions.touchJoystick.element);
+		joystick.axes = this.simulatorControls.simulatorControllerState.touchJoystick;
+		if (!this.interfaceVisible) joystick.style.display = "none";
+		document.body.appendChild(joystick);
+		this.elements.push(joystick);
+		this.touchJoystickElement = joystick;
+	}
 	createOverlayInstructions(simulatorOptions, simulatorMode) {
 		if (simulatorOptions.instructions.enabled && simulatorOptions.instructions.overlayEnabled) {
 			this.overlayInstructionsElement?.remove();
 			const element = document.createElement(simulatorOptions.instructions.overlayElement);
 			element.simulatorMode = simulatorMode;
+			element.touchJoystick = !!this.touchJoystickElement;
+			element.twoFingerWalk = simulatorOptions.twoFingerWalk.enabled;
 			element.visible = false;
 			document.body.appendChild(element);
 			this.overlayInstructionsElement = element;
@@ -1964,6 +2045,8 @@ var SimulatorInterface = class {
 	}
 	setSimulatorMode(mode) {
 		if (this.overlayInstructionsElement) this.overlayInstructionsElement.simulatorMode = mode;
+		this.simulatorMode = mode;
+		this.syncTouchJoystick();
 	}
 	clearOverlayTimers() {
 		if (this.overlayFadeInTimer !== void 0) {
@@ -2003,6 +2086,9 @@ var SimulatorInterface = class {
 		this.clearOverlayTimers();
 		this.overlayInstructionsElement?.remove();
 		this.overlayInstructionsElement = void 0;
+		this.touchJoystickElement = void 0;
+		document.removeEventListener("pointerdown", this.onFirstTouch, { capture: true });
+		this.simulatorControls = void 0;
 		this.simulatorOptions = void 0;
 		this.settingsElement = void 0;
 		this.lighting = void 0;

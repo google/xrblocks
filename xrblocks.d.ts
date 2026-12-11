@@ -2619,6 +2619,15 @@ export declare class SimulatorOptions {
     enabled: boolean;
     element: string;
   };
+  /** An on-screen thumbstick for walking, shown only on touchscreens. */
+  touchJoystick: {
+    enabled: boolean;
+    element: string;
+  };
+  /** Walking by dragging two fingers on a touchscreen. */
+  twoFingerWalk: {
+    enabled: boolean;
+  };
   geminiLivePanel: {
     enabled: boolean;
     element: string;
@@ -7209,6 +7218,11 @@ declare class SimulatorControllerState {
   localControllerPositions: THREE.Vector3[];
   localControllerOrientations: THREE.Quaternion[];
   currentControllerIndex: number;
+  /**
+   * On-screen touch joystick deflection, -1 to 1 on each axis. Positive y is
+   * pulled back, matching a gamepad's left stick.
+   */
+  touchJoystick: THREE.Vector2;
 }
 //#endregion
 //#region src/simulator/handPoses/HandPoseJoints.d.ts
@@ -7512,6 +7526,13 @@ declare class SimulatorInterface {
   private readonly simulatorElementsLoader;
   private elements;
   private interfaceVisible;
+  private touchJoystickElement?;
+  /** Whether the settings and options want the touch joystick. */
+  private touchJoystickWanted;
+  /** Whether the user has touched the screen, or the main pointer is touch. */
+  private touchSeen;
+  private simulatorMode;
+  private simulatorControls?;
   private _gamepadToast?;
   private _gamepadSettings?;
   private gamepadController?;
@@ -7547,6 +7568,10 @@ declare class SimulatorInterface {
   showInstructions(simulatorOptions: SimulatorOptions, simulatorMode?: SimulatorMode): void;
   showGeminiLivePanel(simulatorOptions: SimulatorOptions): void;
   createHandPosePanel(simulatorOptions: SimulatorOptions, simulatorHands: SimulatorHands): void;
+  createTouchJoystick(simulatorOptions: SimulatorOptions, simulatorControls: SimulatorControls): void;
+  private onFirstTouch;
+  /** Shows the joystick only where it can walk, and keeps the hint in step. */
+  private syncTouchJoystick;
   createOverlayInstructions(simulatorOptions: SimulatorOptions, simulatorMode: SimulatorMode): void;
   /**
    * Starts the 5-second idle timer after the simulator finishes initializing.
@@ -7582,6 +7607,10 @@ interface ISimulatorSettingsPanelElement extends HTMLElement {
   instructionsEnabled?: boolean;
   handPhysicsAvailable: boolean;
   handPhysicsEnabled: boolean;
+  touchJoystickAvailable?: boolean;
+  touchJoystickEnabled?: boolean;
+  twoFingerWalkAvailable?: boolean;
+  twoFingerWalkEnabled?: boolean;
   dayNightAvailable: boolean;
   dayNightEnabled: boolean;
   timeOfDay: number;

@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid 0d9fd5c
-* @builddate 2026-12-10T17:20:08.000Z
+* @commitid dbb8055
+* @builddate 2026-12-11T00:55:09.667Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -69,6 +69,32 @@ var SetSimulatorDayNightEvent = class SetSimulatorDayNightEvent extends Event {
 	}
 };
 //#endregion
-export { SetSimulatorTimeOfDayEvent as n, SetSimulatorDayNightEvent as t };
+//#region src/simulator/events/SimulatorTouchEvents.ts
+var SetSimulatorTouchJoystickEvent = class SetSimulatorTouchJoystickEvent extends Event {
+	static {
+		this.type = "setSimulatorTouchJoystick";
+	}
+	constructor(enabled) {
+		super(SetSimulatorTouchJoystickEvent.type, {
+			bubbles: true,
+			composed: true
+		});
+		this.enabled = enabled;
+	}
+};
+var SetSimulatorTwoFingerWalkEvent = class SetSimulatorTwoFingerWalkEvent extends Event {
+	static {
+		this.type = "setSimulatorTwoFingerWalk";
+	}
+	constructor(enabled) {
+		super(SetSimulatorTwoFingerWalkEvent.type, {
+			bubbles: true,
+			composed: true
+		});
+		this.enabled = enabled;
+	}
+};
+//#endregion
+export { SetSimulatorTimeOfDayEvent as i, SetSimulatorTwoFingerWalkEvent as n, SetSimulatorDayNightEvent as r, SetSimulatorTouchJoystickEvent as t };
 
-//# sourceMappingURL=SimulatorLightingEvents.js.map
+//# sourceMappingURL=SimulatorTouchEvents.js.map
