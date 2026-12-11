@@ -11,11 +11,17 @@ function isTouch(event?: MouseEvent): event is PointerEvent {
 }
 
 export class SimulatorUserMode extends SimulatorControlMode {
-  /** Where each finger on the canvas last was, in the order they went down. */
+  /** Where each finger on the canvas last was. */
   private touches = new Map<number, {x: number; y: number}>();
   /**
-   * Whether extra fingers walk. Decided on the first multi-finger move, once
-   * interaction knows whether the first finger landed on empty space.
+   * The finger that started the gesture. Only it points and selects, and once
+   * it lifts no other finger takes over until every finger is up.
+   */
+  private primaryTouch?: number;
+  /**
+   * Whether two fingers walk. Decided when a second finger first moves, once
+   * interaction knows whether the first finger landed on empty space, and
+   * forgotten when fewer than two fingers remain.
    */
   private walking?: boolean;
 
@@ -25,8 +31,7 @@ export class SimulatorUserMode extends SimulatorControlMode {
   }
 
   onModeDeactivated() {
-    this.touches.clear();
-    this.walking = undefined;
+    this.resetTouches();
     this.input.mouseController.disconnect();
   }
 
@@ -41,9 +46,10 @@ export class SimulatorUserMode extends SimulatorControlMode {
 
   onPointerDown(event: MouseEvent) {
     if (isTouch(event)) {
+      const startsGesture = this.touches.size === 0;
       this.touches.set(event.pointerId, {x: event.clientX, y: event.clientY});
-      // Only the first finger points and selects.
-      if (this.touches.size > 1) return;
+      if (!startsGesture) return;
+      this.primaryTouch = event.pointerId;
     }
     if (event.buttons & 1) {
       this.input.mouseController.updateMousePositionFromEvent(event);
@@ -54,13 +60,29 @@ export class SimulatorUserMode extends SimulatorControlMode {
   onPointerUp(event?: MouseEvent) {
     if (isTouch(event)) {
       this.touches.delete(event.pointerId);
-      if (this.touches.size > 0) return;
+      if (this.touches.size < 2) this.walking = undefined;
+      if (this.touches.size > 0) {
+        if (event.pointerId === this.primaryTouch) {
+          this.primaryTouch = undefined;
+          this.endSelection();
+        }
+        return;
+      }
     }
-    this.touches.clear();
-    this.walking = undefined;
+    this.resetTouches();
+    this.endSelection();
+  }
+
+  private endSelection() {
     if (this.input.mouseController.userData.selected) {
       this.input.mouseController.callSelectEnd();
     }
+  }
+
+  private resetTouches() {
+    this.touches.clear();
+    this.primaryTouch = undefined;
+    this.walking = undefined;
   }
 
   onPointerMove(event: MouseEvent) {
@@ -88,7 +110,10 @@ export class SimulatorUserMode extends SimulatorControlMode {
     last.y = event.clientY;
 
     if (this.touches.size > 1) {
-      this.walking ??= this.isSelectingNothing();
+      this.walking ??=
+        (this.simulatorOptions?.twoFingerWalk.enabled ?? true) &&
+        this.primaryTouch !== undefined &&
+        this.isSelectingNothing();
     }
     if (this.walking) {
       // Each finger's share adds up to how far their midpoint moved.
@@ -104,7 +129,7 @@ export class SimulatorUserMode extends SimulatorControlMode {
       );
       return;
     }
-    if (event.pointerId !== this.touches.keys().next().value) return;
+    if (event.pointerId !== this.primaryTouch) return;
     this.input.mouseController.updateMousePositionFromEvent(event);
     if (this.isSelectingNothing()) {
       this.rotateOnPointerMove({movementX, movementY}, this.camera.quaternion);
