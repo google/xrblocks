@@ -121,12 +121,16 @@
           const light = new THREE.HemisphereLight(0xffffff, 0x666666, 2.6);
           this.add(light);
 
+          const stage = new THREE.Group();
+          stage.add(new xb.PlaceInFront());
+          this.add(stage);
+
           const lightPreview = new THREE.Mesh(
             new THREE.SphereGeometry(0.12, 32, 16),
             new THREE.MeshStandardMaterial({color: 0x55ccff})
           );
-          lightPreview.position.set(0, 0.75, -1.1);
-          this.add(lightPreview);
+          lightPreview.position.set(0, -0.73, -1.1);
+          stage.add(lightPreview);
 
           // Card 1: Static Panels
           const card1Title = new xb.UIText({
@@ -341,9 +345,9 @@
               new xb.UIExitButton(),
             ],
           });
-          card1.position.set(-0.52, 1.48, -1.2);
+          card1.position.set(-0.52, 0, -1.2);
           card1.rotation.y = 0.14;
-          this.add(card1);
+          stage.add(card1);
 
           // Card 2: Dynamic Panels
           const card2Title = new xb.UIText({
@@ -433,12 +437,12 @@
             },
             children: [card2Title, dynSection],
           });
-          card2.position.set(0.48, 1.48, -1.2);
+          card2.position.set(0.48, 0, -1.2);
           card2.rotation.y = -0.14;
-          this.add(card2);
+          stage.add(card2);
         }
 
-        update(delta) {
+        update() {
           const time = performance.now() / 1000;
 
           if (this.dyn1 && this.dyn1.panel) {

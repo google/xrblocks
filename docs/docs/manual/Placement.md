@@ -5,13 +5,15 @@ title: Placement Scripts
 
 # Placement scripts
 
-Placement scripts keep an object in a useful spatial relationship after it is
-in the scene. They can keep a card near the viewer, make a label follow a
-moving object, face content toward the camera, move an object in an orbit, or
-animate visibility.
+Placement scripts position an object in a useful spatial relationship after it
+is in the scene. They can place content once in front of the viewer when a
+session starts, keep a card near the viewer, make a label follow a moving
+object, face content toward the camera, move an object in an orbit, or animate
+visibility.
 
-They are different from one-time room placement. Use
-`xb.world.placeOnHorizontalSurface()` to find a physical surface once. Use a
+They are different from room-surface placement. Use
+`xb.world.placeOnHorizontalSurface()` to find a physical surface once. Use
+`PlaceInFront` for one-time initial camera-relative placement, or use another
 placement script when XR Blocks must update the object's transform over time.
 
 ## How they work
@@ -60,16 +62,67 @@ read and write the correct world or local transform as required.
 
 ## Choose a script
 
-| Script                                                      | Transform or state that it controls | Typical use                                                  |
-| ----------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------ |
-| [`FollowHead`](/api/classes/FollowHead)                     | Position                            | A view-relative HUD or tool palette                          |
-| [`FollowObject`](/api/classes/FollowObject)                 | Position, rotation, or both         | A label, companion, or proxy that tracks another object      |
-| [`FaceCamera`](/api/classes/FaceCamera)                     | Rotation                            | Readable world-space UI and labels                           |
-| [`Orbit`](/api/classes/Orbit)                               | Position                            | Satellites, indicators, and animated displays around a focus |
-| [`VisibilityTransition`](/api/classes/VisibilityTransition) | Visibility and scale                | Show, hide, or toggle content without an abrupt change       |
+| Script                                                      | Transform or state that it controls | Typical use                                                            |
+| ----------------------------------------------------------- | ----------------------------------- | ---------------------------------------------------------------------- |
+| [`PlaceInFront`](/api/classes/PlaceInFront)                 | Initial position and rotation       | One-time camera-relative placement for UI cards and user-facing stages |
+| [`FollowHead`](/api/classes/FollowHead)                     | Position                            | A view-relative HUD or tool palette                                    |
+| [`FollowObject`](/api/classes/FollowObject)                 | Position, rotation, or both         | A label, companion, or proxy that tracks another object                |
+| [`FaceCamera`](/api/classes/FaceCamera)                     | Rotation                            | Readable world-space UI and labels                                     |
+| [`Orbit`](/api/classes/Orbit)                               | Position                            | Satellites, indicators, and animated displays around a focus           |
+| [`VisibilityTransition`](/api/classes/VisibilityTransition) | Visibility and scale                | Show, hide, or toggle content without an abrupt change                 |
 
 These scripts do not create visible content. They control the parent that owns
 them.
+
+## Place content in front of the viewer
+
+`PlaceInFront` places its parent once relative to the viewer's initial
+horizontal eye pose (camera position plus horizontal yaw, ignoring pitch and
+roll). By default, it captures the parent's initial local `position` and
+`quaternion` during `init()`, so an angled card or a `THREE.Group` stage keeps
+its eye-relative layout.
+
+```js
+const card = new xb.UICard({
+  size: {width: 0.6, height: 0.35},
+  children: [new xb.UIText({text: 'Hello XR'})],
+});
+card.position.set(0, 0, -1.1);
+card.add(new xb.PlaceInFront());
+
+xb.add(card);
+```
+
+`PlaceInFront` handles all three launch paths automatically and invokes
+`onPlaced` after every successful placement (including manual `place()` calls):
+
+- **Desktop fallback**: places relative to the current camera during `init()`
+  when not presenting WebXR.
+- **Desktop simulator**: re-places when `onSimulatorStarted()` runs, and
+  adjusts once on the first simulator frame if the camera pose changes (such as
+  navmesh spawn clamping).
+- **WebXR**: waits for the first tracked frame with a valid `XRViewerPose`
+  after `onXRSessionStarted()`, then places.
+
+Because `PlaceInFront` re-places its parent on each simulator or XR session
+start, entering WebXR after moving a card in the simulator re-frames it for the
+headset user. Pass `offset` to override the parent's initial local position,
+pass `onPlaced` to react after every successful placement (such as syncing
+physics, or revealing an XR-only panel when `xb.core.renderer?.xr?.isPresenting`
+is true), or call `place()` to re-apply the offset on demand:
+
+```js
+const placeInFront = new xb.PlaceInFront({
+  offset: new THREE.Vector3(0, -0.1, -1.0),
+  onPlaced: () => {
+    card.visible = true;
+  },
+});
+card.add(placeInFront);
+
+// Later, on a reset action:
+placeInFront.place();
+```
 
 ## Keep content near the viewer
 
@@ -293,6 +346,8 @@ card.add(follow);
 On resume, scripts that track a spatial relationship use the manipulated pose
 as their new baseline:
 
+- `PlaceInFront` keeps the manipulated pose until the next simulator or XR
+  session start.
 - `FollowHead` captures a new camera-space offset.
 - `FollowObject` captures new world position and rotation offsets.
 - `Orbit` restarts from the manipulated position and refreshes overlap bounds.

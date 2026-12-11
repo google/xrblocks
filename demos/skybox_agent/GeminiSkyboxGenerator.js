@@ -151,7 +151,8 @@ export class GeminiSkyboxGenerator extends xb.Script {
       children: [this.statusText, responseDisplay, this.toggleButton],
     });
 
-    this.textPanel.position.set(0, 1.2, -2);
+    this.textPanel.position.set(0, -0.3, -2);
+    this.textPanel.add(new xb.PlaceInFront());
     this.add(this.textPanel);
   }
 

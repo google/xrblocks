@@ -25,9 +25,13 @@ export class WindowReceiver extends xb.Script {
     // Variables for tracking simulator behavior
     this.simulatorRunning = false;
     this.localPreviewStarted = false;
+    this.screensRoot = new THREE.Group();
+    this.screensPlacement = new xb.PlaceInFront();
+    this.screensRoot.add(this.screensPlacement);
   }
 
   init() {
+    this.add(this.screensRoot);
     const isLocalhost =
       window.location.hostname === 'localhost' ||
       window.location.hostname === '127.0.0.1';
@@ -99,8 +103,9 @@ export class WindowReceiver extends xb.Script {
       position = lastPanel.position.clone().add(rotatedOffset);
       rotation = lastPanel.quaternion.clone();
     } else {
-      // Otherwise, use the default position for the first panel.
-      position = new THREE.Vector3(0, xb.core.user.height, this.screenDistance);
+      // Otherwise, place the screens root relative to the current camera pose.
+      this.screensPlacement.place();
+      position = new THREE.Vector3(0, 0, this.screenDistance);
     }
 
     const panel = new WindowView({
@@ -122,7 +127,7 @@ export class WindowReceiver extends xb.Script {
 
     panel.load(windowStream);
 
-    this.add(panel);
+    this.screensRoot.add(panel);
     this.sharedWindows.set(streamId, {panel, stream: windowStream});
     this.panels.push(panel);
   }
@@ -191,7 +196,7 @@ export class WindowReceiver extends xb.Script {
     this.sharedWindows.delete(streamId);
     this.panels = this.panels.filter((p) => p !== panel);
 
-    this.remove(panel);
+    this.screensRoot.remove(panel);
     panel.dispose();
     stream.dispose();
     console.log(`Cleanup complete for stream: ${streamId}`);

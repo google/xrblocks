@@ -11,13 +11,18 @@ const DRONE_FBX_FILE =
 export class Drone extends xb.Script {
   rigidBody?: RAPIER.RigidBody;
   keyboardControls = new DroneKeyboardControls();
+  private readonly placeInFront = new xb.PlaceInFront({
+    offset: new THREE.Vector3(0, 0, -1),
+    onPlaced: () => this.syncRigidBody(),
+  });
 
   constructor(
     private moveSpeed = 1.0,
     private rotationSpeed = 0.08
   ) {
     super();
-    this.add(this.keyboardControls);
+    this.position.set(0, 0, -1);
+    this.add(this.keyboardControls, this.placeInFront);
     this.moveSpeed = moveSpeed;
     this.rotationSpeed = rotationSpeed;
   }
@@ -26,15 +31,6 @@ export class Drone extends xb.Script {
     this.add(new THREE.HemisphereLight(0xffffff, 0x666666, /*intensity=*/ 3));
     xb.add(this.createInstructions());
     await this.loadDroneModel();
-    this.resetDrone();
-  }
-
-  onXRSessionStarted() {
-    this.resetDrone();
-  }
-
-  onSimulatorStarted() {
-    this.resetDrone();
   }
 
   loadDroneModel() {
@@ -104,7 +100,8 @@ export class Drone extends xb.Script {
         new xb.UIExitButton(),
       ],
     });
-    card.position.set(0, 1.1, -1.2);
+    card.position.set(0, -0.3, -1.2);
+    card.add(new xb.PlaceInFront());
     card.name = 'Drone controls';
     return card;
   }
@@ -158,16 +155,13 @@ export class Drone extends xb.Script {
     this.setRotationFromQuaternion(rotation);
   }
 
+  private syncRigidBody() {
+    this.setPosition(this.position);
+    this.setRotation(this.quaternion);
+  }
+
   resetDrone() {
     console.log('Resetting drone');
-    const camera = xb.core.camera;
-    camera.updateMatrixWorld();
-    this.position.set(0, 0, -1).applyMatrix4(camera.matrixWorld);
-    this.setPosition(this.position);
-    xb.extractYaw(
-      this.quaternion.setFromRotationMatrix(camera.matrixWorld),
-      this.quaternion
-    );
-    this.setRotation(this.quaternion);
+    this.placeInFront.place();
   }
 }

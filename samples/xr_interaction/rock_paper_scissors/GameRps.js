@@ -116,6 +116,8 @@ export class GameRps extends xb.Script {
         new xb.UIExitButton(),
       ],
     });
+    this.card.position.set(0, 0.05, -1.35);
+    this.card.add(new xb.PlaceInFront());
     this.card.name = 'Rock Paper Scissors card';
     this.add(this.card);
   }
@@ -148,7 +150,6 @@ export class GameRps extends xb.Script {
 
   init() {
     this.add(new THREE.HemisphereLight(0xffffff, 0x64748b, 3));
-    this.card.position.set(0, xb.user.height + 0.05, -1.35);
 
     const gestures = xb.core.gestureRecognition;
     this.onGesture = (event) => this.handleGesture(event.detail);

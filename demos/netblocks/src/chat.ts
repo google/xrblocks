@@ -244,8 +244,9 @@ class ChatSample extends NetSample {
         keyboard,
       ],
     });
-    card.position.set(-0.8, 1.4, -1.3);
+    card.position.set(-0.8, -0.1, -1.3);
     card.rotation.y = Math.PI / 8;
+    card.add(new xb.PlaceInFront());
     this.add(card);
   }
 }
