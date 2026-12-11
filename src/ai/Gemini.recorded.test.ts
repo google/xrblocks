@@ -1,6 +1,6 @@
 import {setDefaultBaseUrls} from '@google/genai';
 import type {ChildProcess} from 'node:child_process';
-import {mkdirSync} from 'node:fs';
+import {mkdirSync, readdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {startTestServer, stopTestServer} from 'test-server-sdk';
 import {afterAll, beforeAll, describe, expect, it} from 'vitest';
@@ -23,6 +23,72 @@ const RECORD = process.env.MODE === 'record';
 // Replays never reach Google, so any key works there.
 const API_KEY = (RECORD && process.env.GEMINI_API_KEY) || 'replay-key';
 const ROOT = resolve(import.meta.dirname, '../../test/gemini');
+const SENSITIVE_HEADER_PATTERN =
+  /^(x-google-|x-goog-|authorization$|cookie$|set-cookie$|proxy-authorization$)/i;
+const INTERNAL_CONTENT_PATTERN =
+  /\/bns\/|BUILD=GOOGLE3|Mentat oracle|borg_user:|borg_job:/i;
+
+interface RecordedInteraction {
+  request?: {headers?: Record<string, string>};
+  response?: {headers?: Record<string, string>};
+}
+
+interface RecordedFixture {
+  interactions?: RecordedInteraction[];
+}
+
+function stripSensitiveHeaders(headers: Record<string, string> | undefined) {
+  if (!headers) return false;
+  let changed = false;
+  for (const key of Object.keys(headers)) {
+    if (SENSITIVE_HEADER_PATTERN.test(key)) {
+      delete headers[key];
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** Removes internal Google and credential headers from recorded JSON fixtures. */
+function sanitizeRecordings(recordingDir: string): void {
+  for (const name of readdirSync(recordingDir)) {
+    if (!name.endsWith('.json')) continue;
+    const file = resolve(recordingDir, name);
+    const data = JSON.parse(readFileSync(file, 'utf8')) as RecordedFixture;
+    let changed = false;
+    for (const interaction of data.interactions ?? []) {
+      if (stripSensitiveHeaders(interaction.request?.headers)) changed = true;
+      if (stripSensitiveHeaders(interaction.response?.headers)) changed = true;
+    }
+    if (changed) {
+      writeFileSync(file, JSON.stringify(data, null, 2));
+    }
+  }
+}
+
+function assertRecordingsSanitized(recordingDir: string): void {
+  for (const name of readdirSync(recordingDir)) {
+    const file = resolve(recordingDir, name);
+    const raw = readFileSync(file, 'utf8');
+    expect(raw, `${name} contains internal routing metadata`).not.toMatch(
+      INTERNAL_CONTENT_PATTERN
+    );
+    if (!name.endsWith('.json')) continue;
+    const data = JSON.parse(raw) as RecordedFixture;
+    for (const interaction of data.interactions ?? []) {
+      for (const headers of [
+        interaction.request?.headers,
+        interaction.response?.headers,
+      ]) {
+        for (const key of Object.keys(headers ?? {})) {
+          expect(key, `${name} exposes sensitive header ${key}`).not.toMatch(
+            SENSITIVE_HEADER_PATTERN
+          );
+        }
+      }
+    }
+  }
+}
 // A 16x16 red PNG.
 const RED_PNG =
   'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGklEQVR42mO8IyfHQApgYiARjGoY1TB0NAAAjEsBOPY5fDQAAAAASUVORK5CYII=';
@@ -69,6 +135,11 @@ afterAll(async () => {
   ai?.dispose();
   setDefaultBaseUrls({geminiUrl: undefined});
   if (server) await stopTestServer(server);
+  if (RECORD) {
+    const recordingDir = resolve(ROOT, 'recordings');
+    sanitizeRecordings(recordingDir);
+    assertRecordingsSanitized(recordingDir);
+  }
 });
 
 function text(reply: Awaited<ReturnType<AI['query']>>) {
@@ -165,4 +236,9 @@ describe('Gemini requests against recorded API traffic', () => {
     await ai.stopLiveSession();
     expect(transcript.join('')).toMatch(/hello/i);
   }, 60_000);
+
+  it('stores no internal Google or credential headers in recordings', () => {
+    if (RECORD) return;
+    assertRecordingsSanitized(resolve(ROOT, 'recordings'));
+  });
 });
