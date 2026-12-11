@@ -17,7 +17,7 @@ options.sound.speechRecognizer.playSimulatorActivationSounds = true;
 
 options.reticles.enabled = true;
 options.xrButton.showEnterSimulatorButton = true;
-options.setAppTitle('Nano Banana 3D');
+options.setAppTitle('3D Object Generation with Nano Banana');
 options.setAppDescription(
   'Speak an object to generate a 4-angle 2K texture, depth, and normal sheet ' +
     'with Gemini Nano Banana 3 and reconstruct a manipulable 3D mesh.'

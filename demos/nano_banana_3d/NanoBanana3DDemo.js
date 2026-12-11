@@ -229,8 +229,8 @@ export class NanoBanana3DDemo extends xb.Script {
       style: {flexDirection: 'column', gap: 12, padding: 20},
       children: [
         new xb.UIText({
-          text: 'Nano Banana 3D',
-          style: {fontSize: 26, fontWeight: 'bold'},
+          text: '3D Object Generation with Nano Banana',
+          style: {fontSize: 22, fontWeight: 'bold', lineHeight: 1.25},
         }),
         new xb.UIText({
           text: 'Voice-driven 4-angle 3D generation & editing',

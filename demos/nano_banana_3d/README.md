@@ -1,4 +1,4 @@
-# Nano Banana 3D
+# 3D Object Generation with Nano Banana
 
 Voice-driven 3D object generation and iterative editing for XR Blocks powered by **Gemini Nano Banana 3** (`gemini-nano-banana-3`) and [`xrblocks/addons/generative3d`](../../src/addons/generative3d/README.md).
 

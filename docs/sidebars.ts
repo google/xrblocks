@@ -99,7 +99,7 @@ const sidebars: SidebarsConfig = {
         'samples/XR-Poet',
         'samples/Gemini-XRObject',
         'samples/Objects-3D',
-        'samples/Nano-Banana-3D',
+        'samples/3D-Object-Generation',
         'samples/Language-Detector',
         'samples/Gemini-Icebreakers',
         'samples/Collaborative-Roomcraft',
