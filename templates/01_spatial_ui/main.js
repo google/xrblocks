@@ -139,7 +139,8 @@ class SpatialUiScene extends xb.Script {
         new xb.UIExitButton(),
       ],
     });
-    card.position.set(0, 1.45, -1.1);
+    card.position.set(0, 0, -1.1);
+    card.add(new xb.PlaceInFront());
     this.add(card);
   }
 }

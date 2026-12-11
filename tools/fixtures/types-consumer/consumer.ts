@@ -23,6 +23,12 @@ declare const world: World;
 declare const speech: SpeechRecognizer;
 
 const options = new Options();
+const defaultCameraY: number = options.simulator.initialCameraPosition.y;
+const defaultEyeHeight: number = options.simulator.navMesh.eyeHeight;
+const defaultCameraFov: number = options.camera.fov;
+void defaultCameraY;
+void defaultEyeHeight;
+void defaultCameraFov;
 options.physics.RAPIER = rapier;
 options.physics.RAPIER = compat;
 options.physics.RAPIER = simd;

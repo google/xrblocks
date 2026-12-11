@@ -9,8 +9,9 @@ const SELECTED_HOVER_BLUE = '#6ba3ed';
 // and there is one number to nudge rather than six.
 //
 // The cards were laid out large enough that the two upper ones topped out ~22 cm
-// above the 1.5 m default eye height, which reads as looming rather than at
-// hand. Scaling and dropping them puts every top edge at or below eye level.
+// above eye level, which reads as looming rather than at hand. Scaling and
+// dropping them relative to the user's eye height puts every top edge at or
+// below eye level.
 const CARD_SCALE = 0.85;
 const CARD_Y_OFFSET = -0.1;
 // UICard divides its metric size by `pixelSize` to get the layout box, so
@@ -70,7 +71,7 @@ export class GNMSpatialUI {
     card.name = name;
     card.position.set(x, y + CARD_Y_OFFSET, z);
     card.quaternion.setFromEuler(new THREE.Euler(0, rotationY, 0));
-    this.scene.add(card);
+    (this.scene.stage ?? this.scene).add(card);
     return card;
   }
 
@@ -143,7 +144,7 @@ export class GNMSpatialUI {
   }
 
   buildSampleCard() {
-    const card = this.card('GNMSample', 0.6, 'auto', -0.62, 1.32, -0.46, 0.6);
+    const card = this.card('GNMSample', 0.6, 'auto', -0.62, -0.18, -0.46, 0.6);
     this.header(card, 'face', 'GNM Sample');
     this.sectionLabel(card, 'IDENTITY');
 
@@ -250,7 +251,7 @@ export class GNMSpatialUI {
   }
 
   buildMotionCard() {
-    const card = this.card('GNMMotion', 0.52, 'auto', 0.62, 1.52, -0.46, -0.6);
+    const card = this.card('GNMMotion', 0.52, 'auto', 0.62, 0.02, -0.46, -0.6);
     this.header(card, 'animation', 'Motion');
 
     const scene = this.scene;
@@ -307,7 +308,7 @@ export class GNMSpatialUI {
   }
 
   buildViewCard() {
-    const card = this.card('GNMView', 0.52, 'auto', 0.64, 1.08, -0.46, -0.6);
+    const card = this.card('GNMView', 0.52, 'auto', 0.64, -0.42, -0.46, -0.6);
     this.header(card, 'visibility', 'View');
 
     const scene = this.scene;

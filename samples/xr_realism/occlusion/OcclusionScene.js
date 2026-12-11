@@ -87,7 +87,8 @@ export class OcclusionScene extends xb.Script {
         new xb.UIExitButton(),
       ],
     });
-    card.position.set(0, 1.15, -1.2);
+    card.position.set(0, -0.3, -1.2);
+    card.add(new xb.PlaceInFront());
     card.name = 'Occlusion instructions';
     return card;
   }

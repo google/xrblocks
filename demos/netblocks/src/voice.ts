@@ -184,8 +184,9 @@ class VoiceSample extends NetSample {
     content.add(this._spatialStatus, this._spatialVoiceBtn);
     panel.add(content);
 
-    panel.position.set(-1.0, 1.5, -1.4);
+    panel.position.set(-1.0, 0, -1.4);
     panel.rotation.y = Math.PI / 8;
+    panel.add(new xb.PlaceInFront());
     this.add(panel);
   }
   private _applyLook() {

@@ -1,0 +1,29 @@
+# 3D Object Generation with Nano Banana
+
+Voice-driven 3D object generation and iterative editing for XR Blocks powered by **Gemini Nano Banana 3** (`gemini-nano-banana-3`) and [`xrblocks/addons/generative3d`](../../src/addons/generative3d/README.md).
+
+## How it works
+
+1. Tap **Speak** (or **Sample**) on the XR Blocks spatial UI card and describe an object.
+2. **Two-pass 2K generation (default)**:
+   - **Step 1**: Nano Banana 3 generates a `4:1` 2K transparent RGBA PNG turnaround strip (`4096×1024`, i.e., `1024×1024` per angle across Front, Right, Back, Left).
+   - **Step 2**: Nano Banana 3 generates pixel-locked `4:1` 2K depth and camera-space OpenGL normal strips in parallel from that exact albedo strip.
+3. **Off-main-thread Web Worker meshing & UV baking**: `xrblocks/addons/generative3d` runs volumetric visual-hull + depth/normal fusion, Surface Nets extraction, small-island pruning, and 1024×1024 2×2 UV atlas baking (`map` + `ObjectSpaceNormalMap`) inside a zero-dependency Web Worker.
+4. **Iterative voice editing**: Tap **Edit** on any generated object to modify its colors, materials, or accessories by voice (e.g., _"turn it emerald green with gold wings and add a tiny golden crown"_) while locking pose and scale across all four views.
+5. The reconstructed 3D mesh mounts on `xb.ModelViewer` so you can grab, move, rotate, and scale it.
+
+## Running locally
+
+```bash
+npm run build
+npm run serve
+```
+
+Open `http://127.0.0.1:8080/demos/nano_banana_3d/` in Chrome and enter a prototype Gemini API key (kept in page memory only — never ship API keys in production clients).
+
+### Useful URL parameters
+
+- `?mode=single-pass`: switch from the default two-pass workflow to a single `4:3` 2K image call.
+- `?demo=vase` (or `torus`, `sphere`): run the full Web Worker reconstruction and UV baking pipeline offline without an API key.
+- `?debug=1`: automatically expand the 4×3 sheet inspector inside the spatial UI card.
+- `?formFactor=desktop`: launch straight into the desktop XR simulator.

@@ -140,7 +140,8 @@ export class MagicWindow extends xb.Script {
       this.material
     );
     this.plane.add(this.windowFrame_);
-    this.plane.position.set(0, 1.5, -1.2);
+    this.plane.position.set(0, 0, -1.2);
+    this.plane.add(new xb.PlaceInFront());
     this.add(this.plane);
 
     // Quick keyboard control until the spatial panel lands: B cycles backdrop.

@@ -203,6 +203,8 @@ export class VisualSearchDemo extends xb.Script {
       ],
     });
     this.card.name = 'Visual search card';
+    this.card.position.set(0, -0.15, -1.1);
+    this.card.add(new xb.PlaceInFront());
     this.add(this.card);
   }
 
@@ -256,7 +258,6 @@ export class VisualSearchDemo extends xb.Script {
   init() {
     if (this.disposed) return Promise.resolve();
     if (this.initializing) return this.initializing;
-    this.card.position.set(0, xb.user.height - 0.15, -1.1);
     this.camera = xb.core.deviceCamera;
     if (this.camera) {
       this.onCameraStateChange = () => this.showLive();

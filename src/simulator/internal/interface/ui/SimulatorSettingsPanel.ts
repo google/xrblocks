@@ -11,6 +11,10 @@ import {
 } from '../../../events/SimulatorLightingEvents.js';
 import {SetSimulatorModeEvent} from '../../../events/SimulatorModeEvents.js';
 import {SetSimulatorHandPhysicsEvent} from '../../../events/SimulatorPhysicsEvents.js';
+import {
+  SetSimulatorTouchJoystickEvent,
+  SetSimulatorTwoFingerWalkEvent,
+} from '../../../events/SimulatorTouchEvents.js';
 import {SetSimulatorPlaneTrackingModeEvent} from '../../../events/SimulatorPlaneTrackingEvents.js';
 import {ISimulatorSettingsPanelElement} from '../../../interfaces/ISimulatorSettingsPanelElement.js';
 import {
@@ -215,6 +219,10 @@ export class SimulatorSettingsPanel
   @property({type: Boolean}) instructionsEnabled = false;
   @property({type: Boolean}) handPhysicsAvailable = false;
   @property({type: Boolean}) handPhysicsEnabled = false;
+  @property({type: Boolean}) touchJoystickAvailable = false;
+  @property({type: Boolean}) touchJoystickEnabled = false;
+  @property({type: Boolean}) twoFingerWalkAvailable = false;
+  @property({type: Boolean}) twoFingerWalkEnabled = false;
   @property({type: Boolean}) dayNightAvailable = false;
   @property({type: Boolean}) dayNightEnabled = false;
   @property({type: Number}) timeOfDay = 0;
@@ -225,8 +233,64 @@ export class SimulatorSettingsPanel
   @state() private _isOpen = false;
 
   private _togglePanel() {
-    this._isOpen = !this._isOpen;
+    this._setOpen(!this._isOpen);
   }
+
+  private _setOpen(open: boolean) {
+    this._isOpen = open;
+    // Listen only while open, so a closed panel costs nothing per tap.
+    if (open) {
+      document.addEventListener('pointerdown', this._onDocumentPointerDown, {
+        capture: true,
+      });
+      document.addEventListener('keydown', this._onDocumentKeyDown);
+    } else {
+      document.removeEventListener('pointerdown', this._onDocumentPointerDown, {
+        capture: true,
+      });
+      document.removeEventListener('keydown', this._onDocumentKeyDown);
+    }
+  }
+
+  disconnectedCallback() {
+    this._setOpen(false);
+    this._stopSwallowingClick();
+    super.disconnectedCallback();
+  }
+
+  /**
+   * A tap or click outside the open panel only closes it. It doesn't also
+   * select, look, walk or lock the pointer in the scene underneath.
+   */
+  private _onDocumentPointerDown = (event: PointerEvent) => {
+    if (event.composedPath().includes(this)) return;
+    event.stopPropagation();
+    event.preventDefault();
+    this._setOpen(false);
+    // The click that follows this press belongs to the dismiss too.
+    document.addEventListener('click', this._swallowClick, {capture: true});
+    document.addEventListener('pointerdown', this._stopSwallowingClick, {
+      capture: true,
+    });
+  };
+
+  private _swallowClick = (event: MouseEvent) => {
+    event.stopPropagation();
+    event.preventDefault();
+    this._stopSwallowingClick();
+  };
+
+  /** A press that produced no click must not leave the next click blocked. */
+  private _stopSwallowingClick = () => {
+    document.removeEventListener('click', this._swallowClick, {capture: true});
+    document.removeEventListener('pointerdown', this._stopSwallowingClick, {
+      capture: true,
+    });
+  };
+
+  private _onDocumentKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') this._setOpen(false);
+  };
 
   private _onEnvironmentChange(e: Event) {
     const select = e.target as HTMLSelectElement;
@@ -247,6 +311,22 @@ export class SimulatorSettingsPanel
     this.handPhysicsEnabled = input.checked;
     this.dispatchEvent(
       new SetSimulatorHandPhysicsEvent(this.handPhysicsEnabled)
+    );
+  }
+
+  private _onTouchJoystickChange(e: Event) {
+    const input = e.target as HTMLInputElement;
+    this.touchJoystickEnabled = input.checked;
+    this.dispatchEvent(
+      new SetSimulatorTouchJoystickEvent(this.touchJoystickEnabled)
+    );
+  }
+
+  private _onTwoFingerWalkChange(e: Event) {
+    const input = e.target as HTMLInputElement;
+    this.twoFingerWalkEnabled = input.checked;
+    this.dispatchEvent(
+      new SetSimulatorTwoFingerWalkEvent(this.twoFingerWalkEnabled)
     );
   }
 
@@ -275,7 +355,7 @@ export class SimulatorSettingsPanel
   }
 
   private _onShowInstructions() {
-    this._isOpen = false;
+    this._setOpen(false);
     this.dispatchEvent(new ShowSimulatorInstructionsEvent(this.simulatorMode));
   }
 
@@ -407,6 +487,34 @@ export class SimulatorSettingsPanel
           </label>
         </div>
 
+        ${this.touchJoystickAvailable
+          ? html`
+              <div class="form-group">
+                <label class="checkbox-label">
+                  <span>Touch Joystick</span>
+                  <input
+                    type="checkbox"
+                    .checked=${this.touchJoystickEnabled}
+                    @change=${this._onTouchJoystickChange}
+                  />
+                </label>
+              </div>
+            `
+          : ''}
+        ${this.twoFingerWalkAvailable
+          ? html`
+              <div class="form-group">
+                <label class="checkbox-label">
+                  <span>Two-Finger Move</span>
+                  <input
+                    type="checkbox"
+                    .checked=${this.twoFingerWalkEnabled}
+                    @change=${this._onTwoFingerWalkChange}
+                  />
+                </label>
+              </div>
+            `
+          : ''}
         ${this.instructionsEnabled
           ? html`
               <div class="form-group">

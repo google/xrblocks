@@ -9,20 +9,31 @@ import {UITextInput} from '../../src/ui/components/UITextInput';
 import {UIScrollView} from '../../src/ui/components/UIScrollView';
 
 vi.mock('xrblocks', async () => {
-  const [script, card, panel, text, input, scroll, button, element] =
-    await Promise.all([
-      import('../../src/core/Script'),
-      import('../../src/ui/components/UICard'),
-      import('../../src/ui/components/UIPanel'),
-      import('../../src/ui/components/UIText'),
-      import('../../src/ui/components/UITextInput'),
-      import('../../src/ui/components/UIScrollView'),
-      import('../../src/ui/components/UIButton'),
-      import('../../src/ui/UIElement'),
-    ]);
+  const [
+    script,
+    placeInFront,
+    card,
+    panel,
+    text,
+    input,
+    scroll,
+    button,
+    element,
+  ] = await Promise.all([
+    import('../../src/core/Script'),
+    import('../../src/placement/PlaceInFront'),
+    import('../../src/ui/components/UICard'),
+    import('../../src/ui/components/UIPanel'),
+    import('../../src/ui/components/UIText'),
+    import('../../src/ui/components/UITextInput'),
+    import('../../src/ui/components/UIScrollView'),
+    import('../../src/ui/components/UIButton'),
+    import('../../src/ui/UIElement'),
+  ]);
   return {
     Script: script.Script,
     MeshScript: script.MeshScript,
+    PlaceInFront: placeInFront.PlaceInFront,
     Context: class {},
     UICard: card.UICard,
     UIPanel: panel.UIPanel,
@@ -208,7 +219,7 @@ describe('GemmaScene', () => {
     expect(scene.objects.every((object) => object.xb.manipulation)).toBe(true);
     expect(scene.panel.xb.manipulation).toBeTruthy();
     expect(scene.panel.size.width).toBe(0.98);
-    expect(scene.panel.position.toArray()).toEqual([0, 1.65, -0.75]);
+    expect(scene.panel.position.toArray()).toEqual([0, 0.15, -0.75]);
     expect(
       scene.objects.every(
         (object) =>

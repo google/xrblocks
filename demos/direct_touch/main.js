@@ -107,7 +107,7 @@ class DirectTouchTarget extends xb.MeshScript {
 
     const status = createTextCard({
       name: `${name} status`,
-      position: new THREE.Vector3(position.x, 1.2, -0.63),
+      position: new THREE.Vector3(position.x, -0.3, -0.63),
       size: {width: 0.245, height: 0.13},
       title: name,
       text: 'WAITING',
@@ -229,12 +229,12 @@ class DirectTouchLab extends xb.Script {
       })
     );
     board.name = 'Direct touch diagnostic board';
-    board.position.set(0, 1.45, -0.68);
+    board.position.set(0, -0.05, -0.68);
     board.xb = {pointerEvents: 'none'};
 
     const {card: title} = createTextCard({
       name: 'Direct touch lab title',
-      position: new THREE.Vector3(0, 1.77, -0.64),
+      position: new THREE.Vector3(0, 0.27, -0.64),
       size: {width: 0.76, height: 0.12},
       title: 'DIRECT TOUCH LAB',
       text: 'Touch a pad. Pinch while touching to test grab.',
@@ -246,26 +246,29 @@ class DirectTouchLab extends xb.Script {
       new DirectTouchTarget({
         name: 'TOUCH + SELECT',
         color: BASE_COLORS.select,
-        position: new THREE.Vector3(-0.27, 1.48, -0.62),
+        position: new THREE.Vector3(-0.27, -0.02, -0.62),
       }),
       new DirectTouchTarget({
         name: 'PREVENT SELECT',
         color: BASE_COLORS.prevent,
-        position: new THREE.Vector3(0, 1.48, -0.62),
+        position: new THREE.Vector3(0, -0.02, -0.62),
         preventSelection: true,
       }),
       new DirectTouchTarget({
         name: 'TOUCH + GRAB',
         color: BASE_COLORS.grab,
-        position: new THREE.Vector3(0.27, 1.48, -0.62),
+        position: new THREE.Vector3(0.27, -0.02, -0.62),
       }),
     ];
 
-    this.add(board, title);
+    const stage = new THREE.Group();
+    stage.add(board, title, new xb.PlaceInFront());
     for (const target of targets) {
-      this.add(target, target.status, target.contactMarker);
+      stage.add(target, target.status);
+      this.add(target.contactMarker);
       target.update();
     }
+    this.add(stage);
 
     const hemisphere = new THREE.HemisphereLight(0xdbeafe, 0x111827, 2.5);
     const key = new THREE.DirectionalLight(0xffffff, 3);

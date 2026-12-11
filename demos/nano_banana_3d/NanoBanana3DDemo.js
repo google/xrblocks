@@ -1,0 +1,649 @@
+import * as THREE from 'three';
+import * as xb from 'xrblocks';
+import {
+  NanoBanana3DGenerator,
+  createSyntheticMultiViewSheet,
+  disposeReconstructionWorker,
+  rgbaBufferToDataUrl,
+} from 'xrblocks/addons/generative3d/index.js';
+
+const PRESET_PROMPTS = [
+  'a ceramic dragon figurine',
+  'a chunky carved wooden treasure chest with riveted brass bands and a padlock',
+  'a cute chunky sculpted golden cartoon lion figurine sitting upright with a chestnut mane',
+  'a retro enamel camping lantern with brass handle',
+];
+
+const OFFLINE_SHAPES = [
+  {shape: 'ceramic-vase', label: 'sculpted ceramic vase (offline sample)'},
+  {shape: 'torus', label: 'striped glaze ring (offline sample)'},
+  {shape: 'sphere', label: 'calibrated color sphere (offline sample)'},
+];
+
+const BUTTON_STYLES = {
+  speak: {bg: '#2563eb', hover: '#3b82f6'},
+  edit: {bg: '#7c3aed', hover: '#8b5cf6'},
+  active: {bg: '#dc2626', hover: '#ef4444'},
+};
+
+function setButtonStyle(button, label, icon, tone, disabled = false) {
+  button.label = label;
+  button.icon = icon;
+  button.disabled = disabled;
+  button.style.backgroundColor = tone.bg;
+  button.style[':hover'] = {backgroundColor: tone.hover};
+}
+
+/**
+ * Voice-driven Nano Banana 3 -> 3D mesh demo built with XR Blocks Spatial UI.
+ *
+ * Speak an object to create a UV-baked 3D mesh off the main thread, then tap
+ * Edit to iteratively modify the same 3D object by voice.
+ */
+export class NanoBanana3DDemo extends xb.Script {
+  static dependencies = {
+    ai: xb.AI,
+    interaction: xb.Interaction,
+    sound: xb.CoreSound,
+    user: xb.User,
+  };
+
+  generator = new NanoBanana3DGenerator();
+  recognizer = null;
+  listening = false;
+  pendingTranscript = '';
+  currentResult = null;
+  activeController = null;
+  busy = false;
+  disposed = false;
+  voiceIntent = 'create';
+  generationMode = 'two-pass';
+  presetIndex = 0;
+  offlineIndex = 0;
+  hasKey = false;
+  offlineMode = false;
+  sheetVisible = false;
+  progressFloor = 0;
+  progressTarget = 0;
+  phaseStartMs = 0;
+  phaseCap = 0.38;
+  turntableAngle = 0;
+  lights = [];
+  placeholderTexture = null;
+
+  async init({ai, interaction, sound, user}) {
+    this.disposed = false;
+    this.ai = ai;
+    this.interaction = interaction;
+
+    const params = new URLSearchParams(window.location.search);
+    this.offlineMode = params.has('demo');
+    this.sheetVisible = params.has('debug');
+    if (params.get('mode') === 'single-pass') {
+      this.generationMode = 'single-pass';
+    }
+
+    this.setupLighting();
+    this.buildSpatialUI(user.height);
+    this.buildModelStage(user.height);
+    this.bindSpeechRecognizer(sound?.speechRecognizer ?? null);
+
+    this.hasKey = (await ai?.hasApiKey?.()) ?? false;
+    if (this.disposed) return;
+
+    if (this.offlineMode) {
+      this.sampleButton.label = 'Demo';
+      const demoParam = params.get('demo');
+      const shape =
+        demoParam === 'torus' || demoParam === 'sphere'
+          ? demoParam
+          : 'ceramic-vase';
+      void this.runOfflinePreview(shape);
+      return;
+    }
+
+    if (this.hasKey) {
+      this.setStatus(
+        'Ready · Tap Speak to create a 3D object, or tap Sample.',
+        0
+      );
+    } else {
+      this.sampleButton.label = 'Demo';
+      this.setStatus(
+        'No Gemini API key · Tap Demo to preview local 4-angle worker baking.',
+        0
+      );
+    }
+  }
+
+  setupLighting() {
+    const hemi = new THREE.HemisphereLight(0xf8fbff, 0x3b4252, 1.35);
+    const key = new THREE.DirectionalLight(0xfff8ee, 1.65);
+    key.position.set(1.4, 2.2, 1.8);
+    const rim = new THREE.DirectionalLight(0xa5c8ff, 0.75);
+    rim.position.set(-1.6, 1.1, -1.5);
+    this.lights = [hemi, key, rim];
+    this.add(...this.lights);
+  }
+
+  buildSpatialUI(userHeight) {
+    this.placeholderTexture = new THREE.DataTexture(
+      new Uint8Array([24, 28, 36, 255]),
+      1,
+      1,
+      THREE.RGBAFormat
+    );
+    this.placeholderTexture.colorSpace = THREE.SRGBColorSpace;
+    this.placeholderTexture.needsUpdate = true;
+
+    this.promptText = new xb.UIText({
+      text: 'Say an object, e.g. "a ceramic dragon figurine"',
+      style: {fontSize: 18, lineHeight: 1.35, color: '#f3f4f6'},
+    });
+    this.statusText = new xb.UIText({
+      text: 'Starting...',
+      style: {
+        fontSize: 15,
+        lineHeight: 1.35,
+        color: '#cbd5e1',
+        whiteSpace: 'pre-line',
+      },
+    });
+    this.progressBar = new xb.UIProgress({
+      ariaLabel: '3D generation progress',
+      value: 0,
+      style: {height: 8, borderRadius: 4},
+    });
+
+    this.speakButton = new xb.UIButton({
+      label: 'Speak',
+      icon: 'mic',
+      style: {
+        flexGrow: 1,
+        backgroundColor: BUTTON_STYLES.speak.bg,
+        color: '#ffffff',
+        ':hover': {backgroundColor: BUTTON_STYLES.speak.hover},
+      },
+      onClick: () => this.onVoiceButtonClick('create'),
+    });
+    this.editButton = new xb.UIButton({
+      label: 'Edit',
+      icon: 'edit',
+      disabled: true,
+      style: {
+        flexGrow: 1,
+        backgroundColor: BUTTON_STYLES.edit.bg,
+        color: '#ffffff',
+        ':hover': {backgroundColor: BUTTON_STYLES.edit.hover},
+      },
+      onClick: () => this.onVoiceButtonClick('edit'),
+    });
+    this.sampleButton = new xb.UIButton({
+      label: 'Sample',
+      icon: 'flare',
+      style: {flexGrow: 1},
+      onClick: () => this.onSampleClick(),
+    });
+    this.sheetButton = new xb.UIButton({
+      label: this.sheetVisible ? 'Hide Sheet' : 'Sheet',
+      icon: 'image',
+      disabled: true,
+      style: {flexGrow: 1},
+      onClick: () => this.toggleSheetPreview(),
+    });
+    this.clearButton = new xb.UIButton({
+      label: 'Clear',
+      icon: 'delete',
+      disabled: true,
+      onClick: () => this.clearObject(),
+    });
+
+    this.sheetImage = new xb.UIImage({
+      src: this.placeholderTexture,
+      ariaLabel: 'Nano Banana 3 four-angle texture, depth, and normal sheet',
+      style: {width: '100%', height: 320, borderRadius: 10},
+    });
+    this.sheetPreviewPanel = new xb.UIPanel({
+      appearance: 'raised',
+      style: {display: 'none', flexDirection: 'column', gap: 8, padding: 12},
+      children: [
+        new xb.UIText({
+          text: 'Rows: Albedo · Depth · Normals  |  Cols: Front · Right · Back · Left',
+          style: {fontSize: 13, color: '#cbd5e1', textAlign: 'center'},
+        }),
+        this.sheetImage,
+      ],
+    });
+
+    const rowStyle = {
+      width: '100%',
+      flexDirection: 'row',
+      gap: 8,
+      alignItems: 'center',
+    };
+
+    this.card = new xb.UICard({
+      size: {width: 0.54, height: 'auto'},
+      manipulation: true,
+      edge: true,
+      style: {flexDirection: 'column', gap: 12, padding: 20},
+      children: [
+        new xb.UIText({
+          text: '3D Object Generation with Nano Banana',
+          style: {fontSize: 22, fontWeight: 'bold', lineHeight: 1.25},
+        }),
+        new xb.UIText({
+          text: 'Voice-driven 4-angle 3D generation & editing',
+          style: {fontSize: 15, opacity: 0.78},
+        }),
+        new xb.UIPanel({
+          appearance: 'raised',
+          style: {flexDirection: 'column', gap: 8, padding: 14},
+          children: [this.promptText, this.statusText, this.progressBar],
+        }),
+        new xb.UIPanel({
+          style: rowStyle,
+          children: [this.speakButton, this.editButton],
+        }),
+        new xb.UIPanel({
+          style: rowStyle,
+          children: [this.sampleButton, this.sheetButton, this.clearButton],
+        }),
+        this.sheetPreviewPanel,
+        new xb.UIExitButton(),
+      ],
+    });
+    this.card.name = 'NanoBanana3DControlCard';
+    this.card.position.set(0.36, userHeight - 0.04, -1.05);
+    this.card.rotation.y = -0.26;
+    this.add(this.card);
+  }
+
+  buildModelStage(userHeight) {
+    this.viewer = new xb.ModelViewer({
+      origin: 'bottom-center',
+      manipulation: true,
+      occlusion: false,
+    });
+    this.viewer.name = 'NanoBanana3DViewer';
+    this.viewer.position.set(-0.22, userHeight - 0.34, -0.95);
+    this.add(this.viewer);
+  }
+
+  canEditCurrent() {
+    return Boolean(
+      this.hasKey &&
+        this.currentResult &&
+        (this.currentResult.albedoDataUrl || this.currentResult.sheetDataUrl)
+    );
+  }
+
+  update() {
+    const dt = Math.min(xb.getDeltaTime?.() || 1 / 60, 0.05);
+    if (this.busy && this.phaseStartMs > 0) {
+      const elapsedS = (performance.now() - this.phaseStartMs) / 1000;
+      const span = Math.max(0, this.phaseCap - this.progressFloor);
+      this.progressTarget = Math.max(
+        this.progressFloor,
+        this.progressFloor + span * (1 - Math.exp(-elapsedS / 10))
+      );
+    }
+    const cur = this.progressBar.value;
+    if (Math.abs(this.progressTarget - cur) > 0.002) {
+      this.progressBar.value =
+        cur + (this.progressTarget - cur) * Math.min(1, dt * 8);
+    }
+    if (
+      this.currentResult?.mesh &&
+      !this.interaction?.isManipulating(this.viewer)
+    ) {
+      this.turntableAngle += dt * 0.35;
+      this.currentResult.mesh.rotation.y = this.turntableAngle;
+    }
+  }
+
+  setStatus(message, progress, phaseCap = null) {
+    if (this.disposed) return;
+    this.statusText.text = message;
+    if (typeof progress === 'number') {
+      this.progressFloor = progress;
+      this.progressTarget = progress;
+      if (progress === 0 || progress === 1) this.progressBar.value = progress;
+    }
+    if (typeof phaseCap === 'number') {
+      this.phaseStartMs = performance.now();
+      this.phaseCap = phaseCap;
+    } else if (progress === 0 || progress === 1) {
+      this.phaseStartMs = 0;
+    }
+  }
+
+  bindSpeechRecognizer(recognizer) {
+    this.recognizer = recognizer;
+    if (!recognizer) return;
+    this.onSpeechResult = (event) => {
+      if (this.disposed || !this.listening) return;
+      const text = (event.transcript ?? '').trim();
+      if (!text) return;
+      this.pendingTranscript = text;
+      this.promptText.text =
+        this.voiceIntent === 'edit' ? `Edit: "${text}"` : `"${text}"`;
+      if (event.isFinal) this.finishSpeech(text);
+    };
+    this.onSpeechEnd = () => {
+      if (this.disposed || !this.listening) return;
+      this.finishSpeech(this.pendingTranscript.trim());
+    };
+    this.onSpeechError = (event) => {
+      if (this.disposed || !this.listening) return;
+      this.listening = false;
+      this.pendingTranscript = '';
+      this.resetButtons();
+      if (event.error === 'aborted') return;
+      const message =
+        event.error === 'no-speech'
+          ? 'No speech detected. Tap Speak and try again.'
+          : event.error === 'not-allowed'
+            ? 'Microphone permission denied. Allow the mic and retry.'
+            : `Voice recognition error (${event.error || 'unknown'}).`;
+      this.setStatus(message, 0);
+    };
+    recognizer.addEventListener('result', this.onSpeechResult);
+    recognizer.addEventListener('end', this.onSpeechEnd);
+    recognizer.addEventListener('error', this.onSpeechError);
+  }
+
+  finishSpeech(transcript) {
+    this.listening = false;
+    this.pendingTranscript = '';
+    this.resetButtons();
+    if (!transcript) return;
+    const isEdit = this.voiceIntent === 'edit';
+    if (isEdit && !this.canEditCurrent()) {
+      this.setStatus('No object to edit. Tap Speak to create one.', 0);
+      return;
+    }
+    this.promptText.text = isEdit ? `Edit: "${transcript}"` : `"${transcript}"`;
+    void (isEdit
+      ? this.editCurrentObject(transcript)
+      : this.generateFromPrompt(transcript));
+  }
+
+  stopListening(cancel = false) {
+    if (!this.listening) return;
+    if (cancel) {
+      this.listening = false;
+      this.pendingTranscript = '';
+      this.resetButtons();
+    }
+    this.recognizer?.stop();
+  }
+
+  resetButtons() {
+    setButtonStyle(this.speakButton, 'Speak', 'mic', BUTTON_STYLES.speak);
+    setButtonStyle(
+      this.editButton,
+      'Edit',
+      'edit',
+      BUTTON_STYLES.edit,
+      !this.canEditCurrent()
+    );
+    this.sampleButton.disabled = false;
+  }
+
+  onVoiceButtonClick(intent) {
+    if (this.disposed) return;
+    if (this.busy) {
+      this.cancelActive();
+      return;
+    }
+    if (this.listening) {
+      this.stopListening();
+      return;
+    }
+    if (!this.hasKey) {
+      this.setStatus(
+        'Enter a Gemini API key for voice creation/editing, or tap Demo.',
+        0
+      );
+      return;
+    }
+    if (intent === 'edit' && !this.canEditCurrent()) {
+      this.setStatus('Generate an object first before editing it.', 0);
+      return;
+    }
+    if (!this.recognizer?.recognition) {
+      this.setStatus(
+        'Speech recognition requires Chrome. Tap Sample to try a preset.',
+        0
+      );
+      return;
+    }
+    this.voiceIntent = intent;
+    this.pendingTranscript = '';
+    this.listening = true;
+    const isEdit = intent === 'edit';
+    const target = isEdit ? this.editButton : this.speakButton;
+    const other = isEdit ? this.speakButton : this.editButton;
+    setButtonStyle(target, 'Stop', 'stop', BUTTON_STYLES.active);
+    other.disabled = true;
+    this.sampleButton.disabled = true;
+    this.setStatus(
+      isEdit
+        ? 'Listening... say how to change the object, then pause or tap Stop.'
+        : 'Listening... speak an object, then pause or tap Stop.',
+      0.05
+    );
+    this.recognizer.start();
+  }
+
+  onSampleClick() {
+    if (this.disposed || this.busy) return;
+    this.stopListening(true);
+    if (this.offlineMode || !this.hasKey) {
+      const entry = OFFLINE_SHAPES[this.offlineIndex++ % OFFLINE_SHAPES.length];
+      void this.runOfflinePreview(entry.shape, entry.label);
+      return;
+    }
+    const prompt = PRESET_PROMPTS[this.presetIndex++ % PRESET_PROMPTS.length];
+    this.promptText.text = `"${prompt}"`;
+    void this.generateFromPrompt(prompt);
+  }
+
+  cancelActive() {
+    if (!this.activeController) return;
+    this.activeController.abort();
+    this.busy = false;
+    this.phaseStartMs = 0;
+    this.activeController = null;
+    this.resetButtons();
+    this.setStatus('Cancelled. Tap Speak, Edit, or Sample to continue.', 0);
+  }
+
+  handleProgress({stage, progress, message}) {
+    const cap =
+      stage === 'generating' || stage === 'editing'
+        ? 0.39
+        : stage === 'generating-maps'
+          ? 0.73
+          : null;
+    if (cap === null) this.phaseStartMs = 0;
+    this.setStatus(message, progress, cap);
+  }
+
+  async runJob(initialStatus, task, onDone) {
+    if (this.disposed || this.busy) return;
+    this.busy = true;
+    const controller = new AbortController();
+    this.activeController = controller;
+    setButtonStyle(this.speakButton, 'Cancel', 'close', BUTTON_STYLES.active);
+    this.editButton.disabled = true;
+    this.sampleButton.disabled = true;
+    this.setStatus(initialStatus, 0.08, 0.36);
+
+    try {
+      const output = await task(controller.signal);
+      if (this.disposed || controller.signal.aborted) {
+        output.result.dispose();
+        return;
+      }
+      onDone(output);
+    } catch (error) {
+      if (this.disposed || error?.name === 'AbortError') return;
+      console.error('[nano_banana_3d]', error);
+      this.setStatus(
+        error instanceof Error && error.message
+          ? error.message
+          : '3D generation failed. Check your Gemini key and connection.',
+        0
+      );
+    } finally {
+      if (this.activeController === controller) {
+        this.busy = false;
+        this.phaseStartMs = 0;
+        this.activeController = null;
+        this.resetButtons();
+      }
+    }
+  }
+
+  generateFromPrompt(prompt) {
+    return this.runJob(
+      'Step 1/2: Generating 4-angle texture with Nano Banana 3...',
+      async (signal) => ({
+        result: await this.generator.generate(this.ai, prompt, {
+          mode: this.generationMode,
+          signal,
+          onProgress: (p) => this.handleProgress(p),
+        }),
+      }),
+      ({result}) => {
+        this.presentResult(result, result.sheetDataUrl);
+        this.showDoneSummary(result, false);
+      }
+    );
+  }
+
+  editCurrentObject(editInstruction) {
+    if (!this.canEditCurrent()) return;
+    const previous = this.currentResult;
+    return this.runJob(
+      'Step 1/2: Applying edit across all 4 angles...',
+      async (signal) => ({
+        result: await this.generator.edit(this.ai, previous, editInstruction, {
+          mode: previous.mode,
+          signal,
+          onProgress: (p) => this.handleProgress(p),
+        }),
+      }),
+      ({result}) => {
+        const count = Math.max(1, result.history.length - 1);
+        this.promptText.text = `Edit #${count}: "${editInstruction}"`;
+        this.presentResult(result, result.sheetDataUrl);
+        this.showDoneSummary(result, true);
+      }
+    );
+  }
+
+  runOfflinePreview(shape = 'ceramic-vase', label = null) {
+    this.promptText.text =
+      label ??
+      OFFLINE_SHAPES.find((s) => s.shape === shape)?.label ??
+      `${shape} (offline sample)`;
+    return this.runJob(
+      'Rendering synthetic 4-angle sheet...',
+      async (signal) => {
+        this.phaseStartMs = 0;
+        const sheet = createSyntheticMultiViewSheet({shape, tileSize: 256});
+        const result = await this.generator.reconstructFromRgba(sheet, {
+          signal,
+          onProgress: (p) => this.handleProgress(p),
+        });
+        return {result, sheetUrl: rgbaBufferToDataUrl(sheet)};
+      },
+      ({result, sheetUrl}) => {
+        this.presentResult(result, sheetUrl);
+        const trisK = (result.stats.triangles / 1000).toFixed(1);
+        const meshMs = Math.round(result.stats.totalReconstructMs);
+        this.setStatus(
+          `Offline preview · ${trisK}k tris · ${result.stats.atlasSize}px atlas · worker ${meshMs} ms\nGrab the object to move, rotate, or scale.`,
+          1
+        );
+      }
+    );
+  }
+
+  showDoneSummary(result, wasEdit) {
+    const genS = (result.generationMs / 1000).toFixed(1);
+    const meshMs = Math.round(result.stats.totalReconstructMs);
+    const trisK = (result.stats.triangles / 1000).toFixed(1);
+    this.setStatus(
+      `${wasEdit ? 'Updated' : 'Done'} · ${trisK}k tris · ${result.stats.atlasSize}px atlas · NB3 ${genS}s + worker ${meshMs} ms\nTap Edit to refine by voice, or grab to inspect.`,
+      1
+    );
+  }
+
+  presentResult(result, sheetUrl) {
+    this.currentResult?.dispose();
+    this.currentResult = result;
+    this.turntableAngle = 0;
+    const pivot = new THREE.Group();
+    pivot.add(result.mesh);
+    this.viewer.setContent(pivot);
+    this.clearButton.disabled = false;
+    this.editButton.disabled = !this.canEditCurrent();
+    if (sheetUrl) {
+      this.sheetImage.src = sheetUrl;
+      this.sheetButton.disabled = false;
+      this.sheetPreviewPanel.style.display = this.sheetVisible
+        ? 'flex'
+        : 'none';
+    }
+  }
+
+  toggleSheetPreview() {
+    this.sheetVisible = !this.sheetVisible;
+    this.sheetButton.label = this.sheetVisible ? 'Hide Sheet' : 'Sheet';
+    this.sheetPreviewPanel.style.display =
+      this.sheetVisible && this.currentResult ? 'flex' : 'none';
+  }
+
+  clearObject() {
+    if (this.disposed) return;
+    if (this.busy) this.cancelActive();
+    this.currentResult?.dispose();
+    this.currentResult = null;
+    this.viewer.setContent(new THREE.Group());
+    this.clearButton.disabled = true;
+    this.editButton.disabled = true;
+    this.sheetButton.disabled = true;
+    this.sheetPreviewPanel.style.display = 'none';
+    this.promptText.text = 'Say an object, e.g. "a ceramic dragon figurine"';
+    this.setStatus('Cleared. Tap Speak or Sample to create a new object.', 0);
+  }
+
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.activeController?.abort();
+    this.activeController = null;
+    this.stopListening(true);
+    if (this.recognizer) {
+      this.recognizer.removeEventListener('result', this.onSpeechResult);
+      this.recognizer.removeEventListener('end', this.onSpeechEnd);
+      this.recognizer.removeEventListener('error', this.onSpeechError);
+      this.recognizer = null;
+    }
+    this.currentResult?.dispose();
+    this.currentResult = null;
+    this.placeholderTexture?.dispose();
+    this.placeholderTexture = null;
+    disposeReconstructionWorker();
+    for (const light of this.lights) {
+      light.removeFromParent();
+      light.dispose();
+    }
+    this.lights = [];
+    super.dispose();
+  }
+}
