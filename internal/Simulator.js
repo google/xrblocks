@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid 222a798
-* @builddate 2026-12-11T15:26:56.320Z
+* @commitid beafbfa
+* @builddate 2026-12-11T19:13:25.044Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -45,7 +45,7 @@ lego-styles.
 */
 import { q as Script } from "./PanelBackfaceVisibility.js";
 import { Et as WaitFrame, Nt as Interaction, V as callInitWithDependencyInjection, c as SIMULATOR_HAND_POSE_ROTATIONS, h as World, ht as Depth, kt as Registry, l as applySimulatorHandPoseRotationConstraints, mt as Reticle, qt as Options, sr as XRDeviceCamera, st as Input, t as ModelLoader, tt as Physics, u as resolveSimulatorHandPoseRotations } from "./ModelLoader.js";
-import { a as ShowSimulatorInstructionsEvent, c as SetSimulatorEnvironmentEvent, d as SimulatorOptions, f as Keycodes, h as HAND_JOINT_NAMES, i as SetSimulatorHandPhysicsEvent, n as SimulatorHandPose, o as SetSimulatorModeEvent, r as SetSimulatorPlaneTrackingModeEvent, s as SimulatorHandPoseChangeRequestEvent } from "./HandPoses.js";
+import { a as ShowSimulatorInstructionsEvent, c as SetSimulatorEnvironmentEvent, d as SimulatorOptions, h as Keycodes, i as SetSimulatorHandPhysicsEvent, m as hasNavMeshEyeHeightOverride, n as SimulatorHandPose, o as SetSimulatorModeEvent, p as hasInitialCameraPositionOverride, r as SetSimulatorPlaneTrackingModeEvent, s as SimulatorHandPoseChangeRequestEvent, v as HAND_JOINT_NAMES } from "./HandPoses.js";
 import { i as disposeObjectTree, l as isWebGPURenderer, r as disposeObjectChildren } from "./ThreeDisposal.js";
 import { n as BaseSimulatorCompositor, t as WebGLDirectCompositor } from "./WebGLDirectCompositor.js";
 import { i as SetSimulatorTimeOfDayEvent, n as SetSimulatorTwoFingerWalkEvent, r as SetSimulatorDayNightEvent, t as SetSimulatorTouchJoystickEvent } from "./SimulatorTouchEvents.js";
@@ -2166,7 +2166,6 @@ var SimulatorNavMesh = class {
 		this.zoneId = DEFAULT_ZONE_ID;
 		this.groupId = null;
 		this.currentNode = null;
-		this.eyeHeight = 1.5;
 		this.debugVisualizationVisible = false;
 		this.debugVisualization.name = "Simulator Navmesh Visualization";
 		this.debugVisualization.raycast = () => {};
@@ -2184,7 +2183,7 @@ var SimulatorNavMesh = class {
 	async prepareEnvironment(manifest, options) {
 		const prepared = {
 			enabled: options.navMesh.enabled,
-			eyeHeight: options.navMesh.eyeHeight
+			eyeHeight: hasNavMeshEyeHeightOverride(options) ? options.navMesh.eyeHeight : void 0
 		};
 		if (!(prepared.enabled || options.navMesh.showDebugVisualizations)) return prepared;
 		if (!manifest.navMeshPath) {
@@ -2228,13 +2227,20 @@ var SimulatorNavMesh = class {
 	}
 	commitEnvironment(prepared) {
 		this.enabled = prepared.enabled;
-		this.eyeHeight = prepared.eyeHeight;
+		this.configuredEyeHeight = prepared.eyeHeight;
 		this.pathfinding = prepared.pathfinding;
 		this.zone = prepared.zone;
 		this.ready = !!prepared.pathfinding;
 		this.groupId = null;
 		this.currentNode = null;
 		this.setDebugGeometry(prepared.debugGeometry);
+	}
+	/** Sets the fallback eye height used when `options.navMesh.eyeHeight` is unset. */
+	setDefaultEyeHeight(eyeHeight) {
+		this.defaultEyeHeight = eyeHeight;
+	}
+	resolveEyeHeight(cameraY) {
+		return this.configuredEyeHeight ?? this.defaultEyeHeight ?? cameraY;
 	}
 	dispose() {
 		this.setDebugGeometry();
@@ -2279,10 +2285,11 @@ var SimulatorNavMesh = class {
 			camera.position.copy(desiredCameraPosition);
 			return;
 		}
+		const eyeHeight = this.resolveEyeHeight(camera.position.y);
 		startGroundPosition.copy(camera.position);
-		startGroundPosition.y -= this.eyeHeight;
+		startGroundPosition.y -= eyeHeight;
 		desiredGroundPosition.copy(desiredCameraPosition);
-		desiredGroundPosition.y -= this.eyeHeight;
+		desiredGroundPosition.y -= eyeHeight;
 		if (this.groupId === null || this.currentNode === null) {
 			this.groupId = this.pathfinding.getGroup(this.zoneId, startGroundPosition);
 			if (this.groupId === null) {
@@ -2297,12 +2304,12 @@ var SimulatorNavMesh = class {
 			return;
 		}
 		this.currentNode = this.pathfinding.clampStep(startGroundPosition, desiredGroundPosition, this.currentNode, this.zoneId, this.groupId, clampedGroundPosition);
-		camera.position.set(clampedGroundPosition.x, clampedGroundPosition.y + this.eyeHeight, clampedGroundPosition.z);
+		camera.position.set(clampedGroundPosition.x, clampedGroundPosition.y + eyeHeight, clampedGroundPosition.z);
 	}
 	findPathTo(startCameraPosition, targetGroundPosition) {
 		if (!this.constrained || !this.pathfinding) return null;
 		const start = startGroundPosition.copy(startCameraPosition);
-		start.y -= this.eyeHeight;
+		start.y -= this.resolveEyeHeight(startCameraPosition.y);
 		const groupId = this.getGroup(start);
 		if (groupId === null) return null;
 		return this.pathfinding.findPath(start, targetGroundPosition, this.zoneId, groupId);
@@ -2310,7 +2317,7 @@ var SimulatorNavMesh = class {
 	findRandomPathFrom(startCameraPosition) {
 		if (!this.constrained || !this.pathfinding || !this.zone) return null;
 		const start = startGroundPosition.copy(startCameraPosition);
-		start.y -= this.eyeHeight;
+		start.y -= this.resolveEyeHeight(startCameraPosition.y);
 		const groupId = this.getGroup(start);
 		if (groupId === null) return null;
 		for (let i = 0; i < RANDOM_PATH_SAMPLE_ATTEMPTS; i++) {
@@ -2914,10 +2921,12 @@ const MANIFEST_KEYS = /* @__PURE__ */ new Set([
 	"position",
 	"quaternion",
 	"scale",
+	"initialCameraPose",
 	"locations",
 	"objects",
 	"lighting"
 ]);
+const CAMERA_POSE_KEYS = /* @__PURE__ */ new Set(["position", "quaternion"]);
 const LOCATION_KEYS = /* @__PURE__ */ new Set(["description", "position"]);
 const OBJECT_KEYS = /* @__PURE__ */ new Set([
 	"id",
@@ -2961,6 +2970,19 @@ function parsePhysics(value, location) {
 	if (value === void 0 || value === false) return false;
 	if (value !== "fixed" && value !== "dynamic") throw new Error(`${location}: expected false, 'fixed', or 'dynamic'.`);
 	return value;
+}
+function parseCameraPose(value) {
+	if (value === void 0) return void 0;
+	const location = "manifest.initialCameraPose";
+	if (!isRecord(value)) throw new Error(`${location}: expected an object.`);
+	assertKnownKeys(value, CAMERA_POSE_KEYS, location);
+	const position = parseTuple(value.position, 3, `${location}.position`);
+	const quaternion = parseTuple(value.quaternion, 4, `${location}.quaternion`);
+	if (quaternion && quaternion.every((component) => component === 0)) throw new Error(`${location}.quaternion: expected a non-zero quaternion.`);
+	return {
+		position,
+		quaternion
+	};
 }
 function parseLocations(value) {
 	if (value === void 0) return void 0;
@@ -3052,6 +3074,7 @@ function parseSimulatorSceneManifest(value, manifestUrl) {
 			position: parseTuple(value.position, 3, "manifest.position"),
 			quaternion,
 			scale,
+			initialCameraPose: parseCameraPose(value.initialCameraPose),
 			locations: parseLocations(value.locations),
 			objects: objects.map((object) => ({
 				...object,
@@ -3108,6 +3131,7 @@ var SimulatorEnvironmentManager = class {
 		this.dayNight = void 0;
 		const generation = ++this.generation;
 		const manifest = await loadSimulatorSceneManifest(environment.manifestPath);
+		if (generation !== this.generation) return false;
 		const { root, objects: objectsGroup } = this.simulatorScene.createEnvironmentRoot(manifest);
 		let gltf;
 		let roomGeometry;
@@ -3147,7 +3171,7 @@ var SimulatorEnvironmentManager = class {
 				roomGeometry?.dispose();
 				preparedNavMesh.debugGeometry?.dispose();
 				disposeObjectTree(root);
-				return;
+				return false;
 			}
 			const previousRoot = this.simulatorScene.environmentRoot;
 			this.disposeRoomPhysics();
@@ -3166,6 +3190,7 @@ var SimulatorEnvironmentManager = class {
 			this.manifest = manifest;
 			this.onEnvironmentChanged?.(generation);
 			if (previousRoot) disposeObjectTree(previousRoot);
+			return true;
 		} catch (error) {
 			roomGeometry?.dispose();
 			if (root !== this.simulatorScene.environmentRoot) disposeObjectTree(root);
@@ -4058,7 +4083,6 @@ var Simulator = class extends Script {
 		this.world = world;
 		this.simulatorScene.add(this.navMesh.debugVisualization);
 		this.navMesh.showDebugVisualizations(this.options.navMesh.showDebugVisualizations);
-		camera.position.copy(this.options.initialCameraPosition);
 		if (deviceCamera && !this.simulatorCamera && this.options.deviceCamera.enabled) {
 			this.simulatorCamera = new SimulatorCamera(renderer);
 			this.simulatorCamera.init();
@@ -4088,7 +4112,8 @@ var Simulator = class extends Script {
 		});
 		const initialEnvironment = this.options.environments[this.options.activeEnvironmentIndex];
 		if (!initialEnvironment) throw new Error(`Simulator environment index ${this.options.activeEnvironmentIndex} does not exist.`);
-		await this.environment.setEnvironment(initialEnvironment);
+		if (!await this.environment.setEnvironment(initialEnvironment) || this.disposed) return;
+		this.applyInitialCameraPose(this.activeEnvironmentManifest);
 		await this.environment.resolveEnvironmentNames(this.options.environments);
 		await this.userInterface.init(simulatorOptions, this.controls, this.hands, input, this.activateEnvironment.bind(this), !!this.simulatorPhysics, {
 			isAvailable: () => !!this.activeEnvironmentManifest?.lighting,
@@ -4136,20 +4161,34 @@ var Simulator = class extends Script {
 		this.initialized = true;
 		this.userInterface.startOverlayInstructionsTimer(this.options, this.controls.simulatorMode);
 	}
-	async setEnvironment(nameOrPath, manifestPath) {
-		await this.activateEnvironment(manifestPath ? {
+	async setEnvironment(nameOrPath, manifestPathOrOptions, options) {
+		const environment = typeof manifestPathOrOptions === "string" ? {
 			name: nameOrPath,
-			manifestPath
-		} : { manifestPath: nameOrPath });
+			manifestPath: manifestPathOrOptions
+		} : { manifestPath: nameOrPath };
+		const resolvedOptions = typeof manifestPathOrOptions === "string" ? options : manifestPathOrOptions;
+		await this.activateEnvironment(environment, resolvedOptions);
 	}
-	async activateEnvironment(environment) {
+	async activateEnvironment(environment, { resetCameraPose = false } = {}) {
 		if (!this.initialized || !this.environment) throw new Error("Simulator is not initialized.");
 		const index = this.options.environments.findIndex((candidate) => candidate.manifestPath === environment.manifestPath);
 		if (index !== -1) this.options.activeEnvironmentIndex = index;
-		await this.environment.setEnvironment(environment);
+		if (!await this.environment.setEnvironment(environment) || this.disposed) return;
+		if (resetCameraPose) this.applyInitialCameraPose(this.activeEnvironmentManifest);
 		await this.syncPlaneTrackingState({ resetTracker: false });
+		if (this.disposed) return;
 		this.userInterface.syncLightingState();
 		this.userInterface.syncPlaneTrackingState();
+	}
+	applyInitialCameraPose(manifest) {
+		const manifestPose = manifest?.initialCameraPose;
+		if (hasInitialCameraPositionOverride(this.options)) this.mainCamera.position.copy(this.options.initialCameraPosition);
+		else if (manifestPose?.position) this.mainCamera.position.fromArray(manifestPose.position);
+		else this.mainCamera.position.copy(this.options.initialCameraPosition);
+		if (manifestPose?.quaternion) this.mainCamera.quaternion.fromArray(manifestPose.quaternion).normalize();
+		else this.mainCamera.quaternion.identity();
+		this.mainCamera.updateMatrixWorld(true);
+		this.navMesh.setDefaultEyeHeight(this.mainCamera.position.y);
 	}
 	/** Current simulator plane tracking mode (`'auto'`, `'hardcoded'`, or `'realistic'`). */
 	get planeTrackingMode() {

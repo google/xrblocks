@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid 222a798
-* @builddate 2026-12-11T15:26:56.320Z
+* @commitid beafbfa
+* @builddate 2026-12-11T19:13:25.044Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -45,7 +45,7 @@ lego-styles.
 */
 import { C as isHandleAction, D as ManipulationAction, E as normalizeRotationAxis, F as getUIPresentationBounds, G as suspendTransformScripts, I as getUIPresentationObject, K as MeshScript, M as cloneUIStyle, N as collectUIRoots, P as getUIElementKind, S as cloneScaleOptions, T as normalizeManipulationConfig, W as resumeTransformScripts, Y as isDefaultScriptMethod, _ as getSemanticControl, a as closeDropdownsOutside, b as isSemanticControlDisabled, f as measureUICardContentHeight, k as objectIsDescendantOf, l as UICard, n as updatePanelBackfaceVisibility, o as UIScrollView, p as measureUICardMinContentWidth, q as Script, r as UIDropdown, u as getResolvedUICardSize, v as hasNonScriptSemanticControls, w as isManipulationActionEnabled, y as isSemanticControl, z as isUIElement } from "./PanelBackfaceVisibility.js";
 import { a as HAND_JOINT_IDX_CONNECTION_MAP, d as XR_BLOCKS_ASSETS_PATH, n as DEFAULT_DEVICE_CAMERA_WIDTH, r as HAND_BONE_IDX_CONNECTION_MAP } from "./constants.js";
-import { _ as deepMerge, d as SimulatorOptions, g as deepFreeze$1, h as HAND_JOINT_NAMES, l as SIMULATOR_PLANE_TRACKING_MODES, m as Hands } from "./HandPoses.js";
+import { _ as Hands, b as deepMerge, d as SimulatorOptions, f as copySimulatorOptionsOverrides, l as SIMULATOR_PLANE_TRACKING_MODES, v as HAND_JOINT_NAMES, y as deepFreeze$1 } from "./HandPoses.js";
 import { c as isWebGPUBackendActive, i as disposeObjectTree, l as isWebGPURenderer, o as RendererHolder, r as disposeObjectChildren, s as assertWebGLRenderer, t as disposeMaterial, u as isSerializerRenderer } from "./ThreeDisposal.js";
 import { i as ensureWebGPUUIMaterials, w as glslFloat } from "./PanelMaterialFactory.js";
 import { t as RETICLE_GRADIENT_START_RATIO } from "./ReticleConstants.js";
@@ -4597,6 +4597,7 @@ var Options = class {
 		this.splats = new SplatsOptions();
 		this.transition = new XRTransitionOptions();
 		this.camera = {
+			fov: 75,
 			near: .01,
 			far: 500
 		};
@@ -4623,6 +4624,7 @@ var Options = class {
 		this.fallbackToVR = true;
 		this._formFactor = "auto";
 		deepMerge(this, options);
+		if (options?.simulator instanceof SimulatorOptions) copySimulatorOptionsOverrides(this.simulator, options.simulator);
 		this.parseUrlParams();
 	}
 	parseUrlParams() {
@@ -21565,7 +21567,7 @@ var Core = class Core {
 			this.registry.register(this.transition);
 		}
 		const aspect = typeof window !== "undefined" && window.innerHeight > 0 ? window.innerWidth / window.innerHeight : 1;
-		this.camera.copy(new THREE.PerspectiveCamera(90, aspect, options.camera.near, options.camera.far));
+		this.camera.copy(new THREE.PerspectiveCamera(options.camera.fov, aspect, options.camera.near, options.camera.far));
 		this.registry.register(this.camera, THREE.Camera);
 		this.registry.register(this.camera, THREE.PerspectiveCamera);
 		if (options.rendererBackend === "serializer" || isSplitEngineEnvironment()) {

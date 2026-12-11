@@ -37,6 +37,7 @@ function serializeActiveManifest(manifest, sceneManager, scenesDir) {
 		position: manifest.position,
 		quaternion: manifest.quaternion,
 		scale: manifest.scale,
+		initialCameraPose: manifest.initialCameraPose,
 		objects
 	};
 }
