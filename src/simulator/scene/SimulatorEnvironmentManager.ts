@@ -74,11 +74,14 @@ export class SimulatorEnvironmentManager {
     );
   }
 
-  async setEnvironment(environment: SimulatorEnvironment) {
+  async setEnvironment(environment: SimulatorEnvironment): Promise<boolean> {
     this.dayNight?.dispose();
     this.dayNight = undefined;
     const generation = ++this.generation;
     const manifest = await loadSimulatorSceneManifest(environment.manifestPath);
+    if (generation !== this.generation) {
+      return false;
+    }
     const {root, objects: objectsGroup} =
       this.simulatorScene.createEnvironmentRoot(manifest);
 
@@ -153,7 +156,7 @@ export class SimulatorEnvironmentManager {
         roomGeometry?.dispose();
         preparedNavMesh.debugGeometry?.dispose();
         disposeObjectTree(root);
-        return;
+        return false;
       }
 
       const previousRoot = this.simulatorScene.environmentRoot;
@@ -177,6 +180,7 @@ export class SimulatorEnvironmentManager {
       this.onEnvironmentChanged?.(generation);
 
       if (previousRoot) disposeObjectTree(previousRoot);
+      return true;
     } catch (error) {
       roomGeometry?.dispose();
       if (root !== this.simulatorScene.environmentRoot) {

@@ -133,7 +133,7 @@ describe('SimulatorEnvironmentManager', () => {
       else loaded({scene: current.scene} as GLTF);
     });
     const f = await fixture();
-    let old: Promise<void> | undefined;
+    let old: Promise<boolean> | undefined;
     try {
       old = f.manager.setEnvironment(
         environment('https://example.com/old.glb', false)
@@ -142,9 +142,9 @@ describe('SimulatorEnvironmentManager', () => {
         expect(finishOld).toBeDefined();
       });
       const active = environment(dayURL, false);
-      await f.manager.setEnvironment(active);
+      expect(await f.manager.setEnvironment(active)).toBe(true);
       finishOld!();
-      await old;
+      expect(await old).toBe(false);
       expect(f.manager.activeEnvironment).toBe(active);
       expect(f.scene.gltf?.scene).toBe(current.scene);
       expect(stale.scene.parent?.parent).not.toBe(f.scene);
