@@ -3,6 +3,10 @@ import {deepMerge} from '../utils/OptionsUtils';
 import {DeepPartial, DeepReadonly} from '../utils/Types';
 import {Keycodes} from '../utils/Keycodes';
 import {DEFAULT_ENVIRONMENTS} from './DefaultManifests';
+import {
+  copySimulatorOptionsOverrides,
+  registerSimulatorOptionsState,
+} from './internal/SimulatorOptionsState';
 
 export enum SimulatorMode {
   USER = 'User',
@@ -68,7 +72,16 @@ export interface SimulatorHandPhysicsOptions {
 }
 
 export class SimulatorOptions {
-  initialCameraPosition = {x: 0, y: 1.5, z: 0};
+  /**
+   * Initial simulator camera position in meters.
+   *
+   * When left at its default without explicit assignment or mutation, the active
+   * environment manifest's `initialCameraPose.position` is used on startup.
+   * Setting or mutating this field overrides only the camera position;
+   * `manifest.initialCameraPose.quaternion` (when set) still supplies the
+   * initial orientation.
+   */
+  initialCameraPosition!: {x: number; y: number; z: number};
   environments = DEFAULT_ENVIRONMENTS.map((environment) => ({...environment}));
   activeEnvironmentIndex = 0;
   defaultMode = SimulatorMode.USER;
@@ -111,10 +124,11 @@ export class SimulatorOptions {
   stereo = {
     enabled: false,
   };
-  navMesh = {
-    enabled: false,
-    showDebugVisualizations: false,
-    eyeHeight: 1.5,
+  navMesh!: {
+    enabled: boolean;
+    showDebugVisualizations: boolean;
+    /** Eye height above the navmesh in meters; tracks the initial camera height until explicitly set. */
+    eyeHeight: number;
   };
   /** Controls the isolated physics world used by the desktop simulator. */
   physics = {
@@ -167,6 +181,109 @@ export class SimulatorOptions {
   };
 
   constructor(options?: DeepReadonly<DeepPartial<SimulatorOptions>>) {
+    const overrides = {
+      initialCameraPosition: false,
+      navMeshEyeHeight: false,
+    };
+
+    const cameraPosition = {x: 0, y: 1.5, z: 0};
+    const trackedCameraPosition = {
+      get x() {
+        return cameraPosition.x;
+      },
+      set x(value: number) {
+        cameraPosition.x = value;
+        overrides.initialCameraPosition = true;
+      },
+      get y() {
+        return cameraPosition.y;
+      },
+      set y(value: number) {
+        cameraPosition.y = value;
+        overrides.initialCameraPosition = true;
+      },
+      get z() {
+        return cameraPosition.z;
+      },
+      set z(value: number) {
+        cameraPosition.z = value;
+        overrides.initialCameraPosition = true;
+      },
+    };
+    Object.defineProperty(this, 'initialCameraPosition', {
+      enumerable: true,
+      configurable: true,
+      get: () => trackedCameraPosition,
+      set: (value: {x: number; y: number; z: number}) => {
+        cameraPosition.x = value.x;
+        cameraPosition.y = value.y;
+        cameraPosition.z = value.z;
+        overrides.initialCameraPosition = true;
+      },
+    });
+
+    const navMeshState = {
+      enabled: false,
+      showDebugVisualizations: false,
+      eyeHeightOverride: undefined as number | undefined,
+    };
+    registerSimulatorOptionsState(this, {
+      overrides,
+      clearNavMeshEyeHeightOverride: () => {
+        navMeshState.eyeHeightOverride = undefined;
+      },
+    });
+    const trackedNavMesh = {
+      get enabled() {
+        return navMeshState.enabled;
+      },
+      set enabled(value: boolean) {
+        navMeshState.enabled = value;
+      },
+      get showDebugVisualizations() {
+        return navMeshState.showDebugVisualizations;
+      },
+      set showDebugVisualizations(value: boolean) {
+        navMeshState.showDebugVisualizations = value;
+      },
+      get eyeHeight() {
+        return navMeshState.eyeHeightOverride ?? cameraPosition.y;
+      },
+      set eyeHeight(value: number) {
+        if (value !== undefined) {
+          navMeshState.eyeHeightOverride = value;
+          overrides.navMeshEyeHeight = true;
+        } else {
+          navMeshState.eyeHeightOverride = undefined;
+          overrides.navMeshEyeHeight = false;
+        }
+      },
+    };
+    Object.defineProperty(this, 'navMesh', {
+      enumerable: true,
+      configurable: true,
+      get: () => trackedNavMesh,
+      set: (value: {
+        enabled?: boolean;
+        showDebugVisualizations?: boolean;
+        eyeHeight?: number;
+      }) => {
+        navMeshState.enabled = value.enabled ?? false;
+        navMeshState.showDebugVisualizations =
+          value.showDebugVisualizations ?? false;
+        if (value.eyeHeight !== undefined) {
+          navMeshState.eyeHeightOverride = value.eyeHeight;
+          overrides.navMeshEyeHeight = true;
+        } else {
+          navMeshState.eyeHeightOverride = undefined;
+          overrides.navMeshEyeHeight = false;
+        }
+      },
+    });
+
     deepMerge(this, options);
+    if (options instanceof SimulatorOptions) {
+      copySimulatorOptionsOverrides(this, options);
+    }
   }
 }
