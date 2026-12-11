@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid c4cf646
-* @builddate 2026-12-11T21:58:09.222Z
+* @commitid c14199f
+* @builddate 2026-12-11T23:04:01.734Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -1206,6 +1206,26 @@ let SimulatorSettingsPanel = class SimulatorSettingsPanel extends LitElement {
 		this.planeTrackingAvailable = false;
 		this.planeTrackingMode = "auto";
 		this._isOpen = false;
+		this._onDocumentPointerDown = (event) => {
+			if (event.composedPath().includes(this)) return;
+			event.stopPropagation();
+			event.preventDefault();
+			this._setOpen(false);
+			document.addEventListener("click", this._swallowClick, { capture: true });
+			document.addEventListener("pointerdown", this._stopSwallowingClick, { capture: true });
+		};
+		this._swallowClick = (event) => {
+			event.stopPropagation();
+			event.preventDefault();
+			this._stopSwallowingClick();
+		};
+		this._stopSwallowingClick = () => {
+			document.removeEventListener("click", this._swallowClick, { capture: true });
+			document.removeEventListener("pointerdown", this._stopSwallowingClick, { capture: true });
+		};
+		this._onDocumentKeyDown = (event) => {
+			if (event.key === "Escape") this._setOpen(false);
+		};
 	}
 	static {
 		this.styles = css`
@@ -1394,7 +1414,22 @@ let SimulatorSettingsPanel = class SimulatorSettingsPanel extends LitElement {
   `;
 	}
 	_togglePanel() {
-		this._isOpen = !this._isOpen;
+		this._setOpen(!this._isOpen);
+	}
+	_setOpen(open) {
+		this._isOpen = open;
+		if (open) {
+			document.addEventListener("pointerdown", this._onDocumentPointerDown, { capture: true });
+			document.addEventListener("keydown", this._onDocumentKeyDown);
+		} else {
+			document.removeEventListener("pointerdown", this._onDocumentPointerDown, { capture: true });
+			document.removeEventListener("keydown", this._onDocumentKeyDown);
+		}
+	}
+	disconnectedCallback() {
+		this._setOpen(false);
+		this._stopSwallowingClick();
+		super.disconnectedCallback();
 	}
 	_onEnvironmentChange(e) {
 		const select = e.target;
@@ -1439,7 +1474,7 @@ let SimulatorSettingsPanel = class SimulatorSettingsPanel extends LitElement {
 		this.dispatchEvent(new SetSimulatorPlaneTrackingModeEvent(mode));
 	}
 	_onShowInstructions() {
-		this._isOpen = false;
+		this._setOpen(false);
 		this.dispatchEvent(new ShowSimulatorInstructionsEvent(this.simulatorMode));
 	}
 	render() {
