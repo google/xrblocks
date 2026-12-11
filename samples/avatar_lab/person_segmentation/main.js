@@ -54,7 +54,8 @@ class SegmentationControls extends xb.Script {
         new xb.UIExitButton(),
       ],
     });
-    card.position.set(0, 0.92, -1.0);
+    card.position.set(0, -0.58, -1.0);
+    card.add(new xb.PlaceInFront());
     this.add(card);
   }
 

@@ -69,7 +69,8 @@ class AiQueryScene extends xb.Script {
         new xb.UIExitButton(),
       ],
     });
-    card.position.set(0, 1.4, -1.1);
+    card.position.set(0, 0, -1.1);
+    card.add(new xb.PlaceInFront());
     this.add(card);
   }
 

@@ -18,7 +18,8 @@ class BasicScene extends xb.Script {
     });
     this.object = new THREE.Mesh(geometry, material);
     this.object.name = 'Color cylinder';
-    this.object.position.set(0, xb.user.height - 0.5, -xb.user.objectDistance);
+    this.object.position.set(0, -0.3, -1.5);
+    this.object.add(new xb.PlaceInFront());
     this.add(this.object);
   }
 

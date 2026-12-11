@@ -108,6 +108,8 @@ export class ModelViewerScene extends xb.Script {
       path: ASSETS_BASE_URL,
     });
     model.position.set(0.9, 0.68, -0.95);
+    this.loadedObjects.push(model);
+    this.placeObject(model);
   }
 
   async createModelFromSplat() {
@@ -125,7 +127,8 @@ export class ModelViewerScene extends xb.Script {
 
   async createModelInPanel() {
     const modelGroup = new THREE.Group();
-    modelGroup.position.set(0, 1.5, -2.0);
+    modelGroup.position.set(0, 0, -2.0);
+    modelGroup.add(new xb.PlaceInFront());
     this.add(modelGroup);
 
     const model = new xb.ModelViewer({

@@ -248,8 +248,9 @@ class SampleScene extends xb.Script {
       })
     );
     cube.name = 'Embodied Control Draggable Cube';
-    cube.position.set(0, 1.45, -1.05);
+    cube.position.set(0, -0.05, -1.05);
     cube.rotation.set(0.15, 0.45, 0);
+    cube.add(new xb.PlaceInFront());
     cube.xb = {
       manipulation: {
         actions: {translate: {faceCamera: false}},
@@ -265,7 +266,8 @@ class SampleScene extends xb.Script {
         emissive: 0x335577,
       })
     );
-    target.position.set(0, 1.45, -1.08);
+    target.position.set(0, -0.05, -1.08);
+    target.add(new xb.PlaceInFront());
     this.add(target);
   }
 }

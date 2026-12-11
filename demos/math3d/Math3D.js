@@ -19,7 +19,8 @@ export class Math3D extends xb.Script {
     this.graph = null;
     this.keyboard = null;
     this.graphRoot = new THREE.Group();
-    this.graphRoot.position.set(0, 1.65, -1);
+    this.graphRoot.position.set(0, 0.15, -1);
+    this.graphRoot.add(new xb.PlaceInFront());
     this.add(this.graphRoot);
 
     const meshAxes = this.createCoordinateGridAxes();
@@ -71,8 +72,9 @@ export class Math3D extends xb.Script {
       },
       children: [this.functionDisplay, this.keyboard],
     });
-    inputCard.position.set(0, 0.9, -1);
+    inputCard.position.set(0, -0.6, -1);
     inputCard.rotation.x = -Math.PI / 10;
+    inputCard.add(new xb.PlaceInFront());
     this.add(inputCard);
 
     this.updateGraph('x^2 - y^2');

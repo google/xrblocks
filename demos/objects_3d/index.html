@@ -781,7 +781,8 @@
             },
           });
           card.name = 'Objects3dControlCard';
-          card.position.set(0, 1.4, -1.0);
+          card.position.set(0, -0.1, -1.0);
+          card.add(new xb.PlaceInFront());
 
           card.add(
             new xb.UIText({
@@ -940,7 +941,8 @@
             },
           });
           calCard.name = 'ArucoCalCard';
-          calCard.position.set(0.62, 1.35, -0.95);
+          calCard.position.set(0.62, -0.15, -0.95);
+          calCard.add(new xb.PlaceInFront());
           calCard.add(
             new xb.UIText({
               text: 'ARUCO CALIBRATION',

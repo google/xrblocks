@@ -91,8 +91,9 @@ export class PhotoTo3D extends xb.Script {
         ...(this.debug ? [this.createDebugThumbnail()] : []),
       ],
     });
-    card.position.set(0.4, xb.user.height + 0.05, -1.1);
+    card.position.set(0.4, 0.05, -1.1);
     card.rotation.y = -0.35;
+    card.add(new xb.PlaceInFront());
     this.add(card);
 
     this.viewer = new xb.ModelViewer({
@@ -100,7 +101,8 @@ export class PhotoTo3D extends xb.Script {
       manipulation: true,
       occlusion: false,
     });
-    this.viewer.position.set(-0.2, xb.user.height - 0.45, -0.9);
+    this.viewer.position.set(-0.2, -0.45, -0.9);
+    this.viewer.add(new xb.PlaceInFront());
     this.add(this.viewer);
 
     this.onCameraState = (event) => this.updateCameraState(event.state);
