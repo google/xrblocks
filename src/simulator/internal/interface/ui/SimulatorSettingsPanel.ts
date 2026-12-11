@@ -233,8 +233,64 @@ export class SimulatorSettingsPanel
   @state() private _isOpen = false;
 
   private _togglePanel() {
-    this._isOpen = !this._isOpen;
+    this._setOpen(!this._isOpen);
   }
+
+  private _setOpen(open: boolean) {
+    this._isOpen = open;
+    // Listen only while open, so a closed panel costs nothing per tap.
+    if (open) {
+      document.addEventListener('pointerdown', this._onDocumentPointerDown, {
+        capture: true,
+      });
+      document.addEventListener('keydown', this._onDocumentKeyDown);
+    } else {
+      document.removeEventListener('pointerdown', this._onDocumentPointerDown, {
+        capture: true,
+      });
+      document.removeEventListener('keydown', this._onDocumentKeyDown);
+    }
+  }
+
+  disconnectedCallback() {
+    this._setOpen(false);
+    this._stopSwallowingClick();
+    super.disconnectedCallback();
+  }
+
+  /**
+   * A tap or click outside the open panel only closes it. It doesn't also
+   * select, look, walk or lock the pointer in the scene underneath.
+   */
+  private _onDocumentPointerDown = (event: PointerEvent) => {
+    if (event.composedPath().includes(this)) return;
+    event.stopPropagation();
+    event.preventDefault();
+    this._setOpen(false);
+    // The click that follows this press belongs to the dismiss too.
+    document.addEventListener('click', this._swallowClick, {capture: true});
+    document.addEventListener('pointerdown', this._stopSwallowingClick, {
+      capture: true,
+    });
+  };
+
+  private _swallowClick = (event: MouseEvent) => {
+    event.stopPropagation();
+    event.preventDefault();
+    this._stopSwallowingClick();
+  };
+
+  /** A press that produced no click must not leave the next click blocked. */
+  private _stopSwallowingClick = () => {
+    document.removeEventListener('click', this._swallowClick, {capture: true});
+    document.removeEventListener('pointerdown', this._stopSwallowingClick, {
+      capture: true,
+    });
+  };
+
+  private _onDocumentKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Escape') this._setOpen(false);
+  };
 
   private _onEnvironmentChange(e: Event) {
     const select = e.target as HTMLSelectElement;
@@ -299,7 +355,7 @@ export class SimulatorSettingsPanel
   }
 
   private _onShowInstructions() {
-    this._isOpen = false;
+    this._setOpen(false);
     this.dispatchEvent(new ShowSimulatorInstructionsEvent(this.simulatorMode));
   }
 
