@@ -127,6 +127,16 @@ export class SimulatorControlMode {
       deltaTime
     );
 
+    const {touchJoystick} = this.simulatorControllerState;
+    if (touchJoystick.x !== 0 || touchJoystick.y !== 0) {
+      this.applyYawRelativeMovement(
+        touchJoystick.x,
+        0,
+        touchJoystick.y,
+        deltaTime
+      );
+    }
+
     // Gamepad stick input (if connected). Skip while the tab isn't
     // focused — the Gamepad API delivers state to every tab, so without
     // this guard the camera moves in background tabs whenever the user
@@ -332,7 +342,7 @@ export class SimulatorControlMode {
   }
 
   rotateOnPointerMove(
-    event: MouseEvent,
+    event: Pick<MouseEvent, 'movementX' | 'movementY'>,
     objectQuaternion: THREE.Quaternion,
     multiplier = 0.002
   ) {

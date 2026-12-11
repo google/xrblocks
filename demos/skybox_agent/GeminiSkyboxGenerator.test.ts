@@ -16,8 +16,9 @@ const {sound} = vi.hoisted(() => ({
 
 vi.mock('xrblocks', async () => {
   const {Script} = await import('../../src/core/Script');
+  const {PlaceInFront} = await import('../../src/placement/PlaceInFront');
   const ui = await import('../../src/ui/index');
-  return {Script, ...ui, core: {sound}};
+  return {Script, PlaceInFront, ...ui, core: {sound}};
 });
 
 afterEach(() => {

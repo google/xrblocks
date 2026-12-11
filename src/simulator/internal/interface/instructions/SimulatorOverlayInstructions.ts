@@ -10,8 +10,25 @@ export interface OverlayInstructionItem {
 }
 
 export function getOverlayInstructionsForMode(
-  mode: SimulatorMode
+  mode: SimulatorMode,
+  touch = false,
+  touchJoystick = false,
+  twoFingerWalk = true
 ): OverlayInstructionItem[][] {
+  if (touch && mode === SimulatorMode.USER) {
+    const move: OverlayInstructionItem[] = [];
+    if (touchJoystick) move.push({keys: ['Joystick'], label: 'Move'});
+    if (twoFingerWalk) {
+      move.push({keys: ['Two fingers'], label: 'Drag to move'});
+    }
+    const rows = [
+      [
+        {keys: ['One finger'], label: 'Drag to look around'},
+        {keys: ['Tap'], label: 'Select'},
+      ],
+    ];
+    return move.length ? [...rows, move] : rows;
+  }
   switch (mode) {
     case SimulatorMode.POSE:
       return [
@@ -119,6 +136,8 @@ export class SimulatorOverlayInstructions extends LitElement {
       font-size: 0.85rem;
       font-weight: 600;
       line-height: 1;
+      white-space: nowrap;
+      flex-shrink: 0;
       text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
       box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
     }
@@ -135,6 +154,12 @@ export class SimulatorOverlayInstructions extends LitElement {
 
   @property({type: String}) simulatorMode: SimulatorMode = SimulatorMode.USER;
 
+  /** Whether the on-screen touch joystick is shown. */
+  @property({type: Boolean}) touchJoystick = false;
+
+  /** Whether a two-finger drag walks. */
+  @property({type: Boolean}) twoFingerWalk = true;
+
   @property({type: Boolean, reflect: true}) visible = false;
 
   private renderGroup(item: OverlayInstructionItem): TemplateResult {
@@ -149,7 +174,15 @@ export class SimulatorOverlayInstructions extends LitElement {
   }
 
   render() {
-    const rows = getOverlayInstructionsForMode(this.simulatorMode);
+    const touch =
+      typeof matchMedia === 'function' &&
+      matchMedia('(pointer: coarse)').matches;
+    const rows = getOverlayInstructionsForMode(
+      this.simulatorMode,
+      touch,
+      this.touchJoystick,
+      this.twoFingerWalk
+    );
     return html`
       ${rows.map(
         (row) =>

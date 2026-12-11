@@ -72,25 +72,23 @@ export class PortalGalleryScene extends xb.Script {
   _tmpV2 = new THREE.Vector3();
   _tmpV3 = new THREE.Vector3();
   _tmpV4 = new THREE.Vector3();
+  _userPlacedPortals = new Set();
+  userOrigin = new THREE.Object3D();
 
   async init() {
-    const userY = xb.user?.height ?? 1.6;
+    this.userOrigin.add(
+      new xb.PlaceInFront({onPlaced: () => this.placePortals()})
+    );
+    this.add(this.userOrigin);
+
     const n = SCENES.length;
 
-    // Place each portal along an arc centered at (0, userY, 0).
+    // Create portals and floating labels, then arrange them in an arc around
+    // the initial user pose.
     for (let i = 0; i < n; i++) {
       const scene = SCENES[i];
       const portal = new Portal({scene, label: scene.name});
       this.add(portal);
-
-      const t = n === 1 ? 0.5 : i / (n - 1);
-      const ang = -ARC_SPAN / 2 + ARC_SPAN * t;
-      const x = Math.sin(ang) * ARC_RADIUS;
-      const z = -Math.cos(ang) * ARC_RADIUS;
-      portal.position.set(x, userY, z);
-      portal.lookAt(0, userY, 0);
-      portal._bobBaseY = userY;
-
       this.portals.push(portal);
 
       // Floating label above the portal.
@@ -110,11 +108,11 @@ export class PortalGalleryScene extends xb.Script {
           },
         })
       );
-      label.position.set(x, userY + Portal.RADIUS + 0.12, z);
-      label.lookAt(0, userY, 0);
       this.add(label);
       this.labels.push(label);
     }
+
+    this.placePortals();
 
     this.add(new THREE.AmbientLight(0x223355, 0.6));
 
@@ -184,6 +182,37 @@ export class PortalGalleryScene extends xb.Script {
     await xb.applyBVH(this);
   }
 
+  placePortals() {
+    const n = this.portals.length;
+    if (n === 0) return;
+
+    const userPos = this.userOrigin.position;
+    const userYaw = this.userOrigin.quaternion;
+
+    for (let i = 0; i < n; i++) {
+      const portal = this.portals[i];
+      if (this._userPlacedPortals.has(portal)) continue;
+
+      const t = n === 1 ? 0.5 : i / (n - 1);
+      const ang = -ARC_SPAN / 2 + ARC_SPAN * t;
+      const offset = this._tmpV2
+        .set(Math.sin(ang) * ARC_RADIUS, 0, -Math.cos(ang) * ARC_RADIUS)
+        .applyQuaternion(userYaw);
+      portal.position.copy(userPos).add(offset);
+      portal.lookAt(userPos);
+      portal._bobBaseY = userPos.y;
+      portal._prevCamLocalZ = undefined;
+
+      const label = this.labels[i];
+      label.position.set(
+        portal.position.x,
+        userPos.y + Portal.RADIUS + 0.18,
+        portal.position.z
+      );
+      label.lookAt(userPos);
+    }
+  }
+
   onSelectStart(event) {
     // In immersive mode, clicks should not interact with portals.
     if (this._insidePortal) return;
@@ -208,6 +237,7 @@ export class PortalGalleryScene extends xb.Script {
           event.intersection.normal,
           event.surface.matrixWorld
         );
+        this._userPlacedPortals.add(this._held);
         this._held.setHeld(false);
         this._held = null;
       }

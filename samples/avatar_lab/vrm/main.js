@@ -51,8 +51,9 @@ class VRMLabUI extends xb.Script {
         new xb.UIExitButton(),
       ],
     });
-    card.position.set(-0.68, 1.35, -1.0);
+    card.position.set(-0.68, -0.15, -1.0);
     card.rotation.y = Math.PI / 8;
+    card.add(new xb.PlaceInFront());
     this.add(card);
   }
 

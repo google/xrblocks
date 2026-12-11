@@ -132,7 +132,9 @@ application work unless the installed version exports an explicit fitting API.
 ## World sensing or simulator/device mismatch
 
 Use this branch when planes, depth, meshes, recognition, context, hands, or
-camera behavior is empty, stale, unsupported, or different on hardware.
+camera behavior is empty, stale, unsupported, or different on hardware, or when
+user-facing content appears too high, too low, or behind the user when switching
+between simulator rooms and headsets.
 
 - Confirm the exact option, permission, WebXR session feature, optional model
   dependency, and target device support before entering XR.
@@ -142,11 +144,20 @@ camera behavior is empty, stale, unsupported, or different on hardware.
   same client identity to start and stop continuous detectors.
 - Identify whether simulator evidence is synthetic, recorded, approximated, or
   unavailable. Do not use simulator success as proof of native sensor support.
+- Check initial placement when content appears too high, too low, or behind the
+  user across simulator rooms and headsets. Hardcoded world heights (`y = 1.4`
+  or `1.5`), static `xb.user.height`, or manually reading `xb.core.camera`
+  synchronously inside `onXRSessionStarted()` (before the first tracked
+  `XRViewerPose`) cause height and facing drift; position the user-facing
+  `UICard`, object, or `THREE.Group` stage in eye-relative coordinates and
+  attach `new xb.PlaceInFront()`.
 - Keep sensing, interaction resolution, reticle presentation, and placement as
   separate owners.
 
 Read only the selected branch in `xb-add-world-sensing/references/branches.md`
-and its named current manual.
+and its named current manual. For cross-surface initial placement, read
+`xb-build-app/references/simulator-and-xr-handoff.md` and the Placement manual
+(`docs/docs/manual/Placement.md`).
 
 ## Post-processing or XR-mode failure
 

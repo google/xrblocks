@@ -11,4 +11,10 @@ export class SimulatorControllerState {
   ];
 
   currentControllerIndex = 0;
+
+  /**
+   * On-screen touch joystick deflection, -1 to 1 on each axis. Positive y is
+   * pulled back, matching a gamepad's left stick.
+   */
+  touchJoystick = new THREE.Vector2();
 }

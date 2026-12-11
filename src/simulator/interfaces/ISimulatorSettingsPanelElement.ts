@@ -11,6 +11,10 @@ export interface ISimulatorSettingsPanelElement extends HTMLElement {
   instructionsEnabled?: boolean;
   handPhysicsAvailable: boolean;
   handPhysicsEnabled: boolean;
+  touchJoystickAvailable?: boolean;
+  touchJoystickEnabled?: boolean;
+  twoFingerWalkAvailable?: boolean;
+  twoFingerWalkEnabled?: boolean;
   dayNightAvailable: boolean;
   dayNightEnabled: boolean;
   timeOfDay: number;

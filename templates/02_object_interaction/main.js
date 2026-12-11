@@ -8,7 +8,8 @@ class ObjectInteraction extends xb.MeshScript {
       new THREE.MeshStandardMaterial({color: 0xfbbc04})
     );
     this.name = 'Interactive cube';
-    this.position.set(0, 1.35, -0.65);
+    this.position.set(0, -0.15, -0.65);
+    this.add(new xb.PlaceInFront());
     this.xb = {manipulation: true};
   }
 

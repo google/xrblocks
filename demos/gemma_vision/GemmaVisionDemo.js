@@ -209,13 +209,14 @@ export class GemmaVisionDemo extends xb.Script {
       ],
     });
     this.card.name = 'Gemma vision card';
+    this.card.position.set(0, 0, -1);
+    this.card.add(new xb.PlaceInFront());
     this.add(this.card);
   }
 
   init() {
     if (this.disposed) return Promise.resolve();
     if (this.initializing) return this.initializing;
-    this.card.position.set(0, xb.user.height, -1);
     this.camera = xb.core.deviceCamera;
     this.onCameraStateChange = (event) => this.updateCameraState(event);
     this.camera?.addEventListener('statechange', this.onCameraStateChange);

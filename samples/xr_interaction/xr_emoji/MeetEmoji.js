@@ -116,9 +116,13 @@ class CelebrationEffects extends THREE.Group {
 export class MeetEmoji extends xb.Script {
   constructor() {
     super();
+    const stage = new THREE.Group();
+    stage.add(new xb.PlaceInFront());
+    this.add(stage);
+
     this.effects = new CelebrationEffects();
-    this.effects.position.set(0, 1.25, -1.35);
-    this.add(this.effects);
+    this.effects.position.set(0, -0.3, -1.35);
+    stage.add(this.effects);
 
     this.status = new xb.UIText({
       text: 'Waiting for a gesture...',
@@ -155,8 +159,9 @@ export class MeetEmoji extends xb.Script {
         new xb.UIExitButton(),
       ],
     });
+    this.card.position.set(0, 0.05, -1.25);
     this.card.name = 'XR Emoji reaction card';
-    this.add(this.card);
+    stage.add(this.card);
   }
 
   init() {
@@ -165,7 +170,6 @@ export class MeetEmoji extends xb.Script {
     light.position.set(-0.5, 4, 1.0);
     this.add(light);
 
-    this.card.position.set(0, xb.user.height + 0.05, -1.25);
     this.onGestureStart = (event) => this.handleGestureStart(event.detail);
     this.onGestureEnd = (event) => this.handleGestureEnd(event.detail);
     xb.core.gestureRecognition.addEventListener(

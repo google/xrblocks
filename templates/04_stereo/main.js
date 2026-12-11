@@ -33,8 +33,9 @@ class StereoImage extends xb.Script {
 
     xb.showOnlyInRightEye(rightMesh);
     stereoObject.add(rightMesh);
-    stereoObject.position.set(0.0, 1.5, -1.5);
+    stereoObject.position.set(0, 0, -1.5);
     stereoObject.name = 'Stereo image';
+    stereoObject.add(new xb.PlaceInFront());
     this.add(stereoObject);
   }
 }

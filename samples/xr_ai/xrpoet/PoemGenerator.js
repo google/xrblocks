@@ -103,7 +103,8 @@ export class PoemGenerator extends xb.Script {
         new xb.UIExitButton(),
       ],
     });
-    this.card.position.set(0, 1.5, -1.45);
+    this.card.position.set(0, 0, -1.45);
+    this.card.add(new xb.PlaceInFront());
     this.add(this.card);
   }
 
