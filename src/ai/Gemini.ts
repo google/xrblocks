@@ -12,6 +12,7 @@ type InteractionUserStep = GoogleGenAITypes.Interactions.UserInputStep;
 type InteractionParams =
   GoogleGenAITypes.Interactions.CreateModelInteractionParamsNonStreaming & {
     stream?: false;
+    api_version?: string;
   };
 
 let GoogleGenAI: typeof GoogleGenAITypes.GoogleGenAI | undefined;
@@ -143,6 +144,24 @@ function findFunctionCallStep(
     }
   }
   return undefined;
+}
+
+export interface GeminiImageGenerateOptions {
+  /** Output resolution tier (`'1K'`/`'2K'`/`'4K'`; `'8K'` on Nano Banana 3, `'512'` on 3.1 Flash Image). */
+  imageSize?: '512' | '1K' | '2K' | '4K' | '8K' | (string & {});
+  /** Output aspect ratio (e.g. `'1:1'`, `'4:3'`, `'16:9'`). */
+  aspectRatio?: string;
+  /** Output MIME type (e.g. `'image/png'`, `'image/jpeg'`). */
+  mimeType?: string;
+  /**
+   * Background mode supported by Nano Banana 3 (`'transparent'` outputs PNG
+   * and cannot be combined with `'image/jpeg'`).
+   */
+  background?: 'auto' | 'opaque' | 'transparent';
+  /** Reasoning effort for models that support thinking (e.g. Nano Banana 3). */
+  thinkingLevel?: 'minimal' | 'medium' | 'high';
+  /** Optional AbortSignal to cancel the underlying HTTP request. */
+  signal?: AbortSignal;
 }
 
 export interface GeminiQueryInput {
@@ -488,7 +507,8 @@ export class Gemini extends BaseAIModel {
     prompt: string | string[],
     type: 'image' = 'image',
     systemInstruction = 'Generate an image',
-    model = GEMINI_DEFAULT_IMAGE_MODEL
+    model = GEMINI_DEFAULT_IMAGE_MODEL,
+    options?: GeminiImageGenerateOptions
   ) {
     if (!this.isAvailable()) return;
 
@@ -516,15 +536,45 @@ export class Gemini extends BaseAIModel {
       contents = prompt;
     }
 
+    const imageFormat: GoogleGenAITypes.Interactions.ImageResponseFormat & {
+      background?: 'auto' | 'opaque' | 'transparent';
+    } = {type: 'image'};
+    if (options?.aspectRatio !== undefined) {
+      imageFormat.aspect_ratio = options.aspectRatio;
+    }
+    if (options?.imageSize !== undefined) {
+      imageFormat.image_size = options.imageSize;
+    }
+    if (options?.mimeType !== undefined) {
+      imageFormat.mime_type = options.mimeType;
+    }
+    if (options?.background !== undefined) {
+      imageFormat.background = options.background;
+    }
+
     const params: InteractionParams = {
       model: model,
       input: contents,
       system_instruction: systemInstruction,
-      response_format: [{type: 'image'}],
+      response_format: [imageFormat],
       // Stateless by design: never link interactions into server-side history.
       store: false,
     };
-    const interaction = await this.ai!.interactions.create(params);
+    if (options?.thinkingLevel !== undefined) {
+      params.generation_config = {
+        thinking_level: options.thinkingLevel,
+      };
+    }
+    // PNG image responses and transparent backgrounds require v1beta on the
+    // Gemini Developer API, whereas @google/genai v3+ defaults API-key clients to v1.
+    const needsBeta =
+      options?.mimeType === 'image/png' || options?.background !== undefined;
+    if (needsBeta) {
+      params.api_version = 'v1beta';
+    }
+    const interaction = options?.signal
+      ? await this.ai!.interactions.create(params, {signal: options.signal})
+      : await this.ai!.interactions.create(params);
     if (type === 'image') {
       for (const step of interaction.steps ?? []) {
         if (step.type !== 'model_output') continue;
