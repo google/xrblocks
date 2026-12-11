@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.25.0
-* @commitid beafbfa
-* @builddate 2026-12-11T19:13:25.044Z
+* @commitid c4cf646
+* @builddate 2026-12-11T21:58:09.222Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -205,7 +205,7 @@ function parseBase64DataURL(dataURL) {
 //#region src/ai/AIOptions.ts
 const GEMINI_DEFAULT_FLASH_MODEL = "gemini-3.8-flash";
 const GEMINI_DEFAULT_LIVE_MODEL = "gemini-3.8-live";
-const GEMINI_DEFAULT_IMAGE_MODEL = "gemini-nano-banana-2.1";
+const GEMINI_DEFAULT_IMAGE_MODEL = "gemini-nano-banana-3";
 var GeminiOptions = class {
 	constructor() {
 		this.apiKey = "";
@@ -819,7 +819,7 @@ var Gemini = class extends BaseAIModel {
 		console.error("Failed to query with exponential backoff:", lastError);
 		return null;
 	}
-	async generate(prompt, type = "image", systemInstruction = "Generate an image", model = GEMINI_DEFAULT_IMAGE_MODEL) {
+	async generate(prompt, type = "image", systemInstruction = "Generate an image", model = GEMINI_DEFAULT_IMAGE_MODEL, options) {
 		if (!this.isAvailable()) return;
 		let contents;
 		if (Array.isArray(prompt)) {
@@ -840,14 +840,21 @@ var Gemini = class extends BaseAIModel {
 			if (!wrapped) return;
 			contents = wrapped;
 		} else contents = prompt;
+		const imageFormat = { type: "image" };
+		if (options?.aspectRatio !== void 0) imageFormat.aspect_ratio = options.aspectRatio;
+		if (options?.imageSize !== void 0) imageFormat.image_size = options.imageSize;
+		if (options?.mimeType !== void 0) imageFormat.mime_type = options.mimeType;
+		if (options?.background !== void 0) imageFormat.background = options.background;
 		const params = {
 			model,
 			input: contents,
 			system_instruction: systemInstruction,
-			response_format: [{ type: "image" }],
+			response_format: [imageFormat],
 			store: false
 		};
-		const interaction = await this.ai.interactions.create(params);
+		if (options?.thinkingLevel !== void 0) params.generation_config = { thinking_level: options.thinkingLevel };
+		if (options?.mimeType === "image/png" || options?.background !== void 0) params.api_version = "v1beta";
+		const interaction = options?.signal ? await this.ai.interactions.create(params, { signal: options.signal }) : await this.ai.interactions.create(params);
 		if (type === "image") for (const step of interaction.steps ?? []) {
 			if (step.type !== "model_output") continue;
 			for (const block of step.content ?? []) if (block.type === "image" && block.data) return "data:" + (block.mime_type || "image/png") + ";base64," + block.data;
@@ -1101,9 +1108,9 @@ var AI = class extends Script {
 	isLiveAvailable() {
 		return this.model && "isLiveAvailable" in this.model && this.model.isLiveAvailable();
 	}
-	async generate(prompt, type = "image", systemInstruction = "Generate an image", model) {
+	async generate(prompt, type = "image", systemInstruction = "Generate an image", model, options) {
 		if (!this.isAvailable()) throw new Error("AI is not available. Check if it's enabled and properly initialized.");
-		if (this.model instanceof Gemini) return this.model.generate(prompt, type, systemInstruction, model);
+		if (this.model instanceof Gemini) return this.model.generate(prompt, type, systemInstruction, model, options);
 		throw new Error(`${this.options.model} does not support generate().`);
 	}
 	/**
