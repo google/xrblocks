@@ -1,5 +1,5 @@
 {
-  "recordID": "a8926f44fa112791cc92a3a176b91fe535000dd175d751f448fc2c460fd1af78",
+  "recordID": "f273977ac5484268aca7830eb9201b81256a390837fb67b29613c3a09c103489",
   "interactions": [
     {
       "request": {
@@ -8,7 +8,7 @@
         "request": "POST /v1/interactions HTTP/1.1",
         "headers": {
           "Accept": "application/json",
-          "Content-Length": "1489",
+          "Content-Length": "1490",
           "Content-Type": "application/json"
         },
         "bodySegments": [
@@ -32,7 +32,7 @@
                 "type": "user_input"
               }
             ],
-            "model": "gemini-3.8-flash",
+            "model": "gemini-4-hydrogen",
             "response_format": [
               {
                 "mime_type": "application/json",
@@ -78,16 +78,16 @@
         "port": 443,
         "protocol": "https"
       },
-      "shaSum": "a8926f44fa112791cc92a3a176b91fe535000dd175d751f448fc2c460fd1af78",
+      "shaSum": "f273977ac5484268aca7830eb9201b81256a390837fb67b29613c3a09c103489",
       "response": {
         "statusCode": 200,
         "headers": {
           "Alt-Svc": "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000",
           "Content-Encoding": "gzip",
           "Content-Type": "application/json",
-          "Date": "Thu, 26 Nov 2026 04:47:30 GMT",
+          "Date": "Fri, 11 Dec 2026 23:38:48 GMT",
           "Server": "scaffolding on HTTPServer2",
-          "Server-Timing": "gfet4t7; dur=3031",
+          "Server-Timing": "gfet4t7; dur=3053",
           "Vary": "Origin, X-Origin, Referer",
           "X-Content-Type-Options": "nosniff",
           "X-Frame-Options": "SAMEORIGIN",
@@ -95,44 +95,102 @@
         },
         "bodySegments": [
           {
-            "created": "2026-11-26T04:47:30Z",
-            "model": "gemini-3.8-flash",
+            "created": "2026-12-11T23:38:48Z",
+            "model": "gemini-4-hydrogen",
             "object": "interaction",
             "service_tier": "standard",
             "status": "completed",
             "steps": [
               {
-                "signature": "EoQDCoEDAWkUfRMxNaOTeVM9dBpCrqDUMqbwIP1hJ+r7GQBLFJTuBvFh9tHh7kV4f8mQoCcr9mS9OqpBf5tOiNxoAtBLeQGHaY+Gu6ockaULkYEnu0DsVyi7CGUmh7NCjcLY+NWrDQrp+cUcGDrtYdyriK0ndKcgkqNiqCqAp1aVEjxsjVgJzK9zH05baMuKQBzRnOkkFW7PhMq8Mv4ejivQJ07/tQNJW80NSm3NVJMRhqhuCnqk4ffYznHVIZwnCfbwswTom1vusw327pgzsqbtQIaXmBanK/Vg5qdOOtPotUnxaiZDiiW+cEqKOE0CTu21oqU5d9ZiBdDUELzFPjtJF1F/DBydRbun4T3HFQPSWL4eCKXMZ9u7bMKMuyy7TGS+ns0I7WvYFJihdlYv1JfegWLqDOI7p2U9y29/pXTJRcCrnmr8Dle9yxXZfUO/vD46O3ghrMI499TJY3lvghs1ID81Ls0IUx/vCEy+zg6Lzr+vHMF/3L5p/omv5vBtwgqQSj6YSA==",
+                "signature": "EvsFCvgFAVjVB3tCN2/MQitQhmBG7tKAgG0DQoL8gxDaVVW2v2rZ+45OLRt9ZeMbmqS8sY6l2v33gDtdbl5lyqvI4nzYhlWJu4P1bqx7fJv19SxWWngs8mNS93cmBD3bUnuYlENMyuBlEHBTPkZu00c0NUm72zmtVX7Z1xVYJZWJWZEkiwKXdwysgJtydI6W3aXlU1eSSGgWr1TF4xtAUc1yDvSy47NZz6pmJiNQW+cu1BLtQMpzF9gaPApZbFApH4I2Vb7Or1yuzhrQYI2DLaRN0TSI5dgwM0V5c82OSZcB4/wO6aZoSjKPQFxXwQ+zr7mmymhwqYlxgiwe+/fyUCBNKrlSOjrFY5TkF/hTB0NUgBgNvIOr35g0y9WsiiYySxTpOoELqsm0Y5fHBgK1NpeblLlXnWqWMLPVQutDKMuWsKKiSXvz2QoDb4ROHTaC19jxQJgGkWYd3riSjcnkT9j3bnZb47NnPg4h/3nS38wwBURmgk0LsrWpzO0nRs5FK49GgCbrmrpkk7vQ47ItbkAtUEBkH3HArtey2HCSfS2l8mcoqE1Ef3C0ucEYWhfSEHMFIeHLcierZ/7+ybyn4PAEIbgI24KuOlVonwYjDY/hnaz4ivhrIcQ3YiiM+kkaMScI43GjWlRBgPPG/3ZWWLWNxtqPoKwIJA/kDmaHGHXPgdApAGEWgmoVx/hv9mzTfnY1as8AfmQF8BKrKyFH78YajjDmqHUN4/GRvgM3D7SmA3unkXfK/NTqOmvD/n1+V1zMlYg25HZxZbVOoTDUAUKnCDUihK8Ec2PAODEpJaaC2339/GoTVOVDFwfff4ldmJNngVg72mZexY4AvMc0hu2l5a6ZtgaYFvF+zMG9foZqGtIbF9fA8zKNDOZBVORHHsRVlw6lbm57Agy4RcoXVb+u5nJI3Zt9ebrcq2ebbz8sKgVI3/aHhO84Xgsmal/KO01CUsGGvLlbyvNwKFUeeKAkdeV4LpHL1QnDYzhJmPTd/LPQn6uetse/DnvrcA==",
                 "type": "thought"
               },
               {
                 "content": [
                   {
-                    "text": "[\n  {\"objectName\": \"red circle\", \"ymin\": 188, \"xmin\": 188, \"ymax\": 812, \"xmax\": 812}\n]",
+                    "text": "[\n  {\n    \"objectName\": \"red circle\",\n    \"ymin\": 187,\n    \"xmin\": 187,\n    \"ymax\": 812,\n    \"xmax\": 812\n  }\n]",
                     "type": "text"
                   }
                 ],
                 "type": "model_output"
               }
             ],
-            "updated": "2026-11-26T04:47:30Z",
+            "updated": "2026-12-11T23:38:48Z",
             "usage": {
-              "initial_input_tokens": 1264,
+              "initial_input_tokens": 1546,
               "input_tokens_by_modality": [
+                {
+                  "modality": "text",
+                  "tokens": 457
+                },
                 {
                   "modality": "image",
                   "tokens": 1089
-                },
+                }
+              ],
+              "model_invocation_token_counts": [
+                {
+                  "candidates_tokens_details": [
+                    {
+                      "modality": "text",
+                      "tokens": 71
+                    }
+                  ],
+                  "prompt_tokens_details": [
+                    {
+                      "modality": "text",
+                      "tokens": 457
+                    },
+                    {
+                      "modality": "image",
+                      "tokens": 1089
+                    }
+                  ],
+                  "thoughts_tokens_details": [
+                    {
+                      "modality": "text",
+                      "tokens": 196
+                    }
+                  ]
+                }
+              ],
+              "non_grounding_model_invocation_token_counts": [
+                {
+                  "candidates_tokens_details": [
+                    {
+                      "modality": "text",
+                      "tokens": 71
+                    }
+                  ],
+                  "prompt_tokens_details": [
+                    {
+                      "modality": "text",
+                      "tokens": 457
+                    },
+                    {
+                      "modality": "image",
+                      "tokens": 1089
+                    }
+                  ],
+                  "thoughts_tokens_details": [
+                    {
+                      "modality": "text",
+                      "tokens": 196
+                    }
+                  ]
+                }
+              ],
+              "output_tokens_by_modality": [
                 {
                   "modality": "text",
-                  "tokens": 175
+                  "tokens": 71
                 }
               ],
               "total_cached_tokens": 0,
-              "total_input_tokens": 1264,
-              "total_output_tokens": 45,
-              "total_thought_tokens": 70,
-              "total_tokens": 1379,
+              "total_input_tokens": 1546,
+              "total_output_tokens": 71,
+              "total_thought_tokens": 196,
+              "total_tokens": 1813,
               "total_tool_use_tokens": 0
             }
           }
