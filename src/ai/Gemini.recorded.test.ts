@@ -138,6 +138,15 @@ describe('Gemini requests against recorded API traffic', () => {
     expect(objects.length).toBeGreaterThan(0);
   }, 60_000);
 
+  it('generates an image with the default image model', async () => {
+    // With no options, as GenerateSkyboxTool and the generative object demo
+    // call it.
+    const image = await ai.generate(
+      'A plain red circle on a white background.'
+    );
+    expect(image).toMatch(/^data:image\/\w+;base64,\S+$/);
+  }, 120_000);
+
   // One session, because test-server names a Live recording after its URL
   // alone, so a second session would overwrite the first.
   it('answers a text turn and a tool call in a Live session', async () => {
