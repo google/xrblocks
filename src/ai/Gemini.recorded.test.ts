@@ -1,4 +1,5 @@
 import {setDefaultBaseUrls} from '@google/genai';
+import type * as GoogleGenAITypes from '@google/genai';
 import type {ChildProcess} from 'node:child_process';
 import {mkdirSync} from 'node:fs';
 import {resolve} from 'node:path';
@@ -29,6 +30,15 @@ const RED_PNG =
 // A 64x64 red circle on white, for the object detector.
 const RED_CIRCLE_PNG =
   'iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAp0lEQVR42u3ZwQ3AIAwEwauE/otKL0kDiQQEzGEWUcDOC2Hr3vwIAAAAAAAAAADADHCV8nqtAV/RszGKTx/L0ML6IQYtTB/CkEP9H4NM6rsN8qnvMxwGmF3fYZBbfavhGEBkfZMBAIAIQHx9vQEAAAAAAMwH8BIDAMCPzAGw/aeeuZAHYPvRYobhbobxeoYFR5IVU4YlX5I1a6pFNwAAAAAAAADgFMADZNh3i+S0WuMAAAAASUVORK5CYII=';
+const WEATHER = new Tool({
+  name: 'get_weather',
+  description: 'Gets the current weather in a city.',
+  parameters: {
+    type: 'OBJECT',
+    properties: {city: {type: 'STRING'}},
+    required: ['city'],
+  },
+});
 
 let server: ChildProcess | undefined;
 let options: AIOptions;
@@ -102,17 +112,8 @@ describe('Gemini requests against recorded API traffic', () => {
   }, 60_000);
 
   it('returns the tool call the model asks for', async () => {
-    const weather = new Tool({
-      name: 'get_weather',
-      description: 'Gets the current weather in a city.',
-      parameters: {
-        type: 'OBJECT',
-        properties: {city: {type: 'STRING'}},
-        required: ['city'],
-      },
-    });
     const config = options.gemini.config;
-    options.gemini.config = {tools: [weather.toInteractions()]};
+    options.gemini.config = {tools: [WEATHER.toInteractions()]};
     try {
       const reply = await ai.query({prompt: 'What is the weather in Paris?'});
       expect(reply).toMatchObject({
@@ -137,16 +138,42 @@ describe('Gemini requests against recorded API traffic', () => {
     expect(objects.length).toBeGreaterThan(0);
   }, 60_000);
 
-  it('answers a text turn in a Live session', async () => {
-    const transcript: string[] = [];
-    const turnComplete = new Promise<void>((resolve, reject) => {
+  it('generates an image with the default image model', async () => {
+    // With no options, as GenerateSkyboxTool and the generative object demo
+    // call it.
+    const image = await ai.generate(
+      'A plain red circle on a white background.'
+    );
+    expect(image).toMatch(/^data:image\/\w+;base64,\S+$/);
+  }, 120_000);
+
+  // One session, because test-server names a Live recording after its URL
+  // alone, so a second session would overwrite the first.
+  it('answers a text turn and a tool call in a Live session', async () => {
+    const calls: GoogleGenAITypes.FunctionCall[] = [];
+    let transcript = '';
+    let endTurn = () => {};
+    const closed = new Promise<never>((_, reject) => {
       ai.setLiveCallbacks({
         onmessage: (message) => {
+          // Answers the way GeminiManager does.
+          for (const call of message.toolCall?.functionCalls ?? []) {
+            calls.push(call);
+            ai.sendToolResponse({
+              functionResponses: {
+                id: call.id,
+                name: call.name,
+                response: {output: 'Sunny and 21 degrees.'},
+              },
+            });
+          }
           const content = message.serverContent;
           if (content?.outputTranscription?.text) {
-            transcript.push(content.outputTranscription.text);
+            transcript += content.outputTranscription.text;
           }
-          if (content?.turnComplete) resolve();
+          // The turn that asks for a tool ends without speech, and the answer
+          // that uses the tool's result comes in the next turn.
+          if (content?.turnComplete && transcript) endTurn();
         },
         onclose: (event) =>
           reject(
@@ -154,15 +181,26 @@ describe('Gemini requests against recorded API traffic', () => {
           ),
       });
     });
-    await Promise.all([
-      turnComplete,
-      ai
-        .startLiveSession()
-        .then(() =>
-          ai.sendRealtimeInput({text: 'Reply with one word: hello.'})
-        ),
+    // Stopping the session at the end closes it too.
+    closed.catch(() => {});
+    // Sends a text turn and resolves with what the model said.
+    const say = (text: string) => {
+      transcript = '';
+      const turn = new Promise<string>((resolve) => {
+        endTurn = () => resolve(transcript);
+      });
+      ai.sendRealtimeInput({text});
+      return Promise.race([turn, closed]);
+    };
+    await Promise.race([
+      ai.startLiveSession({
+        tools: [{functionDeclarations: [WEATHER.toJSON()]}],
+      }),
+      closed,
     ]);
+    expect(await say('Reply with one word: hello.')).toMatch(/hello/i);
+    expect(await say('What is the weather in Paris?')).toMatch(/sunny/i);
+    expect(calls).toMatchObject([{name: 'get_weather', args: {city: 'Paris'}}]);
     await ai.stopLiveSession();
-    expect(transcript.join('')).toMatch(/hello/i);
   }, 60_000);
 });
