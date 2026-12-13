@@ -1,5 +1,10 @@
 import * as THREE from 'three';
 import {WaitFrame} from '../core/components/WaitFrame';
+import {
+  CARD_ANCHORS,
+  getResolvedUICardSize,
+  UICard,
+} from '../ui/components/UICard';
 import {PlaneDetector} from './planes/PlaneDetector';
 import {MeshDetector} from './mesh/MeshDetector';
 import {DetectedPlane} from './planes/DetectedPlane';
@@ -554,7 +559,21 @@ function collectSubtreeLocalBoxes(root: THREE.Object3D): SubtreeLocalBox[] {
       boundedObject.computeBoundingBox?.();
     }
 
-    if (boundedObject.boundingBox?.isBox3) {
+    if (node instanceof UICard) {
+      // A card's private render meshes may not exist until it is shown.
+      const size = getResolvedUICardSize(node);
+      if (size) {
+        const x = -CARD_ANCHORS[node.anchorX] * size.width;
+        const y = -CARD_ANCHORS[node.anchorY] * size.height;
+        entries.push({
+          box: new THREE.Box3(
+            new THREE.Vector3(x, y, 0),
+            new THREE.Vector3(x + size.width, y + size.height, 0)
+          ),
+          relMatrix,
+        });
+      }
+    } else if (boundedObject.boundingBox?.isBox3) {
       if (!boundedObject.boundingBox.isEmpty()) {
         entries.push({
           box: boundedObject.boundingBox,
