@@ -215,6 +215,7 @@ export * from './world/anchors/LocalStorageAnchorStore';
 export * from './world/anchors/SimulatorAnchor';
 export * from './world/planes/DetectedPlane';
 export * from './world/planes/PlaneDetector';
+export * from './world/planes/PlaneFootprint';
 export * from './world/planes/PlanesOptions';
 export * from './world/planes/SimulatorPlane';
 export * from './world/World';
