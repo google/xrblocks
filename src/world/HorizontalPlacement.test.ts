@@ -1,8 +1,92 @@
 import * as THREE from 'three';
-import {expect, it} from 'vitest';
+import {expect, it, onTestFinished} from 'vitest';
 import {WaitFrame} from '../core/components/WaitFrame';
 import {PlaneDetector} from './planes/PlaneDetector';
 import {placeOnHorizontalSurface} from './HorizontalPlacement';
+
+import {World} from './World';
+import {WorldOptions} from './WorldOptions';
+
+async function placementScene(width = 3, depth = 3) {
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.y = 1.6;
+  const world = new World();
+  const timer = new THREE.Timer();
+  const waitFrame = new WaitFrame();
+  timer.update(0);
+  await world.init({
+    options: new WorldOptions().enablePlaneDetection(),
+    camera,
+    waitFrame,
+    timer,
+  });
+  world.planes!.setSimulatorPlanes([
+    {
+      type: 'horizontal',
+      label: 'table',
+      area: width * depth,
+      position: new THREE.Vector3(0, 0.7, -1.5),
+      quaternion: new THREE.Quaternion(),
+      polygon: [
+        new THREE.Vector2(-width / 2, -depth / 2),
+        new THREE.Vector2(width / 2, -depth / 2),
+        new THREE.Vector2(width / 2, depth / 2),
+        new THREE.Vector2(-width / 2, depth / 2),
+      ],
+    },
+  ]);
+  const parent = new THREE.Group();
+  parent.position.set(4, 2, -3);
+  parent.rotation.set(0.3, 0.7, 0);
+  parent.scale.setScalar(2);
+  scene.add(camera, world, parent);
+  onTestFinished(() => {
+    world.dispose();
+    timer.dispose();
+    scene.traverse((node) => {
+      if (node instanceof THREE.Mesh) node.geometry.dispose();
+    });
+  });
+  return {scene, world, camera, parent, plane: world.planes!.get()[0]};
+}
+
+it('places a hidden group in world space facing a parented camera without revealing it', async () => {
+  const {scene, world, camera, parent, plane} = await placementScene();
+  const rig = new THREE.Group();
+  rig.rotation.y = Math.PI;
+  rig.add(camera);
+  scene.add(rig);
+  plane.position.z = 0;
+  const object = new THREE.Group();
+  object.visible = false;
+  const base = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2));
+  const hidden = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10));
+  hidden.visible = false;
+  const helper = hidden.clone();
+  helper.visible = true;
+  helper.userData.xrblocksPrivate = true;
+  object.add(base, hidden, helper);
+  parent.add(object);
+
+  expect(await world.placeOnHorizontalSurface(object)).toBe(true);
+  expect(object.visible).toBe(false);
+  const position = object.getWorldPosition(new THREE.Vector3());
+  expect(position.z).toBeGreaterThan(0);
+  expect(Math.abs(position.z)).toBeLessThanOrEqual(1.5);
+  expect(new THREE.Box3().setFromObject(base).min.y).toBeCloseTo(0.7);
+  expect(object.getWorldDirection(new THREE.Vector3()).z).toBeCloseTo(-1);
+});
+
+it('rests the base flush on a slightly tilted tabletop', async () => {
+  const {scene, world, plane} = await placementScene(0.4, 0.4);
+  plane.rotation.x = 0.05;
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2));
+  scene.add(box);
+  expect(await world.placeOnHorizontalSurface(box)).toBe(true);
+  const bottom = box.localToWorld(new THREE.Vector3(0, -0.1, 0));
+  expect(plane.worldToLocal(bottom).y).toBeCloseTo(0, 6);
+});
 
 it('retries changing obstacles and preserves the pose when placement times out', async () => {
   const scene = new THREE.Scene(),
