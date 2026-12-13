@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {expect, it, onTestFinished} from 'vitest';
 import {WaitFrame} from '../core/components/WaitFrame';
+import {UICard} from '../ui/components/UICard';
 import {PlaneDetector} from './planes/PlaneDetector';
 import {placeOnHorizontalSurface} from './HorizontalPlacement';
 
@@ -337,4 +338,18 @@ it('throttles unchanged retries until the retry interval elapses unless an XRPla
     blocker.geometry.dispose();
     timer.dispose();
   }
+});
+
+it('measures a hidden card from its physical size and anchor before rendering', async () => {
+  const {scene, world, plane} = await placementScene(0.4, 0.4);
+  const height = 0.12;
+  const card = new UICard({
+    size: {width: 0.3, height},
+    anchorY: 'top',
+  });
+  card.visible = false;
+  scene.add(card);
+  expect(await world.placeOnHorizontalSurface(card)).toBe(true);
+  expect(card.position.y).toBeCloseTo(plane.position.y + height);
+  expect(card.visible).toBe(false);
 });
