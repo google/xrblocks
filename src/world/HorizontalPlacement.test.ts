@@ -88,6 +88,147 @@ it('rests the base flush on a slightly tilted tabletop', async () => {
   expect(plane.worldToLocal(bottom).y).toBeCloseTo(0, 6);
 });
 
+it('previews a copyable parent-local pose on a narrow rotated plane without moving the mesh', async () => {
+  const width = 1.1;
+  const depth = 0.25;
+  const {world, parent, plane} = await placementScene(width, depth);
+  world.rotation.y = Math.PI / 4;
+  const object = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.2, 0.1));
+  object.visible = false;
+  object.position.set(1, 2, 3);
+  object.rotation.y = 0.6;
+  object.scale.set(2, 1, 1);
+  parent.add(object);
+  const original = object.quaternion.toArray();
+  const result = world.findHorizontalPlacement(object);
+
+  expect(object.position.toArray()).toEqual([1, 2, 3]);
+  expect(object.quaternion.toArray()).toEqual(original);
+  expect(object.scale.toArray()).toEqual([2, 1, 1]);
+  expect(object.visible).toBe(false);
+  if (!result.ok) throw new Error(result.reason);
+  expect(result.plane).toBe(plane);
+  object.position.copy(result.position);
+  object.quaternion.copy(result.quaternion);
+  object.updateWorldMatrix(true, false);
+  const local = plane.matrixWorld.clone().invert().multiply(object.matrixWorld);
+  object.geometry.computeBoundingBox();
+  const bounds = object.geometry.boundingBox!.clone().applyMatrix4(local);
+  expect(bounds.min.y).toBeCloseTo(0);
+  expect(bounds.min.x).toBeGreaterThanOrEqual(-width / 2);
+  expect(bounds.max.x).toBeLessThanOrEqual(width / 2);
+  expect(bounds.min.z).toBeGreaterThanOrEqual(-depth / 2);
+  expect(bounds.max.z).toBeLessThanOrEqual(depth / 2);
+});
+
+it('allows an exact fit with the model origin on the front edge', async () => {
+  const {scene, world, plane} = await placementScene(1, 1);
+  const geometry = new THREE.BoxGeometry(1, 0.2, 1);
+  geometry.translate(0, 0, -0.5);
+  const box = new THREE.Mesh(geometry);
+  scene.add(box);
+  const result = world.findHorizontalPlacement(box);
+  if (!result.ok) throw new Error(result.reason);
+  expect(result.position.z).toBeCloseTo(plane.position.z + 0.5);
+});
+
+it('requires full support for a preview but still allows overhang when placing', async () => {
+  const {world, parent} = await placementScene(1, 1);
+  const object = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.2, 0.7));
+  parent.add(object);
+  expect(world.findHorizontalPlacement(object)).toEqual({
+    ok: false,
+    reason: 'no-fit',
+  });
+  expect(await world.placeOnHorizontalSurface(object)).toBe(true);
+});
+
+it('rejects a tabletop notch that crosses an otherwise supported footprint', async () => {
+  const {scene, world, plane} = await placementScene(1, 1);
+  plane.simulatorPlane!.polygon.splice(
+    3,
+    0,
+    new THREE.Vector2(0.3, 0.5),
+    new THREE.Vector2(0.3, 0.3),
+    new THREE.Vector2(0.2, 0.3),
+    new THREE.Vector2(0.2, 0.5)
+  );
+  const box = new THREE.Mesh(new THREE.BoxGeometry(1, 0.2, 1));
+  scene.add(box);
+  expect(world.findHorizontalPlacement(box)).toEqual({
+    ok: false,
+    reason: 'no-fit',
+  });
+  plane.simulatorPlane!.polygon.splice(3, 4);
+  expect(world.findHorizontalPlacement(box).ok).toBe(true);
+
+  // Directly below the camera, the center is still the only exact fit.
+  plane.position.z = 0;
+  expect(world.findHorizontalPlacement(box).ok).toBe(true);
+});
+
+it('does not treat a vertical face of a table as a tabletop', async () => {
+  const {scene, world, plane} = await placementScene();
+  plane.orientation = 'vertical';
+  plane.rotation.x = Math.PI / 2;
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2));
+  scene.add(box);
+  expect(world.findHorizontalPlacement(box)).toEqual({
+    ok: false,
+    reason: 'no-plane',
+  });
+});
+
+it('checks clearance only at fitting poses and keeps searching past blocked ones', async () => {
+  const {scene, world, parent} = await placementScene(2, 0.3);
+  const object = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.2, 0.2));
+  parent.rotation.x = 0;
+  parent.scale.set(1, 1.5, 1);
+  parent.add(object);
+  const obstacle = new THREE.Group();
+  const blocker = new THREE.Mesh(new THREE.BoxGeometry(2, 1, 0.04));
+  obstacle.add(blocker);
+  scene.add(obstacle);
+  obstacle.position.set(0, 0.8, -1.5);
+  const before = object.position.clone();
+  expect(world.findHorizontalPlacement(object)).toEqual({
+    ok: false,
+    reason: 'blocked',
+  });
+  expect(object.position).toEqual(before);
+  obstacle.position.x = 0.75;
+  const result = world.findHorizontalPlacement(object);
+  if (!result.ok) throw new Error(result.reason);
+  object.position.copy(result.position);
+  object.quaternion.copy(result.quaternion);
+  const bounds = new THREE.Box3().setFromObject(object);
+  expect(bounds.min.y).toBeCloseTo(0.7);
+  expect(bounds.intersectsBox(new THREE.Box3().setFromObject(blocker))).toBe(
+    false
+  );
+});
+
+it('distinguishes missing planes, missing bounds and singular parents', async () => {
+  const {world, parent} = await placementScene();
+  const object = new THREE.Group();
+  parent.add(object);
+  expect(world.findHorizontalPlacement(object)).toEqual({
+    ok: false,
+    reason: 'no-bounds',
+  });
+  object.add(new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1)));
+  parent.scale.y = 0;
+  expect(world.findHorizontalPlacement(object)).toEqual({
+    ok: false,
+    reason: 'no-fit',
+  });
+  world.planes!.setSimulatorPlanes([]);
+  expect(world.findHorizontalPlacement(object)).toEqual({
+    ok: false,
+    reason: 'no-plane',
+  });
+});
+
 it('retries changing obstacles and preserves the pose when placement times out', async () => {
   const scene = new THREE.Scene(),
     camera = new THREE.PerspectiveCamera();
