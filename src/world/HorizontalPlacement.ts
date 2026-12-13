@@ -539,7 +539,12 @@ function collectSubtreeLocalBoxes(root: THREE.Object3D): SubtreeLocalBox[] {
   const entries: SubtreeLocalBox[] = [];
 
   function traverse(node: THREE.Object3D, relMatrix: THREE.Matrix4) {
-    if (!node.visible || node.userData.xrblocksPrivate === true) return;
+    if (
+      (node !== root && !node.visible) ||
+      node.userData.xrblocksPrivate === true
+    ) {
+      return;
+    }
 
     const boundedObject = node as THREE.Object3D & {
       boundingBox?: THREE.Box3 | null;
@@ -572,14 +577,13 @@ function collectSubtreeLocalBoxes(root: THREE.Object3D): SubtreeLocalBox[] {
     }
 
     for (const child of node.children) {
+      const childMatrix = new THREE.Matrix4();
       if (child.matrixAutoUpdate) {
-        child.updateMatrix();
+        childMatrix.compose(child.position, child.quaternion, child.scale);
+      } else {
+        childMatrix.copy(child.matrix);
       }
-      const childRelMatrix = new THREE.Matrix4().multiplyMatrices(
-        relMatrix,
-        child.matrix
-      );
-      traverse(child, childRelMatrix);
+      traverse(child, childMatrix.premultiply(relMatrix));
     }
   }
 
