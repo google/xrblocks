@@ -50,6 +50,30 @@ The helper places once; it does not keep the object anchored or facing the
 viewer. Read [Placement scripts](Placement.md) for continuous behavior and
 manipulation rebasing.
 
+`placeOnHorizontalSurface` allows the model to overhang the plane. To preview a placement without overhang, call `xb.world.findHorizontalPlacement(model)`. This synchronous query samples nearby poses once without moving the model or changing its visibility.
+
+At each candidate pose, the entire rectangular footprint of the model's bounds in plane-local XZ coordinates must fit inside the plane polygon. The query also checks the model's bounding box for overlap with the bounds of other visible scene meshes.
+
+On success, `result.plane` is the supporting plane. The `position` and `quaternion` are relative to the model's parent. Apply the pose to the same model without changing its parent or scale:
+
+```js
+const result = xb.world.findHorizontalPlacement(model);
+if (result.ok) {
+  model.position.copy(result.position);
+  model.quaternion.copy(result.quaternion);
+  model.visible = true;
+}
+```
+
+If `result.ok` is `false`, check `result.reason`:
+
+- `no-plane`: No eligible horizontal plane is available.
+- `no-bounds`: The model has no measurable content.
+- `no-fit`: No sampled pose could fit the full footprint on a plane.
+- `blocked`: Every sampled pose that fit the footprint overlapped a scene obstacle.
+
+Sampling can miss a usable spot, and conservative bounding boxes can reject a tight fit. The query does not read raw depth or reconstruct the room. A successful preview cannot rule out physical obstacles missing from the scene.
+
 ## Scene mesh detection
 
 ```js
