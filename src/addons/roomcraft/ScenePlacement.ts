@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import {
+  containsPlaneFootprint,
+  containsPlanePoint,
   placeObjectAtIntersectionFacingTarget,
   type DetectedPlane,
 } from 'xrblocks';
@@ -16,78 +18,6 @@ const PREFERRED_PLACEMENT_DISTANCE_METERS = 2;
 const PLACEMENT_ALIGNMENT_WEIGHT = 4;
 const TABLE_PREFERENCE_BONUS = 0.25;
 const PLACEMENT_GRID_FRACTIONS = [0.2, 0.35, 0.5, 0.65, 0.8] as const;
-
-function cross(a: THREE.Vector2, b: THREE.Vector2, p: THREE.Vector2) {
-  return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-}
-
-function containsPoint(point: THREE.Vector2, polygon: THREE.Vector2[]) {
-  let inside = false;
-  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
-    const a = polygon[j];
-    const b = polygon[i];
-    if (
-      Math.abs(cross(a, b, point)) <= EPSILON &&
-      point.x >= Math.min(a.x, b.x) - EPSILON &&
-      point.x <= Math.max(a.x, b.x) + EPSILON &&
-      point.y >= Math.min(a.y, b.y) - EPSILON &&
-      point.y <= Math.max(a.y, b.y) + EPSILON
-    ) {
-      return true;
-    }
-    if (
-      a.y > point.y !== b.y > point.y &&
-      point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x
-    ) {
-      inside = !inside;
-    }
-  }
-  return inside;
-}
-
-function containsFootprint(bounds: THREE.Box3, polygon: THREE.Vector2[]) {
-  const corners = [
-    new THREE.Vector2(bounds.min.x, bounds.min.z),
-    new THREE.Vector2(bounds.max.x, bounds.min.z),
-    new THREE.Vector2(bounds.max.x, bounds.max.z),
-    new THREE.Vector2(bounds.min.x, bounds.max.z),
-  ];
-  for (let i = 0; i < corners.length; i++) {
-    const a = corners[i];
-    const b = corners[(i + 1) % corners.length];
-    if (
-      !containsPoint(a, polygon) ||
-      !containsPoint(a.clone().lerp(b, 0.5), polygon)
-    ) {
-      return false;
-    }
-    const crossings = [0, 1];
-    for (let j = 0; j < polygon.length; j++) {
-      const c = polygon[j];
-      const d = polygon[(j + 1) % polygon.length];
-      const startSide = cross(a, b, c);
-      const denominator = cross(a, b, d) - startSide;
-      if (denominator === 0) continue;
-      const polygonFraction = -startSide / denominator;
-      const edgeFraction = cross(c, d, a) / denominator;
-      if (
-        edgeFraction > 0 &&
-        edgeFraction < 1 &&
-        polygonFraction >= -EPSILON &&
-        polygonFraction <= 1 + EPSILON
-      ) {
-        crossings.push(edgeFraction);
-      }
-    }
-    // Vertex contacts can delimit an outside interval without a strict crossing.
-    crossings.sort((a, b) => a - b);
-    for (let j = 1; j < crossings.length; j++) {
-      const midpoint = (crossings[j - 1] + crossings[j]) / 2;
-      if (!containsPoint(a.clone().lerp(b, midpoint), polygon)) return false;
-    }
-  }
-  return true;
-}
 
 function sceneBounds(
   layout: SceneLayout,
@@ -216,7 +146,7 @@ export function placeSceneOnSurface(
     }
 
     for (const candidate of candidates) {
-      if (!containsPoint(candidate, polygon)) continue;
+      if (!containsPlanePoint(candidate, polygon)) continue;
       const point = new THREE.Vector3(candidate.x, 0, candidate.y).applyMatrix4(
         plane.matrixWorld
       );
@@ -251,7 +181,7 @@ export function placeSceneOnSurface(
         candidate.y - center.z
       );
       bounds.translate(offset);
-      if (!containsFootprint(bounds, polygon)) continue;
+      if (!containsPlaneFootprint(bounds, polygon)) continue;
 
       const worldOffset = offset
         .applyMatrix4(plane.matrixWorld)
