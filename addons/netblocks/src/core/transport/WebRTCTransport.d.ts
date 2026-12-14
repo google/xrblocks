@@ -29,6 +29,7 @@ export declare class WebRTCTransport extends Transport {
   private _discoveryIntervalMs;
   private _discoveryTick?;
   private _heartbeatTimer?;
+  private _keepaliveTimer?;
   private _signalingReconnect?;
   private _discoveryRequested;
   constructor(opts?: WebRTCTransportOptions);
@@ -101,6 +102,12 @@ export declare class WebRTCTransport extends Transport {
   /** Deterministic connection id per peer pair (sorted, broker requires it). */
   private _connectionId;
   private _handleCandidate;
+  /**
+   * Pings peers that support keepalives and drops any that have gone quiet.
+   * Background tabs still run this about once a second: Chrome exempts pages
+   * with an open data channel from its stricter timer throttling.
+   */
+  private _keepalive;
   private _teardown;
   /**
    * A peer that just left often comes straight back (a reload, or a dropped

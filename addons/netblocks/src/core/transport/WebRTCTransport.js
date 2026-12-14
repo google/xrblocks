@@ -40,6 +40,13 @@ const DISCOVERY_MAX_INTERVAL_MS = 3e4;
 const HANDSHAKE_TIMEOUT_MS = 8e3;
 /** PeerJS broker reaps WS connections that don't ping; must stay under 60s. */
 const HEARTBEAT_INTERVAL_MS = 15e3;
+/**
+* A tab that crashes or loses its network closes nothing, and the browser
+* takes ~17 s to notice. Peers that both support it exchange an empty frame
+* this often and drop each other after KEEPALIVE_TIMEOUT_MS of silence.
+*/
+const KEEPALIVE_INTERVAL_MS = 1e3;
+const KEEPALIVE_TIMEOUT_MS = 5e3;
 const UNRELIABLE_MESSAGE_LIMIT_BYTES = 1200;
 const UNRELIABLE_BUFFER_BUDGET_BYTES = 16384;
 var WebRTCTransport = class extends Transport {
@@ -119,6 +126,7 @@ var WebRTCTransport = class extends Transport {
 				this._signaling.send(JSON.stringify({ type: "HEARTBEAT" }));
 			} catch {}
 		}, HEARTBEAT_INTERVAL_MS);
+		this._keepaliveTimer = setInterval(() => this._keepalive(), KEEPALIVE_INTERVAL_MS);
 	}
 	/**
 	* Explicitly reopen the broker registration without replacing live peer
@@ -163,6 +171,7 @@ var WebRTCTransport = class extends Transport {
 		this._pendingSockets.clear();
 		if (this._discoveryTimer) clearTimeout(this._discoveryTimer);
 		if (this._heartbeatTimer) clearInterval(this._heartbeatTimer);
+		if (this._keepaliveTimer) clearInterval(this._keepaliveTimer);
 		this._signaling?.close();
 		this._signaling = void 0;
 		for (const id of [...this._entries.keys()]) this._teardown(id);
@@ -388,10 +397,10 @@ var WebRTCTransport = class extends Transport {
 				break;
 			case "OFFER":
 				if (this._opts.protectOpenPeers && (!src || !this._isRoomPeer(src))) return;
-				if (src && msg.payload?.sdp) await this._handleOffer(src, msg.payload.sdp, hasUnreliableCapability(msg.payload.metadata));
+				if (src && msg.payload?.sdp) await this._handleOffer(src, msg.payload.sdp, hasCapability(msg.payload.metadata, "unreliableChannel"), hasCapability(msg.payload.metadata, "keepalive"));
 				break;
 			case "ANSWER":
-				if (src && msg.payload?.sdp) await this._handleAnswer(src, msg.payload.sdp, hasUnreliableCapability(msg.payload.metadata));
+				if (src && msg.payload?.sdp) await this._handleAnswer(src, msg.payload.sdp, hasCapability(msg.payload.metadata, "unreliableChannel"), hasCapability(msg.payload.metadata, "keepalive"));
 				break;
 			case "CANDIDATE":
 				if (src && msg.payload?.candidate) await this._handleCandidate(src, msg.payload.candidate);
@@ -411,7 +420,9 @@ var WebRTCTransport = class extends Transport {
 			unreliableNegotiated: false,
 			unreliableAttempted: false,
 			initiator: false,
-			remoteDescriptionReceived: false
+			remoteDescriptionReceived: false,
+			keepalive: false,
+			lastReceived: 0
 		};
 		entry.handshakeTimer = setTimeout(() => {
 			if (!entry.ready) this._teardown(remote, entry);
@@ -462,6 +473,7 @@ var WebRTCTransport = class extends Transport {
 			entry.unreliable = dc;
 			dc.binaryType = "arraybuffer";
 			dc.addEventListener("message", (event) => {
+				if (this._entries.get(remote) === entry) entry.lastReceived = performance.now();
 				if (this.supportsUnreliable && this._entries.get(remote) === entry && entry.unreliableNegotiated && entry.unreliable === dc && event.data instanceof ArrayBuffer && event.data.byteLength <= UNRELIABLE_MESSAGE_LIMIT_BYTES) this.emitMessage(remote, new Uint8Array(event.data), "unreliable");
 			});
 			dc.addEventListener("close", () => {
@@ -479,6 +491,7 @@ var WebRTCTransport = class extends Transport {
 		dc.addEventListener("open", () => {
 			if (this._entries.get(remote) !== entry || this._closed) return;
 			entry.ready = true;
+			entry.lastReceived = performance.now();
 			if (entry.handshakeTimer) {
 				clearTimeout(entry.handshakeTimer);
 				entry.handshakeTimer = void 0;
@@ -494,12 +507,14 @@ var WebRTCTransport = class extends Transport {
 		dc.addEventListener("close", () => this._teardown(remote, entry));
 		dc.addEventListener("message", (ev) => {
 			if (this._entries.get(remote) !== entry || this._closed) return;
+			entry.lastReceived = performance.now();
 			const data = ev.data;
 			let bytes;
 			if (data instanceof ArrayBuffer) bytes = new Uint8Array(data);
 			else if (data instanceof Uint8Array) bytes = data;
 			else if (typeof data === "string") bytes = base64ToBytes(data);
 			else return;
+			if (entry.keepalive && bytes.byteLength === 0) return;
 			this.emitMessage(remote, bytes);
 		});
 	}
@@ -527,7 +542,10 @@ var WebRTCTransport = class extends Transport {
 					label: "netblocks",
 					reliable: true,
 					serialization: "binary",
-					metadata: { netblocks: { unreliableChannel: entry.localUnreliable ? 1 : 0 } },
+					metadata: { netblocks: {
+						unreliableChannel: entry.localUnreliable ? 1 : 0,
+						keepalive: 1
+					} },
 					browser: "chrome"
 				}
 			});
@@ -537,7 +555,7 @@ var WebRTCTransport = class extends Transport {
 			this._teardown(remote, entry);
 		}
 	}
-	async _handleOffer(remote, desc, remoteUnreliable) {
+	async _handleOffer(remote, desc, remoteUnreliable, remoteKeepalive) {
 		if (!desc?.sdp || this._closed) return;
 		let entry = this._ensureEntry(remote);
 		if (entry.initiator || entry.offerSdp === desc.sdp) return;
@@ -548,6 +566,7 @@ var WebRTCTransport = class extends Transport {
 		}
 		entry.offerSdp = desc.sdp;
 		entry.remoteDescriptionReceived = true;
+		entry.keepalive = remoteKeepalive;
 		try {
 			await entry.pc.setRemoteDescription({
 				type: "offer",
@@ -574,7 +593,10 @@ var WebRTCTransport = class extends Transport {
 					},
 					type: "data",
 					connectionId: this._connectionId(remote),
-					metadata: { netblocks: { unreliableChannel: accepted ? 1 : 0 } }
+					metadata: { netblocks: {
+						unreliableChannel: accepted ? 1 : 0,
+						keepalive: remoteKeepalive ? 1 : 0
+					} }
 				}
 			});
 			entry.unreliableNegotiated = accepted;
@@ -584,11 +606,12 @@ var WebRTCTransport = class extends Transport {
 			this._teardown(remote, entry);
 		}
 	}
-	async _handleAnswer(remote, desc, remoteUnreliable) {
+	async _handleAnswer(remote, desc, remoteUnreliable, remoteKeepalive) {
 		if (!desc?.sdp) return;
 		const entry = this._entries.get(remote);
 		if (!entry || !entry.initiator || entry.remoteDescriptionReceived || this._closed) return;
 		entry.remoteDescriptionReceived = true;
+		entry.keepalive = remoteKeepalive;
 		try {
 			await entry.pc.setRemoteDescription({
 				type: "answer",
@@ -644,6 +667,26 @@ var WebRTCTransport = class extends Transport {
 			this.emitError(err);
 		}
 	}
+	/**
+	* Pings peers that support keepalives and drops any that have gone quiet.
+	* Background tabs still run this about once a second: Chrome exempts pages
+	* with an open data channel from its stricter timer throttling.
+	*/
+	_keepalive() {
+		if (this._closed) return;
+		const now = performance.now();
+		for (const [remote, entry] of [...this._entries]) {
+			if (!entry.keepalive || !entry.ready) continue;
+			if (now - entry.lastReceived > KEEPALIVE_TIMEOUT_MS) {
+				this._teardown(remote, entry);
+				continue;
+			}
+			if (entry.dc?.readyState !== "open") continue;
+			try {
+				entry.dc.send(/* @__PURE__ */ new Uint8Array(0));
+			} catch {}
+		}
+	}
 	_teardown(remote, expected) {
 		const entry = this._entries.get(remote);
 		if (!entry || expected && entry !== expected) return;
@@ -671,10 +714,10 @@ var WebRTCTransport = class extends Transport {
 		this._discoveryTick();
 	}
 };
-function hasUnreliableCapability(metadata) {
+function hasCapability(metadata, name) {
 	if (!metadata || typeof metadata !== "object" || !Object.hasOwn(metadata, "netblocks")) return false;
 	const capabilities = metadata.netblocks;
-	return !!capabilities && typeof capabilities === "object" && Object.hasOwn(capabilities, "unreliableChannel") && capabilities.unreliableChannel === 1;
+	return !!capabilities && typeof capabilities === "object" && Object.hasOwn(capabilities, name) && capabilities[name] === 1;
 }
 function closeChannel(channel) {
 	try {
