@@ -149,14 +149,19 @@ supports concurrency.
 ```js
 const dataUrl = await xb.ai.generate(
   'a futuristic low-poly treehouse in 3D',
-  'image'
+  'image',
+  'Generate an image',
+  xb.GEMINI_DEFAULT_IMAGE_MODEL,
+  {imageSize: '2K', aspectRatio: '4:3', mimeType: 'image/png'}
 );
 
 if (dataUrl?.startsWith('data:image/')) image.src = dataUrl;
 ```
 
-A successful Gemini result is a data URL. It is not an object with a `url`
-field. Validate the result before loading it as a texture or UI image.
+The optional fifth argument forwards Interactions API image settings
+(`imageSize`, `aspectRatio`, `mimeType`, `background`, `thinkingLevel`, and
+`signal`). A successful Gemini result is a data URL. It is not an object with
+a `url` field. Validate the result before loading it as a texture or UI image.
 
 ## Scene authoring
 

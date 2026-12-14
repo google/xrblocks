@@ -1,8 +1,8 @@
 import type * as GoogleGenAITypes from '@google/genai';
 
-export const GEMINI_DEFAULT_FLASH_MODEL = 'gemini-3.8-flash';
-export const GEMINI_DEFAULT_LIVE_MODEL = 'gemini-3.8-live';
-export const GEMINI_DEFAULT_IMAGE_MODEL = 'gemini-nano-banana-2.1';
+export const GEMINI_DEFAULT_FLASH_MODEL = 'gemini-4-hydrogen';
+export const GEMINI_DEFAULT_LIVE_MODEL = 'gemini-4-live';
+export const GEMINI_DEFAULT_IMAGE_MODEL = 'gemini-nano-banana-3';
 
 /**
  * Non-live configuration for the Gemini Interactions API
