@@ -501,3 +501,62 @@ describe('WebRTC unreliable negotiation', () => {
     }
   );
 });
+
+describe('WebRTC dead peer detection', () => {
+  const fakeTimers = () =>
+    vi.useFakeTimers({
+      toFake: [
+        'Date',
+        'performance',
+        'setTimeout',
+        'clearTimeout',
+        'setInterval',
+        'clearInterval',
+      ],
+    });
+  afterEach(() => vi.useRealTimers());
+
+  it('drops a peer that goes silent, without passing keepalives to the app', async () => {
+    fakeTimers();
+    const s = await pair(true, true);
+    const messages = vi.fn();
+    const left = vi.fn();
+    s.first.on('message', messages);
+    s.first.on('peer-leave', left);
+
+    // Both alive: keepalives flow but the app never sees them.
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(left).not.toHaveBeenCalled();
+    expect(messages).not.toHaveBeenCalled();
+
+    // The second tab dies without closing anything: it just stops sending.
+    for (const channel of s.secondPeer.channels) channel.send = vi.fn();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(left).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a quiet peer that does not advertise keepalives', async () => {
+    fakeTimers();
+    // An older client sends no keepalive capability in its offer or answer.
+    const send = Broker.prototype.send;
+    vi.spyOn(Broker.prototype, 'send').mockImplementation(function (
+      this: Broker,
+      data: string
+    ) {
+      const message = JSON.parse(data);
+      delete message.payload?.metadata?.netblocks?.keepalive;
+      return send.call(this, JSON.stringify(message));
+    });
+    const s = await pair(true, true);
+    const left = vi.fn();
+    s.first.on('peer-leave', left);
+    const reliable = s.firstPeer.channels.find(
+      (channel) => channel.label === 'netblocks'
+    )!;
+    const sendsBefore = reliable.send.mock.calls.length;
+
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(left).not.toHaveBeenCalled();
+    expect(reliable.send.mock.calls.length).toBe(sendsBefore);
+  });
+});
