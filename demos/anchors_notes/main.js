@@ -177,7 +177,8 @@ class AnchorNotesDemo extends xb.Script {
         }),
       ],
     });
-    panel.position.set(0, xb.user.height + 0.25, -xb.user.panelDistance);
+    panel.position.set(0, 0.25, -xb.user.panelDistance);
+    panel.add(new xb.PlaceInFront());
     this.add(panel);
 
     this.panel = panel;

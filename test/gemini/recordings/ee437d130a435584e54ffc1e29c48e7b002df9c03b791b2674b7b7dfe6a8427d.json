@@ -1,0 +1,134 @@
+{
+  "recordID": "ee437d130a435584e54ffc1e29c48e7b002df9c03b791b2674b7b7dfe6a8427d",
+  "interactions": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "/v1/interactions",
+        "request": "POST /v1/interactions HTTP/1.1",
+        "headers": {
+          "Accept": "application/json",
+          "Content-Length": "81",
+          "Content-Type": "application/json"
+        },
+        "bodySegments": [
+          {
+            "input": "Reply with one word: hello.",
+            "model": "gemini-4-hydrogen",
+            "store": false
+          }
+        ],
+        "previousRequest": "b4d6e60a9b97e7b98c63df9308728c5c88c0b40c398046772c63447b94608b4d",
+        "serverAddress": "generativelanguage.googleapis.com",
+        "port": 443,
+        "protocol": "https"
+      },
+      "shaSum": "ee437d130a435584e54ffc1e29c48e7b002df9c03b791b2674b7b7dfe6a8427d",
+      "response": {
+        "statusCode": 200,
+        "headers": {
+          "Alt-Svc": "h3=\":443\"; ma=2592000,h3-29=\":443\"; ma=2592000",
+          "Content-Encoding": "gzip",
+          "Content-Type": "application/json",
+          "Date": "Fri, 11 Dec 2026 23:38:40 GMT",
+          "Server": "scaffolding on HTTPServer2",
+          "Server-Timing": "gfet4t7; dur=1947",
+          "Vary": "Origin, X-Origin, Referer",
+          "X-Content-Type-Options": "nosniff",
+          "X-Frame-Options": "SAMEORIGIN",
+          "X-Xss-Protection": "0"
+        },
+        "bodySegments": [
+          {
+            "created": "2026-12-11T23:38:40Z",
+            "model": "gemini-4-hydrogen",
+            "object": "interaction",
+            "service_tier": "standard",
+            "status": "completed",
+            "steps": [
+              {
+                "signature": "EtkDCtYDAVjVB3tSo+1n8eFc0qPkqxzNJ1hzp5BKnD+dg2noVuW2O+49iKC5Mdg2mI31SvEfe3o2baOmnQodV+J4j4VBdVVGb3npMA3/lNPgj+HvIY+HWDKtNKlC2YQMZ6cTcz2w23mH7/z6vOGGJMwdy7JCa/wS7352BuE6y+dKdBmQFEXaoe+24siUboRtrv3G8Smrdm+CBQk63YAfVoj+PLE7o+o/rjWNBOPkMvZjX7WJw+uhErJ6q+I4v9vfYNg3kC7j1WZGfkU98p5Ovi5xckTKPOuf4rA+9alwtywHTDaCFbcaSiIVuWYooTyLSBel6RZnZZ4O1EKfCY7++94HY0R8A6med7nzWRvV9AK9hLlX1ASoWkxqIDVnlx/Bfs4xXzQ6423R7mFXo+BQgl1ST/hRb5HQV6sHGjHaRzWy3ykkgK70CdRyvgf9Z4RX5jEDnu9jyKYEzev1r6xs1i3uYJ970khQS5emN4Cme7NphllZfM4gC64fty2406VOLT/dwCe82nW8XVu9Ae0WnoBP50jabkatEqM/w8ptlDu45V7EMxU+lrYfMLCsgawGG2UyqrYTyYoX5dTypR0ttgIlhVZs6sToLaiy5LxrXt2ywu3lywE0HhbxTN8=",
+                "type": "thought"
+              },
+              {
+                "content": [
+                  {
+                    "text": "hello",
+                    "type": "text"
+                  }
+                ],
+                "type": "model_output"
+              }
+            ],
+            "updated": "2026-12-11T23:38:40Z",
+            "usage": {
+              "initial_input_tokens": 41,
+              "input_tokens_by_modality": [
+                {
+                  "modality": "text",
+                  "tokens": 41
+                }
+              ],
+              "model_invocation_token_counts": [
+                {
+                  "candidates_tokens_details": [
+                    {
+                      "modality": "text",
+                      "tokens": 2
+                    }
+                  ],
+                  "prompt_tokens_details": [
+                    {
+                      "modality": "text",
+                      "tokens": 41
+                    }
+                  ],
+                  "thoughts_tokens_details": [
+                    {
+                      "modality": "text",
+                      "tokens": 78
+                    }
+                  ]
+                }
+              ],
+              "non_grounding_model_invocation_token_counts": [
+                {
+                  "candidates_tokens_details": [
+                    {
+                      "modality": "text",
+                      "tokens": 2
+                    }
+                  ],
+                  "prompt_tokens_details": [
+                    {
+                      "modality": "text",
+                      "tokens": 41
+                    }
+                  ],
+                  "thoughts_tokens_details": [
+                    {
+                      "modality": "text",
+                      "tokens": 78
+                    }
+                  ]
+                }
+              ],
+              "output_tokens_by_modality": [
+                {
+                  "modality": "text",
+                  "tokens": 2
+                }
+              ],
+              "total_cached_tokens": 0,
+              "total_input_tokens": 41,
+              "total_output_tokens": 2,
+              "total_thought_tokens": 78,
+              "total_tokens": 121,
+              "total_tool_use_tokens": 0
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

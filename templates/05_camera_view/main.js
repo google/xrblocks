@@ -69,7 +69,8 @@ class CameraView extends xb.Script {
       },
       children: [this.preview, controls],
     });
-    this.card.position.set(0, 1.45, -1.2);
+    this.card.position.set(0, 0, -1.2);
+    this.card.add(new xb.PlaceInFront());
     this.add(this.card);
 
     this.camera = xb.core.deviceCamera;

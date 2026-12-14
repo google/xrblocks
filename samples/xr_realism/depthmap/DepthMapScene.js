@@ -83,7 +83,8 @@ function createDepthOpacityControl(onInput) {
     },
     children: [header, slider, new xb.UIExitButton()],
   });
-  card.position.set(0, 1.15, -1.1);
+  card.position.set(0, -0.3, -1.1);
+  card.add(new xb.PlaceInFront());
   card.name = 'Depth opacity control';
   return card;
 }

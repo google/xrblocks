@@ -8,7 +8,9 @@ type DemoWindow = {
     core: {
       simulatorRunning: boolean;
       scene: {traverse(fn: (object: DemoObject) => void): void};
-      camera: {position: {clone(): unknown}};
+      camera: {
+        position: {x: number; y: number; z: number; clone(): unknown};
+      };
       renderer: {domElement: HTMLCanvasElement};
       input: {
         mouseController: {userData: {connected: boolean}};
@@ -17,6 +19,11 @@ type DemoWindow = {
       simulator: {
         options: {environments: {name?: string; manifestPath: string}[]};
         activeEnvironment?: {name?: string};
+        simulatorControllerState: {
+          currentControllerIndex: number;
+          localControllerPositions: {x: number; y: number; z: number}[];
+          localControllerOrientations: {identity(): void}[];
+        };
         setEnvironment(name: string, manifestPath: string): Promise<void>;
       };
     };
@@ -171,8 +178,41 @@ export async function waitForSelection(page: Page, selected: boolean) {
   );
 }
 
+/** Aligns the active simulator hand with the leftmost cube regardless of camera height. */
+async function aimActiveHandAtCube(page: Page) {
+  const moved = await page.evaluate(() => {
+    const {xb} = window as unknown as DemoWindow;
+    const cubes: DemoObject[] = [];
+    xb.core.scene.traverse((object) => {
+      if (typeof object.colorIndex === 'number') cubes.push(object);
+    });
+    const target = cubes.sort((a, b) => a.position.x - b.position.x)[0];
+    if (!target) return false;
+    const cubeWorld = target.getWorldPosition(xb.core.camera.position.clone());
+    const state = xb.core.simulator.simulatorControllerState;
+    const localPos =
+      state.localControllerPositions[state.currentControllerIndex];
+    const desiredX = cubeWorld.x - xb.core.camera.position.x;
+    const desiredY = cubeWorld.y - xb.core.camera.position.y;
+    if (
+      Math.abs(localPos.x - desiredX) < 0.005 &&
+      Math.abs(localPos.y - desiredY) < 0.005
+    ) {
+      return false;
+    }
+    localPos.x = desiredX;
+    localPos.y = desiredY;
+    state.localControllerOrientations[state.currentControllerIndex].identity();
+    return true;
+  });
+  if (moved) {
+    await waitForFrames(page);
+  }
+}
+
 /** Pinches and releases the active simulator hand (Space toggles pinch). */
 export async function pinch(page: Page) {
+  await aimActiveHandAtCube(page);
   for (const selected of [true, false]) {
     await page.keyboard.press('Space');
     await waitForSelection(page, selected);

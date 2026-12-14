@@ -13,6 +13,7 @@ options.setAppTitle('Remote Control Smoke Test');
 
 class RemoteControlSmokeScene extends xb.Script {
   cube;
+  cubePlacement;
   label;
   nudgeCount = 0;
 
@@ -32,7 +33,9 @@ class RemoteControlSmokeScene extends xb.Script {
       material
     );
     this.cube.name = 'Remote Control Smoke Cube';
-    this.resetCube();
+    this.cube.position.set(0, -0.15, -1.6);
+    this.cubePlacement = new xb.PlaceInFront();
+    this.cube.add(this.cubePlacement);
     this.add(this.cube);
 
     this.label = document.createElement('aside');
@@ -71,8 +74,10 @@ class RemoteControlSmokeScene extends xb.Script {
 
   resetCube() {
     if (!this.cube) return this.getCubeState();
-    this.cube.position.set(0, 1.35, -1.6);
-    this.cube.rotation.set(0, 0, 0);
+    if (!this.cubePlacement?.place()) {
+      this.cube.position.set(0, -0.15, -1.6);
+      this.cube.rotation.set(0, 0, 0);
+    }
     this.nudgeCount = 0;
     this.updateStatus('resetCube');
     return this.getCubeState();

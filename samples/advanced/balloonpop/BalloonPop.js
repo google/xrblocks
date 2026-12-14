@@ -10,6 +10,13 @@ const PARTICLE_COUNT = 30;
 const PARTICLE_LIFE = 1.0;
 const BOUNDARY_RADIUS = 7.62;
 const BOUNDARY_IMPULSE = 0.02;
+const MIN_HEIGHT_OFFSET = -1.0;
+const MAX_HEIGHT_OFFSET = 3.5;
+
+const MENU_OFFSET = new THREE.Vector3(0.6, -0.2, -1.0);
+const MENU_ROTATION = new THREE.Quaternion().setFromEuler(
+  new THREE.Euler(0, -0.4, 0)
+);
 
 // Physics Groups
 export const GROUP_WORLD = (0x0001 << 16) | (0x0002 | 0x0004);
@@ -94,12 +101,20 @@ export class BalloonGame extends xb.Script {
     this.dartModel = null;
     this.particleGeometry = null;
     this.particleMaterial = null;
-    this.menuPos = new THREE.Vector3(0.6, 1.3, -1.0);
-    this.menuRot = new THREE.Euler(0, -0.4, 0);
+    this.menuPos = MENU_OFFSET.clone();
+    this.menuQuat = MENU_ROTATION.clone();
+    this.userOrigin = new THREE.Object3D();
+    this.userPlacement = new xb.PlaceInFront({
+      onPlaced: () => this.onInitialPose(),
+    });
+    this.userOrigin.add(this.userPlacement);
+    this.tmpCameraPosition = new THREE.Vector3();
     this.gameStarted = false;
+    this.resettingGame = false;
   }
 
   async init() {
+    this.add(this.userOrigin);
     // Post-init Stable Activation of Depth Mesh Physics
     setTimeout(() => {
       const options = xb.core.registry.get(xb.Options);
@@ -224,10 +239,26 @@ export class BalloonGame extends xb.Script {
     this.renderReadme();
   }
 
+  onInitialPose() {
+    if (this.resettingGame) return;
+    this.menuPos
+      .copy(MENU_OFFSET)
+      .applyQuaternion(this.userOrigin.quaternion)
+      .add(this.userOrigin.position);
+    this.menuQuat.copy(this.userOrigin.quaternion).multiply(MENU_ROTATION);
+    if (this.menuPanel) {
+      this.menuPanel.position.copy(this.menuPos);
+      this.menuPanel.quaternion.copy(this.menuQuat);
+    }
+    if (this.physicsWorld && this.balloonModel && this.balloonsPopped === 0) {
+      this.spawnBalloons();
+    }
+  }
+
   renderMenu() {
     if (this.menuPanel) {
       this.menuPos.copy(this.menuPanel.position);
-      this.menuRot.copy(this.menuPanel.rotation);
+      this.menuQuat.copy(this.menuPanel.quaternion);
       this.remove(this.menuPanel);
     }
     if (this.balloonsPopped > 0) {
@@ -244,7 +275,7 @@ export class BalloonGame extends xb.Script {
     });
     this.menuPanel.name = 'Balloon controls';
     this.menuPanel.position.copy(this.menuPos);
-    this.menuPanel.rotation.copy(this.menuRot);
+    this.menuPanel.quaternion.copy(this.menuQuat);
     this.add(this.menuPanel);
 
     const header = new xb.UIPanel({
@@ -308,12 +339,16 @@ export class BalloonGame extends xb.Script {
   }
 
   renderReadme() {
+    if (this.readmePanel) {
+      this.remove(this.readmePanel);
+    }
     this.readmePanel = new xb.UICard({
       size: {width: 0.9, height: 0.5},
     });
     this.readmePanel.name = 'Balloon Pop instructions';
-    this.readmePanel.position.set(-0.5, 1.4, -1.15);
+    this.readmePanel.position.set(-0.5, -0.1, -1.15);
     this.readmePanel.rotation.set(0, 0.25, 0);
+    this.readmePanel.add(new xb.PlaceInFront());
     this.add(this.readmePanel);
 
     this.readmePanel.add(
@@ -365,6 +400,12 @@ export class BalloonGame extends xb.Script {
       this.scoreText.text = `${this.balloonsPopped} / ${this.balloonCount}`;
   }
   resetGame() {
+    this.resettingGame = true;
+    try {
+      this.userPlacement.place();
+    } finally {
+      this.resettingGame = false;
+    }
     this.spawnBalloons();
     this.renderMenu();
   }
@@ -375,12 +416,14 @@ export class BalloonGame extends xb.Script {
     this.balloonsPopped = 0;
     this.updateScoreDisplay();
     const color = new THREE.Color();
+    const spawnPos = new THREE.Vector3();
     for (let i = 0; i < this.balloonCount; i++) {
       const grp = this.balloonModel.clone();
-      const x = (Math.random() - 0.5) * 4,
-        y = 1.5 + Math.random() * 1,
-        z = -2 - Math.random() * 2;
-      grp.position.set(x, y, z);
+      spawnPos
+        .set((Math.random() - 0.5) * 4, Math.random(), -2 - Math.random() * 2)
+        .applyQuaternion(this.userOrigin.quaternion)
+        .add(this.userOrigin.position);
+      grp.position.copy(spawnPos);
       const s = 0.7 + Math.random() * 0.6;
       grp.scale.set(s, s, s);
       color.setHSL(Math.random(), 0.95, 0.6);
@@ -392,7 +435,7 @@ export class BalloonGame extends xb.Script {
       });
       const rb = this.physicsWorld.createRigidBody(
         this.RAPIER.RigidBodyDesc.dynamic()
-          .setTranslation(x, y, z)
+          .setTranslation(spawnPos.x, spawnPos.y, spawnPos.z)
           .setGravityScale(-0.05 * s)
           .setLinearDamping(0.5)
           .setAngularDamping(0.5)
@@ -492,7 +535,7 @@ export class BalloonGame extends xb.Script {
     this.darts.set(col.handle, {mesh: dart, rigidBody: rb, collider: col});
   }
 
-  update(time, delta) {
+  update() {
     if (this.physicsWorld) {
       for (const b of this.balloons.values()) {
         b.mesh.position.copy(b.rigidBody.translation());
@@ -501,11 +544,17 @@ export class BalloonGame extends xb.Script {
       for (const [h, d] of this.darts.entries()) {
         d.mesh.position.copy(d.rigidBody.translation());
         d.mesh.quaternion.copy(d.rigidBody.rotation());
-        if (d.mesh.position.y < -5 || Math.abs(d.mesh.position.z) > 30)
+        if (
+          d.mesh.position.y < this.userOrigin.position.y - 6 ||
+          d.mesh.position.distanceTo(this.userOrigin.position) > 30
+        ) {
           this.removeDart(h);
+        }
       }
     }
-    const dt = delta || 1 / 60;
+    const dt = xb.getDeltaTime() || 1 / 60;
+    const camera = xb.core.camera;
+    if (camera) camera.getWorldPosition(this.tmpCameraPosition);
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
@@ -515,14 +564,16 @@ export class BalloonGame extends xb.Script {
       } else {
         p.mesh.position.addScaledVector(p.velocity, dt);
         p.mesh.material.opacity = p.life / PARTICLE_LIFE;
-        if (xb.core.camera) p.mesh.lookAt(xb.core.camera.position);
+        if (camera) p.mesh.lookAt(this.tmpCameraPosition);
       }
     }
   }
 
   physicsStep() {
-    if (!this.physics || !this.physicsWorld || !xb.core.camera) return;
-    const camPos = xb.core.camera.position;
+    if (!this.physics || !this.physicsWorld) return;
+    const origin = this.userOrigin.position;
+    const minY = origin.y + MIN_HEIGHT_OFFSET;
+    const maxY = origin.y + MAX_HEIGHT_OFFSET;
     const speedFactor = this.balloonSpeed / 10;
     for (const b of this.balloons.values()) {
       const s = speedFactor;
@@ -535,8 +586,8 @@ export class BalloonGame extends xb.Script {
         true
       );
       const p = b.rigidBody.translation();
-      const dx = p.x - camPos.x,
-        dz = p.z - camPos.z;
+      const dx = p.x - origin.x,
+        dz = p.z - origin.z;
       const dist = Math.sqrt(dx * dx + dz * dz);
       if (dist > BOUNDARY_RADIUS) {
         b.rigidBody.applyImpulse(
@@ -548,9 +599,9 @@ export class BalloonGame extends xb.Script {
           true
         );
       }
-      if (p.y > 5.0)
+      if (p.y > maxY)
         b.rigidBody.applyImpulse({x: 0, y: -BOUNDARY_IMPULSE, z: 0}, true);
-      if (p.y < 0.5)
+      if (p.y < minY)
         b.rigidBody.applyImpulse({x: 0, y: BOUNDARY_IMPULSE, z: 0}, true);
     }
     this.physics.eventQueue.drainCollisionEvents((h1, h2, s) => {

@@ -10,9 +10,17 @@ instructions, and hand-pose panels register automatically when Lit is available;
 no simulator add-on import is required. Use `?formFactor=desktop` for an exact
 simulator handoff URL.
 
-Use `onSimulatorStarted()` and `onXRSessionStarted()` only for surface-specific
-transitions. Put shared scene construction and state ownership in `init()` or a
-shared application method.
+Put shared scene construction and state ownership in `init()` or a shared
+application method. Position initial user-facing `UICard` roots, objects, or a
+`THREE.Group` stage in eye-relative coordinates and attach
+`new xb.PlaceInFront()` instead of hardcoding world heights (`y = 1.4` or `1.5`)
+or static `xb.user.height`. `PlaceInFront` handles desktop fallback,
+`onSimulatorStarted()`, and the first tracked `XRViewerPose` after
+`onXRSessionStarted()` automatically. Keep `onSimulatorStarted()` and
+`onXRSessionStarted()` for custom surface-specific transitions. See
+[`../../../docs/docs/manual/Placement.md`](../../../docs/docs/manual/Placement.md)
+and [`../../../templates/01_spatial_ui/`](../../../templates/01_spatial_ui/) for
+the placement contract and executable pattern.
 
 ## Simulator evidence
 

@@ -21,7 +21,8 @@ class MainScript extends xb.Script {
   createUI() {
     const card = new xb.UICard({size: {width: 1.2, height: 0.8}});
     card.name = 'StatusCard';
-    card.position.set(0, 1.5, -1.5);
+    card.position.set(0, 0, -1.5);
+    card.add(new xb.PlaceInFront());
     this.add(card);
 
     const panel = new xb.UIPanel({

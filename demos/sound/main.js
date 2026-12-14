@@ -30,10 +30,15 @@ class SoundDemoScript extends xb.Script {
   }
 
   createSoundBalls() {
+    const ballsGroup = new THREE.Group();
+    ballsGroup.position.set(0, -0.7, -1.5);
+    ballsGroup.add(new xb.PlaceInFront());
+    this.add(ballsGroup);
+
     const ballPositions = [
-      {x: -1.0, y: xb.user.height * 0.5, z: -1.5, color: 0xff6b6b},
-      {x: 0.0, y: xb.user.height * 0.5, z: -1.5, color: 0x4ecdc4},
-      {x: 1.0, y: xb.user.height * 0.5, z: -1.5, color: 0xffe66d},
+      {x: -1.0, color: 0xff6b6b},
+      {x: 0.0, color: 0x4ecdc4},
+      {x: 1.0, color: 0xffe66d},
     ];
 
     ballPositions.forEach((pos, index) => {
@@ -44,10 +49,10 @@ class SoundDemoScript extends xb.Script {
         roughness: 0.4,
       });
       const ball = new THREE.Mesh(geometry, material);
-      ball.position.set(pos.x, pos.y, pos.z);
+      ball.position.set(pos.x, 0, 0);
       ball.userData.soundIndex = index;
       ball.name = `SoundBall${index}`;
-      this.add(ball);
+      ballsGroup.add(ball);
       this.soundBalls.push(ball);
     });
   }
@@ -62,11 +67,8 @@ class SoundDemoScript extends xb.Script {
       edge: true,
       style: {backgroundColor: '#1a1a1aF0'},
     });
-    this.mainPanel.position.set(
-      0,
-      xb.user.height + 0.2,
-      -xb.user.panelDistance
-    );
+    this.mainPanel.position.set(0, 0.2, -xb.user.panelDistance);
+    this.mainPanel.add(new xb.PlaceInFront());
     this.add(this.mainPanel);
 
     const mainPanel = new xb.UIPanel({
@@ -328,11 +330,10 @@ class SoundDemoScript extends xb.Script {
       if (this.recordedAudioBuffer) {
         this.ballJumpPhase += 0.01;
         const jumpHeight = 0.08;
-        const baseHeight = xb.user.height * 0.5;
         const jumpOffset =
           Math.abs(Math.sin(this.ballJumpPhase + (index * Math.PI) / 3)) *
           jumpHeight;
-        ball.position.y = baseHeight + jumpOffset;
+        ball.position.y = jumpOffset;
 
         const targetScale = 1.1;
         ball.scale.lerp(
@@ -340,8 +341,7 @@ class SoundDemoScript extends xb.Script {
           0.1
         );
       } else {
-        const baseHeight = xb.user.height * 0.5;
-        ball.position.y = baseHeight;
+        ball.position.y = 0;
         ball.scale.lerp(new THREE.Vector3(1, 1, 1), 0.1);
       }
     });

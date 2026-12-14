@@ -105,8 +105,9 @@ export class FaceSpatialHud {
       ],
     });
     this.hudCard.name = 'FaceHudCard';
-    this.hudCard.position.set(0.65, 1.5, -1.1);
+    this.hudCard.position.set(0.65, 0, -1.1);
     this.hudCard.rotation.y = -Math.PI / 8;
+    this.hudCard.add(new xb.PlaceInFront());
     owner.add(this.hudCard);
   }
 

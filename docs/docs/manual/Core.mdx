@@ -92,6 +92,14 @@ Configure optional dependencies, permissions, WebXR session features, and
 subsystem options before `xb.init(options)`. Changing a configuration object
 after initialization does not reconstruct the runtime automatically.
 
+`options.camera` configures the non-XR perspective camera (`fov: 75` degrees
+vertical, `near: 0.01`, `far: 500`). `fov` applies to every non-XR render,
+including the desktop simulator, desktop and mobile fallback views,
+screenshots, and simulated device-camera frames derived from `camera.fov`.
+Immersive WebXR sessions use the headset's projection matrix instead, and in
+the simulator `options.simulator.displayDiagonalFov` overrides `options.camera.fov`
+when set.
+
 For devices that expose WebXR frame-rate control, request a supported target
 rate and fixed foveation level before initialization:
 

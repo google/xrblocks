@@ -187,6 +187,8 @@ export class SuperResolutionDemo extends xb.Script {
       ],
     });
     card.name = 'Super-resolution demo card';
+    card.position.set(0, 0, -1.25);
+    card.add(new xb.PlaceInFront());
     this.card = card;
     this.add(card);
     this.refreshCropUi();
@@ -194,7 +196,6 @@ export class SuperResolutionDemo extends xb.Script {
   }
 
   init() {
-    this.card.position.set(0, xb.user.height, -1.25);
     this.camera = xb.core.deviceCamera;
     this.onCameraStateChange = (event) => this.updateCameraState(event);
     this.camera.addEventListener('statechange', this.onCameraStateChange);

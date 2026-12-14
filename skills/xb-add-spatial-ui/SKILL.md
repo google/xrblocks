@@ -67,14 +67,23 @@ Use `pointerEvents`, `interactionEnabled`, visibility, material depth behavior,
 and opacity for their separate purposes. Transparency alone does not disable
 depth writes or input.
 
+Position initial world-space `UICard` roots, user-facing objects, or a
+`THREE.Group` stage in eye-relative coordinates and attach
+`new xb.PlaceInFront()` instead of hardcoding world heights (`y = 1.4` or `1.5`)
+or relying on static `xb.user.height`. Use
+[`../../templates/01_spatial_ui/`](../../templates/01_spatial_ui/) as the
+executable reference.
+
 Read [`../../docs/docs/manual/Placement.md`](../../docs/docs/manual/Placement.md)
-when the root follows, faces, or orbits another object. Read
+for initial pose placement (`PlaceInFront`) and when the root follows, faces, or
+orbits another object. Read
 [`../../docs/docs/manual/Interaction.md`](../../docs/docs/manual/Interaction.md)
 for manipulation and target semantics.
 
 Complete this step when state changes update the intended mounted element,
-theme changes produce the intended structure and palette, and placement does
-not compete with user manipulation.
+theme changes produce the intended structure and palette, initial placement
+frames the surface for the user's pose, and ongoing placement does not compete
+with user manipulation.
 
 ## 5. Validate and hand off
 

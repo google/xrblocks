@@ -467,6 +467,11 @@ class InteractionPlayground extends xb.Script {
 
   async init() {
     xb.core.scene.background = new THREE.Color(0x090d18);
+    this.stage = new THREE.Group();
+    this.stage.name = 'Interaction playground stage';
+    this.stage.position.set(0, -1.5, 0);
+    this.stage.add(new xb.PlaceInFront());
+    this.add(this.stage);
     this.addLights();
     this.addXRDashboard();
     this.addManipulationObjects();
@@ -623,7 +628,8 @@ class InteractionPlayground extends xb.Script {
       new xb.FaceCamera({mode: 'spherical', smoothing: 0.12})
     );
 
-    this.add(this.guideCard, this.statusCard);
+    this.stage.add(this.guideCard);
+    this.add(this.statusCard);
     this.resettableObjects.push(this.guideCard, this.statusCard);
   }
 
@@ -741,7 +747,7 @@ class InteractionPlayground extends xb.Script {
       ),
     ];
 
-    this.add(
+    this.stage.add(
       sectionLabel,
       defaultCube,
       handles,
@@ -872,7 +878,7 @@ class InteractionPlayground extends xb.Script {
       ),
     ];
 
-    this.add(
+    this.stage.add(
       sectionLabel,
       this.followAnchor,
       follower,
@@ -958,7 +964,7 @@ class InteractionPlayground extends xb.Script {
       ),
     ];
 
-    this.add(
+    this.stage.add(
       sectionLabel,
       surfaceTarget,
       hiddenTarget,
@@ -1080,7 +1086,7 @@ class InteractionPlayground extends xb.Script {
       new xb.FaceCamera({mode: 'cylindrical', smoothing: 0.16})
     );
 
-    this.add(this.galleryCard);
+    this.stage.add(this.galleryCard);
     this.resettableObjects.push(this.galleryCard);
   }
 

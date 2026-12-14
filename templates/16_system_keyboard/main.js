@@ -60,14 +60,23 @@ class SystemKeyboardScene extends xb.Script {
         new xb.UIExitButton(),
       ],
     });
-    this.card.position.set(0, 1.45, -1.1);
+    this.card.position.set(0, 0, -1.1);
+    this.card.add(
+      new xb.PlaceInFront({
+        onPlaced: () => {
+          if (xb.core.renderer?.xr?.isPresenting) {
+            this.setSessionActive(true);
+          }
+        },
+      })
+    );
     this.add(this.card);
 
-    this.setSessionActive(Boolean(xb.core.renderer?.xr?.isPresenting));
+    this.setSessionActive(false);
   }
 
   onXRSessionStarted() {
-    this.setSessionActive(true);
+    this.setSessionActive(false);
   }
 
   onXRSessionEnded() {

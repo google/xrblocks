@@ -20,6 +20,7 @@ import {
   SimulatorOptions,
   type SimulatorPlaneTrackingMode,
 } from '../simulator/SimulatorOptions';
+import {copySimulatorOptionsOverrides} from '../simulator/internal/SimulatorOptionsState';
 import {SoundOptions} from '../sound/SoundOptions';
 import {SplatsOptions} from '../splats/SplatsOptions';
 import {deepMerge} from '../utils/OptionsUtils';
@@ -272,6 +273,7 @@ export class Options {
   splats = new SplatsOptions();
   transition = new XRTransitionOptions();
   camera = {
+    fov: 75,
     near: 0.01,
     far: 500,
   };
@@ -353,6 +355,9 @@ export class Options {
    */
   constructor(options?: DeepReadonly<DeepPartial<Options>>) {
     deepMerge(this, options);
+    if (options?.simulator instanceof SimulatorOptions) {
+      copySimulatorOptionsOverrides(this.simulator, options.simulator);
+    }
     this.parseUrlParams();
   }
 

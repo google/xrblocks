@@ -250,6 +250,8 @@ export class HandGestureDemo extends xb.Script {
         new xb.UIExitButton(),
       ],
     });
+    this.card.position.set(0, 0.05, -1.35);
+    this.card.add(new xb.PlaceInFront());
     this.card.name = 'Hand gesture recognition card';
     this.add(this.card);
 
@@ -298,7 +300,6 @@ export class HandGestureDemo extends xb.Script {
     const light = new THREE.DirectionalLight(0xffffff, 1.5);
     light.position.set(0, 4, 0);
     this.add(light);
-    this.card.position.set(0, xb.user.height + 0.05, -1.35);
 
     const gestures = xb.core.gestureRecognition;
     if (!gestures) return;

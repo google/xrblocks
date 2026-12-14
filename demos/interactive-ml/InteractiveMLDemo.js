@@ -373,7 +373,8 @@ export class InteractiveMLDemo extends xb.Script {
         }),
       ],
     });
-    files.position.set(0.95, 1.5, -1.5);
+    files.position.set(0.95, 0, -1.5);
+    files.add(new xb.PlaceInFront());
     files.visible = false;
     const tile = (label, value) =>
       new xb.UIPanel({
@@ -424,7 +425,8 @@ export class InteractiveMLDemo extends xb.Script {
         text('One hand teaches both. Add examples, then train again.', 16),
       ],
     });
-    card.position.set(0, 1.5, -1.5);
+    card.position.set(0, 0, -1.5);
+    card.add(new xb.PlaceInFront());
     this.add(card, files);
     this.refresh();
   }

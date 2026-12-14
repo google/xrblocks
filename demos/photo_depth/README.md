@@ -99,28 +99,28 @@ extrinsics transfer; the calibration's range scale is not applied.
 
 ## Query parameters
 
-| Parameter           | Effect                                                                                  |
-| ------------------- | --------------------------------------------------------------------------------------- |
-| `?sensedDepth=0`    | Do not request depth sensing (run like a depthless device; no accuracy readout).        |
-| `?cal=sdk`          | Start with the SDK camera estimate even if an ArUco calibration is stored.              |
-| `?markerId=<n>`     | ArUco marker ID for calibration (default 0).                                            |
-| `?markerSize=<m>`   | Printed black-square width in meters (default 0.15).                                    |
-| `?fov=<deg>`        | Override the camera's horizontal field of view; `?fov=auto` uses MoGe's estimate.       |
-| `?shift=camera`     | Solve MoGe's shift with the camera focal length (see above).                            |
-| `?autoScale=`       | `sensed` or `floor`: apply Fit to sensed / Snap floor after every capture.              |
-| `?floorY=<m>`       | Floor height for Snap floor (0 on headsets; about 0.307 in the desktop simulator room). |
-| `?stride=<n>`       | Keep every n-th pixel in the cloud (default 1: all 448² pixels).                        |
-| `?mesh=<mode>`      | Start with the mesh shown: `depth`, `photo` or `wire` (default `off`).                  |
-| `?meshStride=<n>`   | Mesh vertex spacing in model pixels (default 4).                                        |
-| `?maxRelJump=<r>`   | Drop triangles whose corner depths differ by more than this ratio (default 0.1).        |
-| `?tap=<mode>`       | Start with taps in `pins` (default), `draw` or `balls` mode.                            |
-| `?floorPlane=1`     | Start with the ball floor plane on.                                                     |
-| `?minFloorDrop=<m>` | How far below the camera the photo floor must be (default 1.2).                         |
-| `?inkWidth=<m>`     | Width of drawn strokes (default 0.01).                                                  |
-| `?ballRadius=<m>`   | Ball radius (default 0.05).                                                             |
-| `?ballLifeMs=<n>`   | How long a ball lives before it deflates (default 6000).                                |
-| `?img=<url>`        | Run on that image at start-up (MoGe's own focal; placed in front of the camera).        |
-| `?backend=wasm`     | Force the wasm build even when WebGPU is available.                                     |
+| Parameter           | Effect                                                                                                     |
+| ------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `?sensedDepth=0`    | Do not request depth sensing (run like a depthless device; no accuracy readout).                           |
+| `?cal=sdk`          | Start with the SDK camera estimate even if an ArUco calibration is stored.                                 |
+| `?markerId=<n>`     | ArUco marker ID for calibration (default 0).                                                               |
+| `?markerSize=<m>`   | Printed black-square width in meters (default 0.15).                                                       |
+| `?fov=<deg>`        | Override the camera's horizontal field of view; `?fov=auto` uses MoGe's estimate.                          |
+| `?shift=camera`     | Solve MoGe's shift with the camera focal length (see above).                                               |
+| `?autoScale=`       | `sensed` or `floor`: apply Fit to sensed / Snap floor after every capture.                                 |
+| `?floorY=<m>`       | Floor height for Snap floor (default `0`, matching headset `local-floor` and the desktop simulator rooms). |
+| `?stride=<n>`       | Keep every n-th pixel in the cloud (default 1: all 448² pixels).                                           |
+| `?mesh=<mode>`      | Start with the mesh shown: `depth`, `photo` or `wire` (default `off`).                                     |
+| `?meshStride=<n>`   | Mesh vertex spacing in model pixels (default 4).                                                           |
+| `?maxRelJump=<r>`   | Drop triangles whose corner depths differ by more than this ratio (default 0.1).                           |
+| `?tap=<mode>`       | Start with taps in `pins` (default), `draw` or `balls` mode.                                               |
+| `?floorPlane=1`     | Start with the ball floor plane on.                                                                        |
+| `?minFloorDrop=<m>` | How far below the camera the photo floor must be (default 1.2).                                            |
+| `?inkWidth=<m>`     | Width of drawn strokes (default 0.01).                                                                     |
+| `?ballRadius=<m>`   | Ball radius (default 0.05).                                                                                |
+| `?ballLifeMs=<n>`   | How long a ball lives before it deflates (default 6000).                                                   |
+| `?img=<url>`        | Run on that image at start-up (MoGe's own focal; placed in front of the camera).                           |
+| `?backend=wasm`     | Force the wasm build even when WebGPU is available.                                                        |
 
 ## Accuracy to expect
 
@@ -163,7 +163,7 @@ scored against the simulator's rendered depth:
 | yaw −0.8, pitch −0.5 rad | 90°      | 4.1%             | 4.2%             | 2.4%            |
 | yaw 0.3, pitch −0.9 rad  | 75°      | 6.5%             | 4.1%             | 4.0%            |
 
-(`?floorY=0.307`: the simulator room's floor is not at y = 0.)
+(Recorded with `?floorY=0.307` prior to aligning the simulator room floor to `y = 0`; the default `?floorY=0` now matches the simulator room.)
 
 ## Notes
 

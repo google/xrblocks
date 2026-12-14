@@ -287,8 +287,9 @@ export class PhotoDepth extends xb.Script {
         row(this.cameraButton, this.calibrateButton),
       ],
     });
-    card.position.set(0.45, xb.user.height + 0.05, -1.1);
+    card.position.set(0.45, 0.05, -1.1);
     card.rotation.y = -0.35;
+    card.add(new xb.PlaceInFront());
     this.add(card);
 
     // Pins, ink and balls live in world space, independent of any capture.

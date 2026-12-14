@@ -6,6 +6,9 @@ class ContextScene extends xb.Script {
 
   init() {
     this.add(new THREE.HemisphereLight(0xffffff, 0x222233, 2));
+    const stage = new THREE.Group();
+    stage.add(new xb.PlaceInFront());
+    this.add(stage);
     for (const [name, x, color] of [
       ['Amber object', -0.3, 0xffaa22],
       ['Blue object', 0, 0x4e8cff],
@@ -16,8 +19,8 @@ class ContextScene extends xb.Script {
         new THREE.MeshStandardMaterial({color})
       );
       object.name = name;
-      object.position.set(x, 1.4, -1);
-      this.add(object);
+      object.position.set(x, -0.05, -1.0);
+      stage.add(object);
     }
   }
 

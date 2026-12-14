@@ -157,7 +157,8 @@ export class LanguageDetectorDemo extends xb.Script {
         new xb.UIExitButton(),
       ],
     });
-    card.position.set(0, 1.5, -1.25);
+    card.position.set(0, 0, -1.25);
+    card.add(new xb.PlaceInFront());
     this.add(card);
     this.renderList();
   }

@@ -16,6 +16,7 @@ type DebugWindow = typeof window & {
         mouseController: THREE.Object3D & {forwardVector: THREE.Vector3};
       };
       simulator: {
+        options: {twoFingerWalk: {enabled: boolean}};
         controls: {enabled: boolean; setSimulatorMode(mode: string): void};
       };
     };
@@ -207,10 +208,155 @@ test.describe('touch in the simulator', () => {
     expect(await cameraYaw(page)).toBeCloseTo(yaw, 5);
   });
 
+  test('a two-finger drag stays put when two-finger move is off', async ({
+    driver,
+    page,
+  }) => {
+    await page.evaluate(() => {
+      (window as DebugWindow).xb.core.simulator.options.twoFingerWalk.enabled =
+        false;
+    });
+    const before = await cameraPose(page);
+    await touchDrag(
+      cdp,
+      driver,
+      [
+        [100, 760],
+        [100, 620],
+      ],
+      [
+        [300, 760],
+        [300, 620],
+      ]
+    );
+    expect(await forwardTravel(page, before)).toBeCloseTo(0, 5);
+  });
+
+  test('lifting one of two walking fingers stops the walk', async ({
+    driver,
+    page,
+  }) => {
+    const touch = (
+      type: 'touchStart' | 'touchMove',
+      points: [id: number, x: number, y: number][]
+    ) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: points.map(([id, x, y]) => ({id, x, y})),
+      });
+    await touch('touchStart', [[0, 100, 760]]);
+    await driver.step(50);
+    await touch('touchStart', [
+      [0, 100, 760],
+      [1, 300, 760],
+    ]);
+    await driver.step(50);
+    for (let y = 740; y >= 640; y -= 20) {
+      await touch('touchMove', [
+        [0, 100, y],
+        [1, 300, y],
+      ]);
+      await driver.step(20);
+    }
+    // Lift the first finger; the second keeps dragging up on its own.
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [{id: 0, x: 100, y: 640}],
+    });
+    await driver.step(50);
+    const before = await cameraPose(page);
+    const yaw = await cameraYaw(page);
+    for (let y = 620; y >= 420; y -= 20) {
+      await touch('touchMove', [[1, 300, y]]);
+      await driver.step(20);
+    }
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    });
+    expect(await forwardTravel(page, before)).toBeCloseTo(0, 5);
+    expect(await cameraYaw(page)).toBeCloseTo(yaw, 5);
+  });
+
+  test('lifting the first finger releases what it pressed', async ({
+    driver,
+    page,
+  }) => {
+    const clicks = () =>
+      page.evaluate(() => window.__e2e.buttonClicks().a as number);
+    const [x, y] = await screenPositionOf(page, 'E2E button A');
+    const before = await clicks();
+    const touch = (points: [id: number, x: number, y: number][]) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchStart',
+        touchPoints: points.map(([id, x, y]) => ({id, x, y})),
+      });
+    await touch([[0, x, y]]);
+    await driver.step(50);
+    await touch([
+      [0, x, y],
+      [1, 300, 120],
+    ]);
+    await driver.step(50);
+    // Lift the first finger while the second stays down.
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [{id: 0, x, y}],
+    });
+    await driver.step(100);
+    expect(await clicks()).toBe(before + 1);
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    });
+  });
+
   test('touch goes back to the browser while the controls are disabled', async ({
     page,
   }) => {
     expect(await canvasTouchAction(page, false)).toBe('auto');
     expect(await canvasTouchAction(page, true)).toBe('none');
+  });
+
+  test('holding the joystick up walks forward without turning', async ({
+    driver,
+    page,
+  }) => {
+    const joystick = page.locator('xrblocks-simulator-touch-joystick');
+    await expect(joystick).toBeVisible();
+    const box = (await joystick.boundingBox())!;
+    const center: Point = [box.x + box.width / 2, box.y + box.height / 2];
+    const before = await cameraPose(page);
+    const yaw = await cameraYaw(page);
+    const touch = (
+      type: 'touchStart' | 'touchMove' | 'touchEnd',
+      points: Point[]
+    ) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: points.map(([x, y]) => ({x, y})),
+      });
+    await touch('touchStart', [center]);
+    await touch('touchMove', [[center[0], center[1] - box.height]]);
+    await driver.step(1000);
+    await touch('touchEnd', []);
+    const walked = await forwardTravel(page, before);
+    // A full push walks about 1 m/s, like a gamepad's left stick.
+    expect(walked).toBeGreaterThan(0.5);
+    expect(await cameraYaw(page)).toBeCloseTo(yaw, 5);
+
+    await driver.step(500);
+    expect(await forwardTravel(page, before)).toBeCloseTo(walked, 5);
+  });
+});
+
+test.describe('the touch joystick with a mouse', () => {
+  test.use({hasTouch: false, isMobile: false});
+
+  test('is not shown', async ({driver, page}) => {
+    test.skip(driver.webgpu, 'Touch handling does not depend on the backend.');
+    await expect(
+      page.locator('xrblocks-simulator-touch-joystick')
+    ).not.toBeVisible();
   });
 });

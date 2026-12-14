@@ -4,6 +4,13 @@ export type SimulatorVector3Tuple = [number, number, number];
 export type SimulatorQuaternionTuple = [number, number, number, number];
 export type SimulatorPhysicsMode = false | 'fixed' | 'dynamic';
 
+export interface SimulatorCameraPoseDefinition {
+  /** World-space initial camera position in meters. */
+  position?: SimulatorVector3Tuple;
+  /** World-space initial camera orientation quaternion `[x, y, z, w]`. */
+  quaternion?: SimulatorQuaternionTuple;
+}
+
 export interface SimulatorLocationDefinition {
   /** Short agent-facing description of the location's intended use. */
   description: string;
@@ -42,6 +49,7 @@ export interface SimulatorSceneManifest {
   position?: SimulatorVector3Tuple;
   quaternion?: SimulatorQuaternionTuple;
   scale?: SimulatorVector3Tuple;
+  initialCameraPose?: SimulatorCameraPoseDefinition;
   locations?: SimulatorLocations;
   objects?: SimulatorObjectDefinition[];
   lighting?: SimulatorDayNightLightingDefinition;
@@ -75,10 +83,12 @@ const MANIFEST_KEYS = new Set([
   'position',
   'quaternion',
   'scale',
+  'initialCameraPose',
   'locations',
   'objects',
   'lighting',
 ]);
+const CAMERA_POSE_KEYS = new Set(['position', 'quaternion']);
 const LOCATION_KEYS = new Set(['description', 'position']);
 const OBJECT_KEYS = new Set([
   'id',
@@ -150,6 +160,31 @@ function parsePhysics(value: unknown, location: string): SimulatorPhysicsMode {
     throw new Error(`${location}: expected false, 'fixed', or 'dynamic'.`);
   }
   return value;
+}
+
+function parseCameraPose(
+  value: unknown
+): SimulatorCameraPoseDefinition | undefined {
+  if (value === undefined) return undefined;
+  const location = 'manifest.initialCameraPose';
+  if (!isRecord(value)) {
+    throw new Error(`${location}: expected an object.`);
+  }
+  assertKnownKeys(value, CAMERA_POSE_KEYS, location);
+  const position = parseTuple<SimulatorVector3Tuple>(
+    value.position,
+    3,
+    `${location}.position`
+  );
+  const quaternion = parseTuple<SimulatorQuaternionTuple>(
+    value.quaternion,
+    4,
+    `${location}.quaternion`
+  );
+  if (quaternion && quaternion.every((component) => component === 0)) {
+    throw new Error(`${location}.quaternion: expected a non-zero quaternion.`);
+  }
+  return {position, quaternion};
 }
 
 function parseLocations(value: unknown): SimulatorLocations | undefined {
@@ -341,6 +376,7 @@ export function parseSimulatorSceneManifest(
       ),
       quaternion,
       scale,
+      initialCameraPose: parseCameraPose(value.initialCameraPose),
       locations: parseLocations(value.locations),
       objects: objects.map((object) => ({
         ...object,

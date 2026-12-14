@@ -11,6 +11,10 @@ class LipsyncPuppet extends xb.Script {
   }
 
   init() {
+    this.stage = new THREE.Group();
+    this.stage.add(new xb.PlaceInFront());
+    this.add(this.stage);
+
     this.buildPuppet();
     this.buildControls();
 
@@ -23,7 +27,7 @@ class LipsyncPuppet extends xb.Script {
   buildPuppet() {
     const radius = 0.14;
     this.head = new THREE.Group();
-    this.head.position.set(0.18, xb.user.height, -1.05);
+    this.head.position.set(0.18, 0, -1.05);
 
     const shell = new THREE.Mesh(
       new THREE.SphereGeometry(radius, 32, 24),
@@ -45,7 +49,7 @@ class LipsyncPuppet extends xb.Script {
 
     this.face = new xb.StylizedFace({showEyes: false, headRadius: radius});
     this.head.add(this.face);
-    this.add(this.head);
+    this.stage.add(this.head);
   }
 
   buildControls() {
@@ -85,14 +89,15 @@ class LipsyncPuppet extends xb.Script {
         new xb.UIExitButton(),
       ],
     });
-    card.position.set(-0.64, xb.user.height, -1.0);
+    card.position.set(-0.64, 0, -1.0);
     card.rotation.y = Math.PI / 8;
-    this.add(card);
+    this.stage.add(card);
   }
 
   update() {
     const camera = xb.core.camera;
     if (!this.head || !camera) return;
+    camera.updateMatrixWorld();
     camera.getWorldPosition(this.cameraPosition);
     this.head.getWorldPosition(this.headPosition);
     this.head.lookAt(

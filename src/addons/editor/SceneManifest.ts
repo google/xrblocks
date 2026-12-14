@@ -50,6 +50,7 @@ export function serializeActiveManifest(
     position: manifest.position,
     quaternion: manifest.quaternion,
     scale: manifest.scale,
+    initialCameraPose: manifest.initialCameraPose,
     objects,
   };
 }

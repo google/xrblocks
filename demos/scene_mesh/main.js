@@ -27,7 +27,8 @@ class SceneMeshVisualizer extends xb.Script {
       size: {width: 0.72, height: 0.22},
       style: {backgroundColor: 'rgba(26, 26, 42, 0.87)'},
     });
-    card.position.set(0, xb.user.height + 0.15, -1.25);
+    card.position.set(0, 0.15, -1.25);
+    card.add(new xb.PlaceInFront());
     const panel = new xb.UIPanel({
       style: {
         width: '100%',

@@ -3,7 +3,7 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import * as xb from 'xrblocks';
 
 const EYE_HEIGHT = 1.5;
-const START_FOOT_POSITION = {x: 0.49, y: 0.3, z: 2.31};
+const START_FOOT_POSITION = {x: 0.49, y: 0, z: 2.31};
 const PATH_Y_OFFSET = 0.04;
 const NAVIGATION_SPEED_METERS_PER_SECOND = 1.2;
 const WAYPOINT_THRESHOLD_METERS = 0.08;

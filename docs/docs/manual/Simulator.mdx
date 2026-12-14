@@ -136,6 +136,10 @@ options.simulator.activeEnvironmentIndex = 0;
   "scenePlanesPath": "./room-planes.json",
   "navMeshPath": "./room-navmesh.glb",
   "position": [0, 0, 0],
+  "initialCameraPose": {
+    "position": [0, 1.2, 0],
+    "quaternion": [0, 0, 0, 1]
+  },
   "locations": {
     "wall-primary": {
       "description": "Clear wall point for ray interaction.",
@@ -157,6 +161,16 @@ options.simulator.activeEnvironmentIndex = 0;
 
 Use `scenePath` or `videoPath`, not both. Paths can be manifest-relative, root-relative,
 or absolute URLs. Object physics can be `false`, `fixed`, or `dynamic`.
+
+Built-in simulator environments align their floor to `y = 0` so world coordinates match
+WebXR's default `local-floor` reference space, and each built-in manifest supplies an
+`initialCameraPose` at `[0, 1.2, 0]` (`position` and optional `quaternion`). Set
+`options.simulator.initialCameraPosition` before startup only when an application needs
+to override the initial environment's camera position; it overrides only position, while
+`manifest.initialCameraPose.quaternion` (when set) still supplies the initial orientation.
+Switching environments at runtime preserves the current camera pose by default; pass
+`{resetCameraPose: true}` to `setEnvironment()` to re-apply the initial camera pose using
+the same precedence as startup.
 
 Load another environment at runtime with:
 
@@ -211,6 +225,28 @@ const objects = await xb.world.objects.runDetection();
 
 The override applies only in the simulator. Real XR sessions use the configured detector
 backend.
+
+## Rendering into your own render targets
+
+The simulator composites the scene through its own render targets, so it turns
+`renderer.autoClearColor` off while it runs. An application that renders a second scene
+into its own target, such as a mirror, self view or minimap, then keeps the previous
+frame's colour in that target, and anything moving leaves trails. Turn colour clearing back
+on just around that render:
+
+```js
+const renderer = xb.core.renderer;
+const previousTarget = renderer.getRenderTarget();
+const previousAutoClearColor = renderer.autoClearColor;
+renderer.autoClearColor = true;
+renderer.setRenderTarget(target);
+renderer.render(miniScene, miniCamera);
+renderer.setRenderTarget(previousTarget);
+renderer.autoClearColor = previousAutoClearColor;
+```
+
+Restoring both values keeps the simulator's own frame unchanged. The same code is harmless
+outside the simulator, where colour clearing is already on.
 
 ## Hand reach and physical hands
 

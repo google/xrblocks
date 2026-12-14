@@ -171,6 +171,10 @@ export class GeminiIcebreakers extends xb.Script {
   }
 
   buildScene() {
+    const stage = new THREE.Group();
+    stage.add(new xb.PlaceInFront());
+    this.add(stage);
+
     this.modelViewer = new xb.ModelViewer({
       origin: 'center',
       manipulation: {
@@ -181,8 +185,8 @@ export class GeminiIcebreakers extends xb.Script {
         handle: {action: xb.ManipulationAction.Rotate},
       },
     });
-    this.modelViewer.position.set(0.05, 1.68, -1.0);
-    this.add(this.modelViewer);
+    this.modelViewer.position.set(0.05, 0.18, -1.0);
+    stage.add(this.modelViewer);
 
     this.promptText = new GradientPrompt();
     this.transcriptText = new xb.UIText({
@@ -302,10 +306,10 @@ export class GeminiIcebreakers extends xb.Script {
     });
     this.card.position.set(
       0.05,
-      1.54 - (EXIT_SECTION_HEIGHT / 2) * PANEL_PIXEL_SIZE,
+      0.04 - (EXIT_SECTION_HEIGHT / 2) * PANEL_PIXEL_SIZE,
       -1.0
     );
-    this.add(this.card);
+    stage.add(this.card);
   }
 
   createIconButton(icon, ariaLabel, onClick, layout) {

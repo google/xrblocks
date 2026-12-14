@@ -7,7 +7,7 @@ import {getUrlParameter} from '../utils/utils';
 import {AIOptions, GeminiOptions, OpenAIOptions} from './AIOptions';
 import {getSessionApiKey, promptForApiKey} from './BrowserApiKeyPrompt';
 import {GeminiResponse} from './AITypes';
-import {Gemini, GeminiQueryInput} from './Gemini';
+import {Gemini, GeminiImageGenerateOptions, GeminiQueryInput} from './Gemini';
 import {OpenAI} from './OpenAI';
 
 export type ModelClass = Gemini | OpenAI;
@@ -305,7 +305,8 @@ export class AI extends Script {
     prompt: string | string[],
     type: 'image' = 'image',
     systemInstruction = 'Generate an image',
-    model?: string
+    model?: string,
+    options?: GeminiImageGenerateOptions
   ) {
     if (!this.isAvailable()) {
       throw new Error(
@@ -313,7 +314,13 @@ export class AI extends Script {
       );
     }
     if (this.model instanceof Gemini) {
-      return this.model.generate(prompt, type, systemInstruction, model);
+      return this.model.generate(
+        prompt,
+        type,
+        systemInstruction,
+        model,
+        options
+      );
     }
     throw new Error(`${this.options.model} does not support generate().`);
   }

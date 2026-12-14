@@ -11,7 +11,8 @@ class MainScript extends xb.Script {
       new THREE.BoxGeometry(0.3, 0.3, 0.3),
       new THREE.MeshStandardMaterial({color: 0x4285f4})
     );
-    this.cube.position.set(0, xb.user.height - 0.3, -xb.user.objectDistance);
+    this.cube.position.set(0, -0.2, -1.5);
+    this.cube.add(new xb.PlaceInFront());
     this.add(this.cube);
   }
 

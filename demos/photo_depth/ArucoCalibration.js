@@ -130,8 +130,9 @@ export class ArucoCalibration {
         }),
       ],
     });
-    this.card.position.set(-0.45, xb.user.height + 0.05, -1.1);
+    this.card.position.set(-0.45, 0.05, -1.1);
     this.card.rotation.y = 0.35;
+    this.card.add(new xb.PlaceInFront());
     parent.add(this.card);
   }
 

@@ -8,7 +8,8 @@ export class GestureInspector extends xb.Script {
       new THREE.IcosahedronGeometry(0.16, 2),
       new THREE.MeshStandardMaterial({color: 0x7a8cff})
     );
-    this.feedback.position.set(0, 1.4, -1.15);
+    this.feedback.position.set(0, -0.05, -1.15);
+    this.feedback.add(new xb.PlaceInFront());
     this.add(this.feedback);
 
     this.gestures = xb.core.gestureRecognition;

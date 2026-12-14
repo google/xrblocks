@@ -13,7 +13,8 @@ export class ControlPanel extends xb.Script {
       manipulation: {actions: {translate: {faceCamera: true}}},
     });
     card.name = 'MagicWindowControlCard';
-    card.position.set(0, 1.05, -1.0);
+    card.position.set(0, -0.45, -1.0);
+    card.add(new xb.PlaceInFront());
     this.add(card);
 
     const panel = new xb.UIPanel({

@@ -175,12 +175,16 @@
           const light = new THREE.HemisphereLight(0xffffff, 0x666666, 2.6);
           this.add(light);
 
+          const stage = new THREE.Group();
+          stage.add(new xb.PlaceInFront());
+          this.add(stage);
+
           const lightPreview = new THREE.Mesh(
             new THREE.SphereGeometry(0.12, 32, 16),
             new THREE.MeshStandardMaterial({color: 0x55ccff})
           );
-          lightPreview.position.set(0, 0.75, -1.1);
-          this.add(lightPreview);
+          lightPreview.position.set(0, -0.73, -1.1);
+          stage.add(lightPreview);
 
           const activity = new xb.UIText({
             text: 'Choose an action.',
@@ -442,7 +446,7 @@
           const rotations = [0.18, 0, -0.18];
           cards.forEach((card, index) => {
             card.name = ['Explore card', 'Tune card', 'Features card'][index];
-            card.position.set(positions[index], 1.48, -1.2);
+            card.position.set(positions[index], 0, -1.2);
             card.rotation.y = rotations[index];
             card.userData.initialTransform = {
               position: card.position.clone(),
@@ -450,7 +454,7 @@
               scale: card.scale.clone(),
               size: {...card.size},
             };
-            this.add(card);
+            stage.add(card);
           });
         }
       }

@@ -146,7 +146,8 @@ class ArucoAnchorDemo extends xb.Script {
       },
     });
     card.name = 'ArucoDashboard';
-    card.position.set(0.42, 1.45, -1.05);
+    card.position.set(0.42, -0.05, -1.05);
+    card.add(new xb.PlaceInFront());
 
     card.add(
       new xb.UIText({

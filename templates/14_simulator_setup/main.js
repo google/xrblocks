@@ -8,7 +8,8 @@ class SimulatorScene extends xb.Script {
       new THREE.BoxGeometry(0.25, 0.25, 0.25),
       new THREE.MeshStandardMaterial({color: 0x6ad9ff})
     );
-    this.object.position.set(0, 1.4, -1.2);
+    this.object.position.set(0, -0.05, -1.2);
+    this.object.add(new xb.PlaceInFront());
     this.add(this.object);
   }
 

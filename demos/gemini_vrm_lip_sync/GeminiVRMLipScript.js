@@ -124,8 +124,9 @@ export class GeminiVRMLipScript extends xb.Script {
     panel.add(this._statusView);
     card.add(panel);
     // Place to the left of the avatar and angle it toward the user.
-    card.position.set(-0.7, xb.user.height - 0.5, -0.8);
+    card.position.set(-0.7, -0.5, -0.8);
     card.rotation.y = Math.PI / 6;
+    card.add(new xb.PlaceInFront());
     this.add(card);
     this._panel = card;
   }
