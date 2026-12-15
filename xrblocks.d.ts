@@ -6217,7 +6217,7 @@ export declare const DEFAULT_DEVICE_CAMERA_WIDTH = 1280;
  * Corresponds to a 720p resolution.
  */
 export declare const DEFAULT_DEVICE_CAMERA_HEIGHT = 720;
-export declare const XR_BLOCKS_ASSETS_PATH = "https://cdn.jsdelivr.net/gh/xrblocks/assets@5582bd1b2d1a4e19f7ee7093b63a5ee328e974ac/";
+export declare const XR_BLOCKS_ASSETS_PATH = "https://cdn.jsdelivr.net/gh/xrblocks/assets@50261f20ed9496afea733588c6ed7e8806d99527/";
 //#endregion
 //#region src/core/components/ScreenshotSynthesizer.d.ts
 export declare class ScreenshotSynthesizer {

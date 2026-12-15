@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.26.0
-* @commitid e7a2b71
-* @builddate 2026-12-14T17:55:37.153Z
+* @commitid 68528b9
+* @builddate 2026-12-15T18:43:12.543Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -642,6 +642,36 @@ const DEFAULT_MANIFESTS = [
 			-1.6,
 			0,
 			0
+		],
+		initialCameraPose: { position: [
+			0,
+			1.2,
+			0
+		] },
+		objects: []
+	},
+	{
+		name: "Kitchen",
+		scenePath: `${SIMULATOR_SCENES_PATH}kitchen.glb`,
+		position: [
+			.3,
+			0,
+			-1.75
+		],
+		initialCameraPose: { position: [
+			0,
+			1.2,
+			0
+		] },
+		objects: []
+	},
+	{
+		name: "Museum",
+		scenePath: `${SIMULATOR_SCENES_PATH}museum.glb`,
+		position: [
+			0,
+			0,
+			-6
 		],
 		initialCameraPose: { position: [
 			0,

@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.26.0
-* @commitid e7a2b71
-* @builddate 2026-12-14T17:55:37.153Z
+* @commitid 68528b9
+* @builddate 2026-12-15T18:43:12.543Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -126,7 +126,7 @@ const DEFAULT_DEVICE_CAMERA_WIDTH = 1280;
 * Corresponds to a 720p resolution.
 */
 const DEFAULT_DEVICE_CAMERA_HEIGHT = 720;
-const XR_BLOCKS_ASSETS_PATH = "https://cdn.jsdelivr.net/gh/xrblocks/assets@5582bd1b2d1a4e19f7ee7093b63a5ee328e974ac/";
+const XR_BLOCKS_ASSETS_PATH = "https://cdn.jsdelivr.net/gh/xrblocks/assets@50261f20ed9496afea733588c6ed7e8806d99527/";
 //#endregion
 export { HAND_JOINT_IDX_CONNECTION_MAP as a, OCCLUDABLE_ITEMS_LAYER as c, XR_BLOCKS_ASSETS_PATH as d, HAND_JOINT_COUNT as i, RIGHT_VIEW_ONLY_LAYER as l, DEFAULT_DEVICE_CAMERA_WIDTH as n, LEFT_VIEW_ONLY_LAYER as o, HAND_BONE_IDX_CONNECTION_MAP as r, NUM_HANDS as s, DEFAULT_DEVICE_CAMERA_HEIGHT as t, VIEW_DEPTH_GAP as u };
 
