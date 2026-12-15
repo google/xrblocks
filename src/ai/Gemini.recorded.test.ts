@@ -223,12 +223,14 @@ describe('Gemini requests against recorded API traffic', () => {
   it('answers a text turn and a tool call in a Live session', async () => {
     const calls: GoogleGenAITypes.FunctionCall[] = [];
     let transcript = '';
+    let turnRequestedTool = false;
     let endTurn = () => {};
     const closed = new Promise<never>((_, reject) => {
       ai.setLiveCallbacks({
         onmessage: (message) => {
           // Answers the way GeminiManager does.
           for (const call of message.toolCall?.functionCalls ?? []) {
+            turnRequestedTool = true;
             calls.push(call);
             ai.sendToolResponse({
               functionResponses: {
@@ -242,9 +244,15 @@ describe('Gemini requests against recorded API traffic', () => {
           if (content?.outputTranscription?.text) {
             transcript += content.outputTranscription.text;
           }
-          // The turn that asks for a tool ends without speech, and the answer
-          // that uses the tool's result comes in the next turn.
-          if (content?.turnComplete && transcript) endTurn();
+          if (!content?.turnComplete) return;
+          // The tool request's turn can include a spoken preamble. Only the
+          // next turn answers with the result, even if its transcript is empty.
+          if (turnRequestedTool) {
+            turnRequestedTool = false;
+            transcript = '';
+            return;
+          }
+          endTurn();
         },
         onclose: (event) =>
           reject(
