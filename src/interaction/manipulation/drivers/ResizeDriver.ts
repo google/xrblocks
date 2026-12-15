@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import {smoothingAlpha} from '../../../utils/SmoothingMath';
 import {getUIElementKind, isUIElement} from '../../../ui/UIElement';
 import {
+  CARD_ANCHORS,
   getResolvedUICardSize,
   measureUICardContentHeight,
   measureUICardMinContentWidth,
@@ -43,14 +44,6 @@ export const RESIZE_OVERSHOOT_MAX = 0.021;
 // Scratch objects for propose(); none of them is returned to a caller.
 const _fixed = new THREE.Vector2();
 const _offset = new THREE.Vector3();
-
-const CARD_ANCHORS = {
-  left: 0,
-  bottom: 0,
-  center: 0.5,
-  right: 1,
-  top: 1,
-} as const;
 
 /** Captures and proposes corner Resize data for `UICard` owners. */
 export class ResizeDriver implements ManipulationDriver<ResizeBaseline> {
