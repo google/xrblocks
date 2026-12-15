@@ -165,6 +165,24 @@ const DEFAULT_MANIFESTS: SimulatorSceneManifest[] = [
     },
     objects: [],
   },
+  {
+    name: 'Kitchen',
+    scenePath: `${SIMULATOR_SCENES_PATH}kitchen.glb`,
+    position: [0.3, 0, -1.75],
+    initialCameraPose: {
+      position: [0, 1.2, 0],
+    },
+    objects: [],
+  },
+  {
+    name: 'Museum',
+    scenePath: `${SIMULATOR_SCENES_PATH}museum.glb`,
+    position: [0, 0, -6.0],
+    initialCameraPose: {
+      position: [0, 1.2, 0],
+    },
+    objects: [],
+  },
 ];
 
 function toDataUrl(manifest: SimulatorSceneManifest) {
