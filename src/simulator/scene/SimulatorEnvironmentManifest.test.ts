@@ -74,4 +74,13 @@ it('aligns all default simulator environments to y = 0 with a 1.2m initialCamera
     DEFAULT_ENVIRONMENTS[0].manifestPath
   );
   expect(livingRoom.locations?.['floor-near-obstacle']?.position[1]).toBe(0);
+
+  const kitchen = DEFAULT_ENVIRONMENTS.find((env) => env.name === 'Kitchen');
+  expect(kitchen).toBeDefined();
+  const kitchenManifest = await loadSimulatorSceneManifest(
+    kitchen!.manifestPath
+  );
+  expect(kitchenManifest.scenePath).toMatch(/simulator\/scenes\/kitchen\.glb$/);
+  expect(kitchenManifest.position?.[1]).toBe(0);
+  expect(kitchenManifest.initialCameraPose?.position).toEqual([0, 1.2, 0]);
 });
