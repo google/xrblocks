@@ -95,6 +95,10 @@ export type {
   XBObjectOptions,
 } from './interaction/InteractionTypes';
 export {Interaction} from './interaction/Interaction';
+export {
+  PointingHistory,
+  type PointingResult,
+} from './interaction/PointingHistory';
 export type {HitSurfaceOptions} from './interaction/HitRegistry';
 export * from './interaction/manipulation/ManipulationTypes';
 export * from './lighting/Lighting';
