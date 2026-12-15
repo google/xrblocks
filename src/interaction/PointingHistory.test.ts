@@ -69,6 +69,18 @@ describe('PointingHistory', () => {
     expect(history.resolve(800, 850).status).toBe('missing');
   });
 
+  it('keeps the observed part of a hit that crosses the history cutoff', () => {
+    const history = new PointingHistory();
+    history.record(0, {object: lamp, point: new Vector3()});
+    history.record(100, null);
+    history.record(10_050, null);
+    expect(history.resolve(0, 50).status).toBe('missing');
+    expect(history.resolve(50, 100)).toMatchObject({
+      status: 'match',
+      object: lamp,
+    });
+  });
+
   it('expires old references and rejects invalid clock values', () => {
     const history = new PointingHistory();
     const hit = {object: lamp, point: new Vector3()};

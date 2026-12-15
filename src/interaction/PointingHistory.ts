@@ -9,6 +9,7 @@ export type PointingResult =
 
 const HISTORY_MS = 10_000;
 const MAX_GAP_MS = 100;
+const MIN_TARGET_COVERAGE = 2 / 3;
 
 /**
  * A short, application-owned history for one pointing source. Use the same
@@ -25,14 +26,25 @@ export class PointingHistory {
         'Pointing samples require nondecreasing finite times.'
       );
     }
-    if (last?.time === timeMs) this.samples.pop();
-    while (this.samples.length && this.samples[0].time < timeMs - HISTORY_MS) {
-      this.samples.shift();
+    const cutoff = timeMs - HISTORY_MS;
+    let sample = last?.time === timeMs ? this.samples.pop() : undefined;
+    // Retain a hit spanning the cutoff, but never bridge a tracking gap.
+    while (
+      this.samples.length &&
+      (this.samples[0].time < cutoff - MAX_GAP_MS ||
+        this.samples[1]?.time <= cutoff)
+    ) {
+      sample = this.samples.shift();
     }
-    this.samples.push({
-      time: timeMs,
-      hit: hit && {object: hit.object, point: hit.point.clone()},
-    });
+    sample ??= {time: timeMs, hit: null};
+    sample.time = timeMs;
+    if (hit && sample.hit) {
+      sample.hit.object = hit.object;
+      sample.hit.point.copy(hit.point);
+    } else {
+      sample.hit = hit && {object: hit.object, point: hit.point.clone()};
+    }
+    this.samples.push(sample);
   }
 
   /**
@@ -46,6 +58,9 @@ export class PointingHistory {
       throw new RangeError('Expected a finite, positive pointing interval.');
     }
     const middle = startMs + duration / 2;
+    const last = this.samples.at(-1);
+    if (!last || endMs <= last.time - HISTORY_MS) return {status: 'missing'};
+    const start = Math.max(startMs, last.time - HISTORY_MS);
     const targets = new Map<
       Object3D,
       {ms: number; distance: number; point: Vector3}
@@ -55,8 +70,8 @@ export class PointingHistory {
       const {time, hit} = this.samples[i];
       if (time >= endMs) break;
       const next = this.samples[i + 1].time;
-      if (!hit || next <= startMs || next - time > MAX_GAP_MS) continue;
-      const ms = Math.min(next, endMs) - Math.max(time, startMs);
+      if (!hit || next <= start || next - time > MAX_GAP_MS) continue;
+      const ms = Math.min(next, endMs) - Math.max(time, start);
       observed += ms;
       const target = targets.get(hit.object) ?? {
         ms: 0,
@@ -71,7 +86,7 @@ export class PointingHistory {
       }
       targets.set(hit.object, target);
     }
-    const required = (duration * 2) / 3;
+    const required = duration * MIN_TARGET_COVERAGE;
     for (const [object, target] of targets) {
       if (target.ms >= required) {
         return {status: 'match', object, point: target.point.clone()};
