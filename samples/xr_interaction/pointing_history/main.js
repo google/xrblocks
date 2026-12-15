@@ -6,8 +6,14 @@ import {createStage} from './stage.js';
 const MINT = '#62f6ce';
 const GOLD = '#ffba61';
 const DWELL_MS = 850;
+const STAGE_DISTANCE_M = 1.55;
+const PANEL_WIDTH_M = 1.46;
+const VIEWPORT_FILL = 0.84;
+const PHRASE = '"Make that the same colour as this."';
 const PRACTICE = 'Hover over the lamp until the ring fills. No click needed.';
-const VOICE = 'Point at one object on "that" and another on "this".';
+const VOICE =
+  'Point to the object to change on "that" and the colour to copy on "this".';
+const LISTENING = 'LISTENING   /   Read this aloud:';
 const voiceSetup = new URLSearchParams(location.search).has('live');
 
 function text(value, fontSize, color = '#f8f8ff') {
@@ -49,12 +55,13 @@ class PointingDemo extends xb.Script {
     camera: THREE.Camera,
   };
   history = new xb.PointingHistory();
+  viewSize = new THREE.Vector2();
 
   init({user, sound, camera}) {
     this.user = user;
     this.sound = sound;
     this.camera = camera;
-    this.position.z = -1.55;
+    this.position.z = -STAGE_DISTANCE_M;
     this.add(new xb.PlaceInFront());
     this.stations = createStage(this);
     // The simulator mouse ray starts at screen centre, even before a move.
@@ -77,6 +84,7 @@ class PointingDemo extends xb.Script {
     );
     this.configured = voiceSetup && !!options.ai.gemini.apiKey;
     this.mode = text('', 27, MINT);
+    this.title = text('', 55);
     this.hint = text('', 37);
     this.readout = text('', 32, '#c0c9e4');
     this.mic = new CommandButton('Gemini Transcribe', (source) =>
@@ -90,7 +98,7 @@ class PointingDemo extends xb.Script {
     this.resetButton.name = 'Reset colours';
     this.resetButton.style.backgroundColor = '#e0dcff';
     const panel = new xb.UICard({
-      size: {width: 1.46},
+      size: {width: PANEL_WIDTH_M},
       appearance: 'none',
       anchorY: 'bottom',
       style: {
@@ -102,7 +110,7 @@ class PointingDemo extends xb.Script {
       },
       children: [
         this.mode,
-        text('Make that the same colour as this', 55),
+        this.title,
         this.hint,
         this.readout,
         new xb.UIPanel({
@@ -119,6 +127,7 @@ class PointingDemo extends xb.Script {
   reset() {
     this.history.clear();
     this.first = this.second = this.hover = undefined;
+    this.title.text = this.speech ? PHRASE : 'Match colours by pointing';
     if (!this.speech) {
       this.source = undefined;
       this.mode.text = this.configured
@@ -130,7 +139,7 @@ class PointingDemo extends xb.Script {
         : PRACTICE;
     } else {
       this.speech.reset();
-      this.mode.text = 'GEMINI TRANSCRIBE   /   LISTENING';
+      this.mode.text = LISTENING;
       this.hint.text = VOICE;
     }
   }
@@ -174,8 +183,14 @@ class PointingDemo extends xb.Script {
           this.reset();
           this.mic.disabled = this.starting;
         } else {
-          this.mode.text = `GEMINI TRANSCRIBE   /   ${mode}`;
-          if (mode === 'RECORDING') this.first = this.second = undefined;
+          this.mode.text =
+            mode === 'LISTENING'
+              ? LISTENING
+              : `GEMINI TRANSCRIBE   /   ${mode}`;
+          if (mode === 'RECORDING') {
+            this.first = this.second = undefined;
+            this.hint.text = VOICE;
+          }
         }
         if (message) this.hint.text = message;
       },
@@ -242,8 +257,12 @@ class PointingDemo extends xb.Script {
   }
 
   update() {
-    if (xb.core.simulatorRunning)
-      this.scale.setScalar(Math.min(1, this.camera.aspect * 0.79));
+    if (xb.core.simulatorRunning) {
+      const width = this.camera.getViewSize(STAGE_DISTANCE_M, this.viewSize).x;
+      this.scale.setScalar(
+        Math.min(1, (width * VIEWPORT_FILL) / PANEL_WIDTH_M)
+      );
+    }
     const now = performance.now();
     let hover, hit;
     for (const [i, controller] of this.user.controllers.entries()) {
@@ -261,7 +280,7 @@ class PointingDemo extends xb.Script {
     if (this.source && !this.speech?.pending)
       this.history.record(now, hover ? hit : null);
     const progress = this.configured ? 0 : this.practice(hover, now);
-    if (!this.configured && !hover && !this.first && this.source) {
+    if (!this.configured && !hover && this.source) {
       this.history.clear();
       this.source = undefined;
     }
@@ -272,9 +291,10 @@ class PointingDemo extends xb.Script {
         selected ?? (s === hover ? '#ffffff' : '#656988')
       );
       s.label.style.color = selected ?? (s === hover ? '#ffffff' : '#c0c9e4');
-      s.progress.geometry.setDrawRange(
+      const ring = s.progress.geometry;
+      ring.setDrawRange(
         0,
-        s === hover ? 6 * Math.floor(80 * progress) : 0
+        s === hover ? Math.floor(ring.index.count * progress) : 0
       );
     }
     this.readout.text = `Change: ${this.first?.name ?? '-'}     /     Colour from: ${this.second?.name ?? '-'}     /     Pointing: ${hover?.name ?? '-'}`;

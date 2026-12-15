@@ -93,10 +93,10 @@ When someone says "make that the same colour as this," they might point elsewher
 ```js
 const history = new xb.PointingHistory();
 
-// In update(), for the controller that started the command:
+// In update(), while capturing the command:
 history.record(performance.now(), xb.user.getRayIntersection(controllerId));
 
-// When the reply arrives, use the original cue times in milliseconds.
+// Stop recording while waiting for the reply. Use the original cue times in milliseconds.
 const item = history.resolve(thatStart, thatEnd);
 const source = history.resolve(thisStart, thisEnd);
 if (item.status === 'match' && source.status === 'match') {
@@ -105,11 +105,11 @@ if (item.status === 'match' && source.status === 'match') {
 history.clear();
 ```
 
-Each `record()` call drops samples more than 10 seconds older than the latest sample. Call `clear()` when a command ends or the pointer changes. `resolve()` counts time between consecutive samples, skipping gaps over 100 ms. A match requires one object to cover at least two thirds of the interval. The result includes a copy of its world-space hit point nearest the midpoint in time. If hits cover less than two thirds, the result is `missing`. If several objects split the time without a winner, the result is `ambiguous`. Ask the user to point again in either case.
+Each `record()` call limits the history to the last 10 seconds. Call `clear()` when a command ends or the pointer changes. `resolve()` counts time between consecutive samples, skipping gaps over 100 ms. A match requires one object to cover at least two thirds of the interval. The result includes a copy of its world-space hit point nearest the midpoint in time. If hits cover less than two thirds, the result is `missing`. If several objects split the time without a winner, the result is `ambiguous`. Ask the user to point again in either case.
 
 In `samples/xr_interaction/pointing_history/`, hover over the lamp until the ring fills, then hover over the vase. The lamp turns turquoise. Practice mode needs no key or microphone.
 
-For voice control, select **Set up voice** before entering XR. Enter a Gemini API key with access to `gemini-transcribe-1` in the local prototype prompt, then select **Start mic**. Say "Make that the same colour as this" while pointing at the lamp on "that" and the vase on "this". You can move away as soon as you finish the word.
+For voice control, select **Set up voice** before entering XR. Enter a Gemini API key with access to `gemini-transcribe-1` in the local prototype prompt, then select **Start mic**. Read "Make that the same colour as this" aloud. Point steadily at the lamp on "that" and the vase on "this". You don't need to keep pointing while you wait for the transcript.
 
 After a pause, the sample sends the recorded phrase to Gemini Transcribe with `store: false` and requests [word timestamps](https://aistudio.google.com/docs/transcribe#word-timestamps). Camera frames and pointer history stay on the device.
 
