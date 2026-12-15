@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.26.0
-* @commitid 7c81abb
-* @builddate 2026-12-15T18:54:30.518Z
+* @commitid 829a91b
+* @builddate 2026-12-15T21:25:59.683Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -43,7 +43,7 @@ physical world space, also add locomotion methods like pinch to teleport.
 or generate from primitive shapes of use vox formats for voxels or
 lego-styles.
 */
-import { C as isHandleAction, D as ManipulationAction, E as normalizeRotationAxis, F as getUIPresentationBounds, G as suspendTransformScripts, I as getUIPresentationObject, K as MeshScript, M as cloneUIStyle, N as collectUIRoots, P as getUIElementKind, S as cloneScaleOptions, T as normalizeManipulationConfig, W as resumeTransformScripts, Y as isDefaultScriptMethod, _ as getSemanticControl, a as closeDropdownsOutside, b as isSemanticControlDisabled, f as measureUICardContentHeight, k as objectIsDescendantOf, l as UICard, n as updatePanelBackfaceVisibility, o as UIScrollView, p as measureUICardMinContentWidth, q as Script, r as UIDropdown, u as getResolvedUICardSize, v as hasNonScriptSemanticControls, w as isManipulationActionEnabled, y as isSemanticControl, z as isUIElement } from "./PanelBackfaceVisibility.js";
+import { A as objectIsDescendantOf, B as isUIElement, C as cloneScaleOptions, D as normalizeRotationAxis, E as normalizeManipulationConfig, F as getUIElementKind, G as resumeTransformScripts, I as getUIPresentationBounds, J as Script, K as suspendTransformScripts, L as getUIPresentationObject, N as cloneUIStyle, O as ManipulationAction, P as collectUIRoots, T as isManipulationActionEnabled, X as isDefaultScriptMethod, a as closeDropdownsOutside, b as isSemanticControl, d as getResolvedUICardSize, l as CARD_ANCHORS, m as measureUICardMinContentWidth, n as updatePanelBackfaceVisibility, o as UIScrollView, p as measureUICardContentHeight, q as MeshScript, r as UIDropdown, u as UICard, v as getSemanticControl, w as isHandleAction, x as isSemanticControlDisabled, y as hasNonScriptSemanticControls } from "./PanelBackfaceVisibility.js";
 import { a as HAND_JOINT_IDX_CONNECTION_MAP, d as XR_BLOCKS_ASSETS_PATH, n as DEFAULT_DEVICE_CAMERA_WIDTH, r as HAND_BONE_IDX_CONNECTION_MAP } from "./constants.js";
 import { _ as Hands, b as deepMerge, d as SimulatorOptions, f as copySimulatorOptionsOverrides, l as SIMULATOR_PLANE_TRACKING_MODES, v as HAND_JOINT_NAMES, y as deepFreeze$1 } from "./HandPoses.js";
 import { c as isWebGPUBackendActive, i as disposeObjectTree, l as isWebGPURenderer, o as RendererHolder, r as disposeObjectChildren, s as assertWebGLRenderer, t as disposeMaterial, u as isSerializerRenderer } from "./ThreeDisposal.js";
@@ -5839,13 +5839,6 @@ const RESIZE_OVERSHOOT_RATIO = .045;
 const RESIZE_OVERSHOOT_MAX = .021;
 const _fixed = new THREE.Vector2();
 const _offset = new THREE.Vector3();
-const CARD_ANCHORS = {
-	left: 0,
-	bottom: 0,
-	center: .5,
-	right: 1,
-	top: 1
-};
 /** Captures and proposes corner Resize data for `UICard` owners. */
 var ResizeDriver = class {
 	constructor(timer) {
@@ -18683,6 +18676,18 @@ function durationToMs(duration) {
 }
 //#endregion
 //#region src/world/HorizontalPlacement.ts
+const ORTHOGONALITY_TOLERANCE = 1e-6;
+const MIN_DISTANCE_METERS = .75;
+const MAX_DISTANCE_METERS = 3;
+const PREFERRED_DISTANCE_METERS = 1.5;
+const MIN_COMFORT_DISTANCE_METERS = 1.1;
+const TABLE_SCORE = 100;
+const OTHER_SURFACE_SCORE = 50;
+const HEIGHT_WEIGHT = 20;
+const ABOVE_CAMERA_PENALTY = 100;
+const ALIGNMENT_WEIGHT = 50;
+const DISTANCE_WEIGHT = 10;
+const TOO_CLOSE_PENALTY = 60;
 /**
 * Places an object onto a suitable horizontal plane in the environment.
 * It prioritizes planes in front of the user, prefers tables/elevated surfaces over floors,
@@ -18699,8 +18704,8 @@ function durationToMs(duration) {
 *    strictly within the plane's polygon boundaries.
 * 4. **Priority Scoring**: Assigns scores to sampled candidates, prioritizing elevated surfaces (tables over floors)
 *    located comfortably in front of the user (0.75m to 3.0m range, pointing in camera look direction).
-* 5. **Validation & Collision Check**: Evaluates candidates in descending score order, temporarily positioning and orienting
-*    the object upright on the plane normal facing the user. Validates placement against the bounds of collidable obstacles.
+* 5. **Validation & Collision Check**: Evaluates candidate poses in descending score order without moving the object.
+*    Validates placement against the bounds of collidable obstacles.
 * 6. **Frame Yielding & Retry**: If no candidates succeed in the current frame, yields to the next frame via `waitFrame`
 *    and repeats the process until a clean spot is found or the timeout is reached.
 *
@@ -18711,62 +18716,61 @@ function durationToMs(duration) {
 * @param meshes - The MeshDetector instance providing environmental mesh obstacles.
 * @param waitFrame - The WaitFrame component to yield execution between frames.
 * @param timeout - Timeout duration as a Temporal.Duration or Temporal.DurationLike object (defaults to 500ms).
-* @param gridSteps - Number of steps along each axis for grid sampling candidate positions (defaults to 10).
+* @param gridSteps - Number of steps along each axis for grid sampling candidate positions.
 * @returns A promise resolving to true if successfully placed, false otherwise.
 */
 async function placeOnHorizontalSurface(objectToPlace, camera, scene, planes, meshes, waitFrame, timer, timeout, gridSteps) {
 	const timeoutSeconds = durationToMs(timeout) / 1e3;
 	const startElapsed = timer.getElapsed();
-	const filterNormalScratch = new THREE.Vector3();
 	let lastAttemptElapsed;
 	let lastEvaluatedPlanes;
 	let lastPlaneChangedTimes;
 	while (true) {
 		const elapsed = timer.getElapsed() - startElapsed;
 		if (elapsed >= timeoutSeconds) return false;
-		if (!planes) {
-			await waitFrame.waitFrame();
-			continue;
-		}
-		const horizontalPlanes = planes.get().filter((plane) => {
-			const orientation = (plane.orientation || "").toLowerCase();
-			const label = (plane.label || "").toLowerCase();
-			if (filterNormalScratch.set(0, 1, 0).applyQuaternion(plane.quaternion).normalize().y < 0) return false;
-			return orientation === "horizontal" || label === "floor" || label === "table" || label === "desk" || label === "counter" || label === "horizontal";
-		});
+		const horizontalPlanes = getHorizontalPlanes(planes);
 		if (horizontalPlanes.length === 0) {
 			await waitFrame.waitFrame();
 			continue;
 		}
-		if (lastAttemptElapsed !== void 0 && elapsed > lastAttemptElapsed && elapsed - lastAttemptElapsed < RETRY_INTERVAL_SECONDS - 1e-6 && !havePlanesChanged(horizontalPlanes, lastEvaluatedPlanes, lastPlaneChangedTimes)) {
+		if (lastAttemptElapsed !== void 0 && elapsed > lastAttemptElapsed && elapsed - lastAttemptElapsed < .249999 && !havePlanesChanged(horizontalPlanes, lastEvaluatedPlanes, lastPlaneChangedTimes)) {
 			await waitFrame.waitFrame();
 			continue;
 		}
 		lastAttemptElapsed = elapsed;
 		lastEvaluatedPlanes = horizontalPlanes;
 		lastPlaneChangedTimes = horizontalPlanes.map((plane) => plane.xrPlane?.lastChangedTime ?? plane.simulatorPlane?.lastChangedTime ?? 0);
+		const localSubtreeBoxes = collectSubtreeLocalBoxes(objectToPlace);
+		objectToPlace.parent?.updateWorldMatrix(true, false);
+		const parentWorldMatrix = objectToPlace.parent?.matrixWorld ?? IDENTITY_MATRIX;
+		const determinant = parentWorldMatrix.determinant();
+		const { scale } = objectToPlace;
+		if (!localSubtreeBoxes.length || !Number.isFinite(determinant) || determinant === 0 || scale.x === 0 || scale.y === 0 || scale.z === 0) {
+			await waitFrame.waitFrame();
+			continue;
+		}
+		const parentInverse = parentWorldMatrix.clone().invert();
 		const collidableObjects = [];
 		const collectObstacles = (child) => {
 			if (!child.visible || child.userData.xrblocksPrivate === true) return;
-			if (child === objectToPlace || isDescendantOf(child, objectToPlace)) return;
-			if (meshes && isDescendantOf(child, meshes)) return;
-			if (child === camera) return;
+			if (child === objectToPlace || child === meshes || child === camera) return;
 			if (child.name && (child.name.includes("controller") || child.name.includes("reticle") || child.name.includes("helper"))) return;
-			if (child.isMesh) collidableObjects.push(child);
+			if ("isMesh" in child && child.isMesh) collidableObjects.push(child);
 			for (const descendant of child.children) collectObstacles(descendant);
 		};
 		collectObstacles(scene);
 		const candidates = [];
 		const cameraPos = camera.getWorldPosition(new THREE.Vector3());
-		const cameraForward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).normalize();
-		const planeNormalScratch = new THREE.Vector3();
+		const cameraForward = camera.getWorldDirection(new THREE.Vector3());
 		const localCameraScratch = new THREE.Vector3();
 		const worldPtScratch = new THREE.Vector3();
 		const toPointScratch = new THREE.Vector3();
 		for (const plane of horizontalPlanes) {
 			const polygon = getLocalPolygon(plane);
-			if (polygon.length === 0) continue;
-			const localCameraPos = plane.worldToLocal(localCameraScratch.copy(cameraPos));
+			if (polygon.length < 3 || plane.matrixWorld.determinant() === 0) continue;
+			const planeInverse = plane.matrixWorld.clone().invert();
+			const normal = new THREE.Vector3(0, 1, 0).transformDirection(plane.matrixWorld);
+			const localCameraPos = localCameraScratch.copy(cameraPos).applyMatrix4(planeInverse);
 			const localProjected = new THREE.Vector2(localCameraPos.x, localCameraPos.z);
 			let polygonMinX = Infinity;
 			let polygonMaxX = -Infinity;
@@ -18778,11 +18782,13 @@ async function placeOnHorizontalSurface(objectToPlace, camera, scene, planes, me
 				if (p.y < polygonMinY) polygonMinY = p.y;
 				if (p.y > polygonMaxY) polygonMaxY = p.y;
 			}
-			const searchRadius = 3;
-			const minX = Math.max(polygonMinX, localProjected.x - searchRadius);
-			const maxX = Math.min(polygonMaxX, localProjected.x + searchRadius);
-			const minY = Math.max(polygonMinY, localProjected.y - searchRadius);
-			const maxY = Math.min(polygonMaxY, localProjected.y + searchRadius);
+			const planeScale = worldPtScratch.setFromMatrixScale(plane.matrixWorld);
+			const xRadius = MAX_DISTANCE_METERS / planeScale.x;
+			const zRadius = MAX_DISTANCE_METERS / planeScale.z;
+			const minX = Math.max(polygonMinX, localProjected.x - xRadius);
+			const maxX = Math.min(polygonMaxX, localProjected.x + xRadius);
+			const minY = Math.max(polygonMinY, localProjected.y - zRadius);
+			const maxY = Math.min(polygonMaxY, localProjected.y + zRadius);
 			if (minX >= maxX || minY >= maxY) continue;
 			const localPoints = [];
 			if (isPointInPolygon(localProjected, polygon)) localPoints.push(localProjected);
@@ -18799,89 +18805,89 @@ async function placeOnHorizontalSurface(objectToPlace, camera, scene, planes, me
 				}
 			}
 			const label = (plane.label || "").toLowerCase();
-			let semanticScore = 50;
-			if (label === "table" || label === "desk" || label === "counter") semanticScore = 100;
+			let semanticScore = OTHER_SURFACE_SCORE;
+			if (label === "table" || label === "desk" || label === "counter") semanticScore = TABLE_SCORE;
 			else if (label === "floor") semanticScore = 0;
 			for (const localPt of localPoints) {
-				const worldPt = plane.localToWorld(worldPtScratch.set(localPt.x, 0, localPt.y));
+				const worldPt = worldPtScratch.set(localPt.x, 0, localPt.y).applyMatrix4(plane.matrixWorld);
 				const heightDiff = worldPt.y - cameraPos.y;
-				let heightScore = worldPt.y * 20;
-				if (heightDiff > 0) heightScore -= heightDiff * 100;
+				const heightScore = worldPt.y * HEIGHT_WEIGHT - Math.max(0, heightDiff) * ABOVE_CAMERA_PENALTY;
 				const toPoint = toPointScratch.copy(worldPt).sub(cameraPos);
 				const distance = toPoint.length();
-				if (distance < .75 || distance > 3) continue;
+				if (distance < MIN_DISTANCE_METERS || distance > MAX_DISTANCE_METERS) continue;
 				const alignment = toPoint.multiplyScalar(1 / distance).dot(cameraForward);
-				let alignmentScore = -1e3;
-				if (alignment >= 0) alignmentScore = alignment * 50;
-				const distancePenalty = distance < 1.1 ? -(1.1 - distance) * 60 - Math.abs(distance - 1.5) * 10 : -Math.abs(distance - 1.5) * 10;
-				const score = semanticScore + heightScore + alignmentScore + distancePenalty;
+				const alignmentScore = alignment >= 0 ? alignment * ALIGNMENT_WEIGHT : -1e3;
+				const distancePenalty = Math.max(0, MIN_COMFORT_DISTANCE_METERS - distance) * TOO_CLOSE_PENALTY + Math.abs(distance - PREFERRED_DISTANCE_METERS) * DISTANCE_WEIGHT;
+				const score = semanticScore + heightScore + alignmentScore - distancePenalty;
 				candidates.push({
 					plane,
+					planeInverse,
+					normal,
 					point: worldPt.clone(),
 					score
 				});
 			}
 		}
-		if (candidates.length === 0) {
+		if (!candidates.length) {
 			await waitFrame.waitFrame();
 			continue;
 		}
 		candidates.sort((a, b) => b.score - a.score);
-		let placed = false;
-		const origPosition = objectToPlace.position.clone();
-		const origQuaternion = objectToPlace.quaternion.clone();
-		objectToPlace.parent?.updateWorldMatrix(true, false);
-		const parentWorldMatrix = objectToPlace.parent?.matrixWorld ?? IDENTITY_MATRIX;
-		const parentElements = parentWorldMatrix.elements;
-		const localSubtreeBoxes = collectSubtreeLocalBoxes(objectToPlace);
-		const hasAncestorObstacle = collidableObjects.some((obstacle) => isDescendantOf(objectToPlace, obstacle));
+		if (collidableObjects.some((obstacle) => isDescendantOf(objectToPlace, obstacle))) {
+			await waitFrame.waitFrame();
+			continue;
+		}
 		const obstacleBox = new THREE.Box3();
 		let obstacleBounds;
+		const position = new THREE.Vector3();
+		const quaternion = new THREE.Quaternion();
+		const upVector = new THREE.Vector3();
 		const forwardVector = new THREE.Vector3();
 		const rightVector = new THREE.Vector3();
 		const rotationMatrix = new THREE.Matrix4();
-		const localMatrixAtOrigin = new THREE.Matrix4();
-		const rootWorldAtOrigin = new THREE.Matrix4();
-		const nodeWorldMatrix = new THREE.Matrix4();
+		const rootMatrix = new THREE.Matrix4();
+		const nodeMatrix = new THREE.Matrix4();
 		const transformedNodeBox = new THREE.Box3();
-		const tempBox = new THREE.Box3();
 		const collisionBox = new THREE.Box3();
-		const worldTranslationDelta = new THREE.Vector3();
+		const planeBounds = new THREE.Box3();
+		function measureBounds(bounds) {
+			bounds.makeEmpty();
+			for (const entry of localSubtreeBoxes) {
+				nodeMatrix.multiplyMatrices(rootMatrix, entry.relMatrix);
+				transformedNodeBox.copy(entry.box).applyMatrix4(nodeMatrix);
+				bounds.union(transformedNodeBox);
+			}
+		}
 		for (const cand of candidates) {
 			if (timer.getElapsed() - startElapsed >= timeoutSeconds) break;
-			if (localSubtreeBoxes.length === 0) break;
-			const planeNormal = planeNormalScratch.set(0, 1, 0).applyQuaternion(cand.plane.quaternion).normalize();
-			forwardVector.copy(cameraPos).sub(cand.point).projectOnPlane(planeNormal).normalize();
-			rightVector.crossVectors(planeNormal, forwardVector).normalize();
-			rotationMatrix.makeBasis(rightVector, planeNormal, forwardVector);
-			objectToPlace.quaternion.setFromRotationMatrix(rotationMatrix);
-			localMatrixAtOrigin.compose(ZERO_VECTOR, objectToPlace.quaternion, objectToPlace.scale);
-			rootWorldAtOrigin.multiplyMatrices(parentWorldMatrix, localMatrixAtOrigin);
-			tempBox.makeEmpty();
-			for (let i = 0; i < localSubtreeBoxes.length; i++) {
-				const entry = localSubtreeBoxes[i];
-				nodeWorldMatrix.multiplyMatrices(rootWorldAtOrigin, entry.relMatrix);
-				transformedNodeBox.copy(entry.box).applyMatrix4(nodeWorldMatrix);
-				tempBox.union(transformedNodeBox);
-			}
-			if (!hasFiniteBounds(tempBox)) continue;
-			const bottomOffset = -tempBox.min.y;
-			const px = cand.point.x;
-			const py = cand.point.y + bottomOffset;
-			const pz = cand.point.z;
-			objectToPlace.position.set(px, py, pz);
-			if (hasAncestorObstacle) objectToPlace.updateMatrixWorld(true);
-			worldTranslationDelta.set(parentElements[0] * px + parentElements[4] * py + parentElements[8] * pz, parentElements[1] * px + parentElements[5] * py + parentElements[9] * pz, parentElements[2] * px + parentElements[6] * py + parentElements[10] * pz);
-			collisionBox.copy(tempBox).translate(worldTranslationDelta);
+			upVector.copy(cand.normal).transformDirection(parentInverse);
+			forwardVector.copy(cameraPos).sub(cand.point).projectOnPlane(cand.normal);
+			if (forwardVector.lengthSq() < Number.EPSILON) forwardVector.setFromMatrixColumn(cand.plane.matrixWorld, 2);
+			forwardVector.transformDirection(parentInverse);
+			if (Math.abs(upVector.dot(forwardVector)) > ORTHOGONALITY_TOLERANCE) continue;
+			rightVector.crossVectors(upVector, forwardVector).normalize();
+			rotationMatrix.makeBasis(rightVector, upVector, forwardVector);
+			quaternion.setFromRotationMatrix(rotationMatrix).normalize();
+			rootMatrix.compose(ZERO_VECTOR, quaternion, objectToPlace.scale).premultiply(parentWorldMatrix).setPosition(ZERO_VECTOR);
+			measureBounds(collisionBox);
 			if (!hasFiniteBounds(collisionBox)) continue;
+			if (cand.normal.y !== 1) {
+				rootMatrix.setPosition(cand.point).premultiply(cand.planeInverse);
+				measureBounds(planeBounds);
+				position.setFromMatrixColumn(cand.plane.matrixWorld, 1).multiplyScalar(-planeBounds.min.y).add(cand.point);
+			} else {
+				position.copy(cand.point);
+				position.y -= collisionBox.min.y;
+			}
+			collisionBox.translate(position);
 			let collision = false;
 			for (const obstacle of collidableObjects) {
 				if (obstacle === cand.plane) continue;
 				let bounds = obstacleBounds?.get(obstacle);
 				if (!bounds) {
-					obstacle.updateMatrixWorld(true);
+					obstacle.updateWorldMatrix(true, false);
 					bounds = obstacleBox.setFromObject(obstacle);
-					if (obstacleBounds && !isDescendantOf(objectToPlace, obstacle)) {
+					if (obstacleBounds) {
 						bounds = bounds.clone();
 						obstacleBounds.set(obstacle, bounds);
 					}
@@ -18892,21 +18898,32 @@ async function placeOnHorizontalSurface(objectToPlace, camera, scene, planes, me
 				}
 			}
 			if (!collision) {
+				position.applyMatrix4(parentInverse);
+				if (!Number.isFinite(position.lengthSq())) continue;
+				objectToPlace.position.copy(position);
+				objectToPlace.quaternion.copy(quaternion);
+				if (!objectToPlace.matrixAutoUpdate) objectToPlace.updateMatrix();
 				objectToPlace.updateMatrixWorld(true);
-				placed = true;
-				break;
+				return true;
 			}
 			obstacleBounds ??= /* @__PURE__ */ new Map();
 		}
-		if (placed) return true;
-		objectToPlace.position.copy(origPosition);
-		objectToPlace.quaternion.copy(origQuaternion);
-		objectToPlace.updateMatrixWorld(true);
 		await waitFrame.waitFrame();
 	}
 }
-const RETRY_INTERVAL_SECONDS = .25;
+function getHorizontalPlanes(planes) {
+	if (!planes) return [];
+	return planes.get().filter((plane) => {
+		const orientation = plane.orientation?.toLowerCase();
+		const label = plane.label?.toLowerCase();
+		if (orientation === "vertical" || label === "ceiling") return false;
+		plane.updateWorldMatrix(true, false);
+		if (planeUp.setFromMatrixColumn(plane.matrixWorld, 1).y <= 0) return false;
+		return orientation === "horizontal" || label === "floor" || label === "table" || label === "desk" || label === "counter" || label === "horizontal";
+	});
+}
 const IDENTITY_MATRIX = new THREE.Matrix4();
+const planeUp = new THREE.Vector3();
 const ZERO_VECTOR = new THREE.Vector3();
 const xrPlanePolygonCache = /* @__PURE__ */ new WeakMap();
 function havePlanesChanged(current, prevPlanes, prevChangedTimes) {
@@ -18949,10 +18966,20 @@ function isDescendantOf(child, parent) {
 function collectSubtreeLocalBoxes(root) {
 	const entries = [];
 	function traverse(node, relMatrix) {
-		if (!node.visible || node.userData.xrblocksPrivate === true) return;
+		if (node !== root && !node.visible || node.userData.xrblocksPrivate === true) return;
 		const boundedObject = node;
 		if (boundedObject.boundingBox === null) boundedObject.computeBoundingBox?.();
-		if (boundedObject.boundingBox?.isBox3) {
+		if (node instanceof UICard) {
+			const size = getResolvedUICardSize(node);
+			if (size) {
+				const x = -CARD_ANCHORS[node.anchorX] * size.width;
+				const y = -CARD_ANCHORS[node.anchorY] * size.height;
+				entries.push({
+					box: new THREE.Box3(new THREE.Vector3(x, y, 0), new THREE.Vector3(x + size.width, y + size.height, 0)),
+					relMatrix
+				});
+			}
+		} else if (boundedObject.boundingBox?.isBox3) {
 			if (!boundedObject.boundingBox.isEmpty()) entries.push({
 				box: boundedObject.boundingBox,
 				relMatrix: relMatrix.clone()
@@ -18968,8 +18995,10 @@ function collectSubtreeLocalBoxes(root) {
 			}
 		}
 		for (const child of node.children) {
-			if (child.matrixAutoUpdate) child.updateMatrix();
-			traverse(child, new THREE.Matrix4().multiplyMatrices(relMatrix, child.matrix));
+			const childMatrix = new THREE.Matrix4();
+			if (child.matrixAutoUpdate) childMatrix.compose(child.position, child.quaternion, child.scale);
+			else childMatrix.copy(child.matrix);
+			traverse(child, childMatrix.premultiply(relMatrix));
 		}
 	}
 	traverse(root, IDENTITY_MATRIX);

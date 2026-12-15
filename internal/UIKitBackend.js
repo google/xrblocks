@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.26.0
-* @commitid 7c81abb
-* @builddate 2026-12-15T18:54:30.518Z
+* @commitid 829a91b
+* @builddate 2026-12-15T21:25:59.683Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -43,7 +43,7 @@ physical world space, also add locomotion methods like pinch to teleport.
 or generate from primitive shapes of use vox formats for voxels or
 lego-styles.
 */
-import { D as ManipulationAction, H as DEFAULT_GRADIENT_PANEL_PROPS, I as getUIPresentationObject, L as getUIRevision, P as getUIElementKind, R as getUIStructureRevision, T as normalizeManipulationConfig, U as TransformScript, V as registerUIPresentationObject, _ as getSemanticControl, c as updateScrollViewLayout, d as getUICardEdgeOptions, h as setUICardContentMeasurer, i as UIDropdownOption, l as UICard, m as setResolvedUICardSize, o as UIScrollView, r as UIDropdown, s as bindScrollView, t as PANEL_BACKFACE_MARKER, u as getResolvedUICardSize, z as isUIElement } from "./PanelBackfaceVisibility.js";
+import { B as isUIElement, E as normalizeManipulationConfig, F as getUIElementKind, H as registerUIPresentationObject, L as getUIPresentationObject, O as ManipulationAction, R as getUIRevision, U as DEFAULT_GRADIENT_PANEL_PROPS, W as TransformScript, c as updateScrollViewLayout, d as getResolvedUICardSize, f as getUICardEdgeOptions, g as setUICardContentMeasurer, h as setResolvedUICardSize, i as UIDropdownOption, o as UIScrollView, r as UIDropdown, s as bindScrollView, t as PANEL_BACKFACE_MARKER, u as UICard, v as getSemanticControl, z as getUIStructureRevision } from "./PanelBackfaceVisibility.js";
 import { C as RESIZE_CORNER_ARC_PRESS_SECONDS, b as RESIZE_CORNER_ARC_LEAVE_FADE_SECONDS, d as EDGE_GLOW_PRESSED_FILL_COLOR, f as EDGE_GLOW_PRESSED_RIM_COLOR, h as EDGE_GLOW_RELEASE_SECONDS, i as ensureWebGPUUIMaterials, m as EDGE_GLOW_PRESS_LENGTH_SECONDS, n as createCardEdgeMaterial, p as EDGE_GLOW_PRESS_FILL_SECONDS, r as createUnifiedPanelMaterial, u as EDGE_GLOW_FADE_SECONDS, v as RESIZE_CORNER_ARC_COLOR } from "./PanelMaterialFactory.js";
 import { a as UIPanel, i as UIText, n as bindTextInput, o as UIButton, r as normalizeTextInputValue, s as UIOverlay, t as UITextInput } from "./UITextInput.js";
 import { a as resolveLineHeight, i as graphemes, n as fontShorthand, o as resolveRasterScale, s as DEFAULT_TEXT_LINE_HEIGHT, t as cssColor } from "./CanvasTextStyle.js";

@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.26.0
-* @commitid 7c81abb
-* @builddate 2026-12-15T18:54:30.518Z
+* @commitid 829a91b
+* @builddate 2026-12-15T21:25:59.683Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -43,7 +43,7 @@ physical world space, also add locomotion methods like pinch to teleport.
 or generate from primitive shapes of use vox formats for voxels or
 lego-styles.
 */
-import { B as markUIElementDirty, g as validateUIAppearance, j as UIElement, x as registerSemanticControl, z as isUIElement } from "./PanelBackfaceVisibility.js";
+import { B as isUIElement, M as UIElement, S as registerSemanticControl, V as markUIElementDirty, _ as validateUIAppearance } from "./PanelBackfaceVisibility.js";
 //#region src/ui/components/UIOverlay.ts
 /** A view-space UI root. World transforms have no rendering effect. */
 var UIOverlay = class extends UIElement {
