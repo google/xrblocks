@@ -83,4 +83,11 @@ it('aligns all default simulator environments to y = 0 with a 1.2m initialCamera
   expect(kitchenManifest.scenePath).toMatch(/simulator\/scenes\/kitchen\.glb$/);
   expect(kitchenManifest.position?.[1]).toBe(0);
   expect(kitchenManifest.initialCameraPose?.position).toEqual([0, 1.2, 0]);
+
+  const museum = DEFAULT_ENVIRONMENTS.find((env) => env.name === 'Museum');
+  expect(museum).toBeDefined();
+  const museumManifest = await loadSimulatorSceneManifest(museum!.manifestPath);
+  expect(museumManifest.scenePath).toMatch(/simulator\/scenes\/museum\.glb$/);
+  expect(museumManifest.position?.[1]).toBe(0);
+  expect(museumManifest.initialCameraPose?.position).toEqual([0, 1.2, 0]);
 });
