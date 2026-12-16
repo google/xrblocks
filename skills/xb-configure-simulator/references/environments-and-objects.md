@@ -29,7 +29,7 @@ Register simulated physical props or procedural room meshes through `xb.core.sim
 - Mutate existing objects with `updateObjects()` (including `visible` and `data`), inspect with `get()`, and remove with `removeObjects()` / `clear()`.
 - **Subsystem wiring and prerequisites for `simulator.objects`**:
   1. Synthetic depth and occlusion (`SimulatorDepth`, when `options.enableDepth()` or depth-based plane tracking is enabled).
-  2. `xb.world.meshes` (`DetectedMesh`, which also adds fixed Rapier colliders in `blendedWorld`) when `options.world.enableMeshDetection()` is enabled.
+  2. `xb.world.meshes` (`DetectedMesh`, with fixed Rapier colliders in `blendedWorld` when `options.physics.RAPIER` is also configured) when `options.world.enableMeshDetection()` is enabled.
   3. `SimulatorPhysics` bodies/colliders (requires **both** `options.physics.RAPIER` and `options.simulator.physics.enabled = true`, else `physics: 'fixed' | 'dynamic'` throws).
   4. Synthetic object detection when **both** `options.enableObjectDetection()` (`options.world.objects.enabled = true`) and `options.world.objects.simulatorOverride = true` are set.
 
@@ -49,7 +49,7 @@ Register simulated physical props or procedural room meshes through `xb.core.sim
   2. `manifest.initialCameraPose.position`.
   3. Default `{x: 0, y: 1.5, z: 0}`.
 - Orientation uses `manifest.initialCameraPose.quaternion` (if set) or identity.
-- Preserve override tracking when cloning options via `new xb.Options({simulator: existing})` or `new xb.SimulatorOptions(existing)`—never spread `{...options.simulator}`.
+- Preserve override tracking when cloning options via `new xb.Options({simulator: existing})` or `new xb.SimulatorOptions(existing)`—never spread `{...options.simulator}`. Because `deepMerge` merges arrays by index, reassign `options.simulator.environments = existing.environments.map((env) => ({...env}))` afterward when `existing.environments` is shorter than `DEFAULT_ENVIRONMENTS` so trailing default entries are not retained.
 
 ## Plane tracking and day/night lighting
 

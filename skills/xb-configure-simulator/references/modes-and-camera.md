@@ -41,7 +41,7 @@ Configure startup mode and cycling before `xb.init(options)`:
 
 ## Lit UI panels, automation, and URL flags
 
-- Lit panels register automatically when `lit` is available (no simulator add-on import needed): `simulatorSettingsPanel`, `instructions` (`enabled`, `showAutomatically`, `overlayEnabled`, `fadeInDelayMs`, `customInstructions`), `handPosePanel`, `touchJoystick`, and `twoFingerWalk`.
+- Lit panels register automatically when `lit` is available (no simulator add-on import needed): `simulatorSettingsPanel`, `instructions` (`enabled`, `showAutomatically`, `overlayEnabled`, `fadeInDelayMs`, `customInstructions`), `handPosePanel`, and `touchJoystick`. `twoFingerWalk` is a touch-gesture flag (`{enabled: true}`, toggled from `SimulatorSettingsPanel` and read by `SimulatorUserMode`), not a Lit panel.
 - **Simulator events**: the root package exports 10 DOM events, none of which attach to `document` or `window`:
   - **Settings panel element**: `SetSimulatorEnvironmentEvent`, `SetSimulatorModeEvent`, `ShowSimulatorInstructionsEvent`, `SetSimulatorHandPhysicsEvent`, `SetSimulatorPlaneTrackingModeEvent`, `SetSimulatorDayNightEvent`, `SetSimulatorTimeOfDayEvent`, `SetSimulatorTouchJoystickEvent`, and `SetSimulatorTwoFingerWalkEvent`.
   - **Hand-pose panel element** (`SimulatorHands.setHandPosePanelElement()`): `SimulatorHandPoseChangeRequestEvent`.

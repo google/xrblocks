@@ -245,8 +245,12 @@ override > `manifest.initialCameraPose.position` > default `{x: 0, y: 1.5, z: 0}
 `manifest.initialCameraPose.quaternion` (when set) still supplies the initial orientation.
 Override state is tracked internally; copy options with `new xb.Options({simulator: existing})`
 or `new xb.SimulatorOptions(existing)` rather than `{...options.simulator}`, which drops
-override tracking. Switching environments at runtime preserves the current camera pose by
-default; pass `{resetCameraPose: true}` to `setEnvironment()` to re-apply the initial pose:
+override tracking. Note that `deepMerge` merges arrays by index, so if `existing.environments`
+is shorter than `DEFAULT_ENVIRONMENTS` (such as a single procedural room), reassign
+`options.simulator.environments = existing.environments.map((env) => ({...env}))` afterward
+to avoid retaining trailing default entries. Switching environments at runtime preserves the
+current camera pose by default; pass `{resetCameraPose: true}` to `setEnvironment()` to
+re-apply the initial pose:
 
 ```js
 await xb.core.simulator.setEnvironment('Ad Hoc Room', './ad-hoc-room.json', {
@@ -372,7 +376,8 @@ xb.core.simulator.objects.clear();
 - Synthetic depth and occlusion when `options.enableDepth()` (or depth-based plane tracking)
   is enabled.
 - `xb.world.meshes` (`DetectedMesh` and fixed `blendedWorld` colliders) when
-  `options.world.enableMeshDetection()` is enabled.
+  `options.world.enableMeshDetection()` is enabled (fixed `blendedWorld` colliders also
+  require `options.physics.RAPIER`).
 - `SimulatorPhysics` bodies/colliders when both `options.physics.RAPIER` and
   `options.simulator.physics.enabled = true` are set (otherwise `physics: 'fixed' | 'dynamic'`
   throws).
