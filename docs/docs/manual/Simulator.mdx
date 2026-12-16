@@ -56,13 +56,32 @@ available. No simulator add-on import is required. CDN applications need these m
 }
 ```
 
-Disable panels before initialization when an application needs a clean canvas:
+Disable panels before initialization when an application needs a clean canvas, or
+customize onboarding instructions and touch navigation:
 
 ```js
 options.simulator.simulatorSettingsPanel.enabled = false;
 options.simulator.instructions.enabled = false;
+options.simulator.instructions.showAutomatically = true;
+options.simulator.instructions.overlayEnabled = false;
+options.simulator.instructions.customInstructions = [
+  {header: 'Inspect', description: 'Use WASD to move around the table.'},
+];
 options.simulator.handPosePanel.enabled = false;
+options.simulator.touchJoystick.enabled = false;
+options.simulator.twoFingerWalk.enabled = false;
 ```
+
+### Stereo, render targets, and device camera
+
+- `options.simulator.stereo.enabled = true`: simulates left/right eye views
+  using `showOnlyInLeftEye` and `showOnlyInRightEye` (`1` and `2` switch the
+  active eye).
+- `options.simulator.renderToRenderTexture = false`: renders directly to the
+  canvas after the simulator scene instead of compositing through an offscreen
+  render target.
+- `options.simulator.deviceCamera.enabled = false`: disables the simulator's
+  synthetic camera feed so `deviceCamera` uses the host webcam instead.
 
 ### Glasses display presets
 
@@ -94,11 +113,31 @@ XR Blocks supplies five simulator modes:
 
 ```js
 options.simulator.defaultMode = xb.SimulatorMode.CONTROLLER;
+options.simulator.defaultHand = xb.Handedness.RIGHT;
 options.simulator.modeToggle.enabled = true;
 ```
 
 When mode toggling is enabled, the configured toggle key cycles through
 `options.simulator.modeToggle.toggleOrder`.
+
+### Simulator events and runtime controls
+
+The root package exports 10 DOM events for simulator UI integrations:
+
+- **Settings panel element**: `SetSimulatorEnvironmentEvent`, `SetSimulatorModeEvent`,
+  `ShowSimulatorInstructionsEvent`, `SetSimulatorHandPhysicsEvent`,
+  `SetSimulatorPlaneTrackingModeEvent`, `SetSimulatorDayNightEvent`,
+  `SetSimulatorTimeOfDayEvent`, `SetSimulatorTouchJoystickEvent`, and
+  `SetSimulatorTwoFingerWalkEvent`.
+- **Hand-pose panel element** (registered by `SimulatorHands.setHandPosePanelElement()`):
+  `SimulatorHandPoseChangeRequestEvent`.
+
+None of these listeners attach to `document` or `window`. When
+`simulatorSettingsPanel.enabled` or `handPosePanel.enabled` may be `false` (such as under
+`enableAutomationMode()`), call `xb.core.simulator` methods (`setEnvironment()`,
+`setPlaneTrackingMode()`, `setDayNightEnabled()`, `setTimeOfDay()`,
+`controls.setSimulatorMode()`, `hands.setLeftHandLerpPose()`,
+`hands.setRightHandLerpPose()`) directly instead of dispatching DOM events.
 
 Keyboard navigation and simulator shortcuts are suspended while an input, textarea, select, or editable region has focus, including text controls inside open shadow roots. Focusing a text control clears held movement keys; leaving it does not resume movement until another navigation key is pressed. Text editing and its normal key events are not blocked, and IME composition does not trigger simulator shortcuts.
 
@@ -136,6 +175,8 @@ options.simulator.activeEnvironmentIndex = 0;
   "scenePlanesPath": "./room-planes.json",
   "navMeshPath": "./room-navmesh.glb",
   "position": [0, 0, 0],
+  "quaternion": [0, 0, 0, 1],
+  "scale": [1, 1, 1],
   "initialCameraPose": {
     "position": [0, 1.2, 0],
     "quaternion": [0, 0, 0, 1]
@@ -160,22 +201,61 @@ options.simulator.activeEnvironmentIndex = 0;
 ```
 
 Use `scenePath` or `videoPath`, not both. Paths can be manifest-relative, root-relative,
-or absolute URLs. Object physics can be `false`, `fixed`, or `dynamic`.
+or absolute URLs. `quaternion` (`[x, y, z, w]`) and `scale` (`[x, y, z]`) transform the
+environment root alongside `position`. Object physics can be `false`, `fixed`, or `dynamic`.
+
+To build an empty or procedural room without loading a default GLB, omit both
+`scenePath` and `videoPath` (for example `{"objects": []}`), or pass an inline
+`data:application/json,...` manifest URL with any asset URLs resolved to absolute URLs:
+
+```js
+const manifest = {
+  objects: [],
+  initialCameraPose: {position: [0, 1.5, 0]},
+};
+options.simulator.environments = [
+  {
+    name: 'Procedural Room',
+    manifestPath: `data:application/json,${encodeURIComponent(JSON.stringify(manifest))}`,
+  },
+];
+```
+
+Omitting `scenePath` creates no built-in room or floor collider (`createRoomPhysics` is a
+no-op without a GLB), so add a procedural floor through `simulator.objects` with
+`physics: 'fixed'` (with `options.physics.RAPIER` and `options.simulator.physics.enabled = true`)
+or dynamic props and `handPhysics` will fall through it.
+
+Calling `options.enableVR()` sets `xrSessionMode = 'immersive-vr'` and replaces default
+`simulator.environments` with an empty virtual environment (resetting
+`activeEnvironmentIndex = 0`) unless custom environments were already configured; call
+`enableVR()` before custom environment overrides if you combine them.
 
 Built-in simulator environments align their floor to `y = 0` so world coordinates match
 WebXR's default `local-floor` reference space, and each built-in manifest supplies an
-`initialCameraPose` at `[0, 1.2, 0]` (`position` and optional `quaternion`). Set
-`options.simulator.initialCameraPosition` before startup only when an application needs
-to override the initial environment's camera position; it overrides only position, while
-`manifest.initialCameraPose.quaternion` (when set) still supplies the initial orientation.
-Switching environments at runtime preserves the current camera pose by default; pass
-`{resetCameraPose: true}` to `setEnvironment()` to re-apply the initial camera pose using
-the same precedence as startup.
+`initialCameraPose` at `[0, 1.2, 0]` (`position` and optional `quaternion`). The
+simulator does not auto-align custom GLB bounding boxes to the floor: set
+`manifest.position = [0, -y_floor * scaleY, 0]` for custom GLBs, and place the top of
+any procedural room floor at `y = 0`.
 
-Load another environment at runtime with:
+On startup (and when switching environments with `{resetCameraPose: true}`), initial
+camera position follows this precedence: explicit `options.simulator.initialCameraPosition`
+override > `manifest.initialCameraPose.position` > default `{x: 0, y: 1.5, z: 0}`.
+`options.simulator.initialCameraPosition` overrides only position, while
+`manifest.initialCameraPose.quaternion` (when set) still supplies the initial orientation.
+Override state is tracked internally; copy options with `new xb.Options({simulator: existing})`
+or `new xb.SimulatorOptions(existing)` rather than `{...options.simulator}`, which drops
+override tracking. Note that `deepMerge` merges arrays by index, so if `existing.environments`
+is shorter than `DEFAULT_ENVIRONMENTS` (such as a single procedural room), reassign
+`options.simulator.environments = existing.environments.map((env) => ({...env}))` afterward
+to avoid retaining trailing default entries. Switching environments at runtime preserves the
+current camera pose by default; pass `{resetCameraPose: true}` to `setEnvironment()` to
+re-apply the initial pose:
 
 ```js
-await xb.core.simulator.setEnvironment('Ad Hoc Room', './ad-hoc-room.json');
+await xb.core.simulator.setEnvironment('Ad Hoc Room', './ad-hoc-room.json', {
+  resetCameraPose: true,
+});
 ```
 
 Read the optional named world-space locations from the active environment:
@@ -191,16 +271,90 @@ console.log(wall.description, wall.position);
 ```js
 options.simulator.navMesh.enabled = true;
 options.simulator.navMesh.showDebugVisualizations = true;
+options.simulator.navMesh.eyeHeight = 1.5;
 ```
 
-The navmesh constrains and grounds the simulated user. It does not constrain hands or
-controllers. CDN applications that enable it need the `three-pathfinding` mapping shown in
-`rolldown.config.js` and `templates/14_simulator_setup/index.html`.
-
-## Runtime physical objects
+The navmesh constrains and grounds the simulated user (`navMesh.eyeHeight` tracks the
+initial camera height until explicitly set). It does not constrain hands or
+controllers. Navmeshes load from `manifest.navMeshPath` (there is no public procedural
+navmesh API). At runtime, move the simulated user with navmesh clamping or query a
+random reachable path:
 
 ```js
-const [chair] = await xb.core.simulator.objects.addObjects([
+xb.core.simulator.moveUser(new THREE.Vector3(1, 1.5, -1));
+const route = xb.core.simulator.findRandomUserPath();
+```
+
+CDN applications that enable navmeshes need the `three-pathfinding` mapping shown in
+`rolldown.config.js` and `templates/14_simulator_setup/index.html`.
+
+## Plane tracking
+
+```js
+options.enablePlaneDetection();
+options.simulator.planeTracking.mode = 'auto'; // 'auto' | 'hardcoded' | 'realistic'
+options.simulator.planeTracking.updateIntervalMs = 200;
+options.simulator.planeTracking.maxDepthMeters = 6.0;
+options.simulator.planeTracking.maxTrackedPlanes = 48;
+```
+
+- `'auto'`: uses `manifest.scenePlanesPath` when present, otherwise runs depth-based
+  WebWorker plane tracking.
+- `'hardcoded'`: uses only `manifest.scenePlanesPath`.
+- `'realistic'`: always runs depth-based WebWorker plane tracking over the simulator
+  room and `simulator.objects`.
+
+Override the mode in URLs with `?simulatorPlaneTracking=realistic`, or switch at runtime
+with `await xb.core.simulator.setPlaneTrackingMode('realistic')`.
+
+## Day/night lighting
+
+Environments with paired day and night GLB bakes can declare `lighting` in their
+manifest alongside `scenePath`:
+
+```json
+{
+  "scenePath": "./room-day.glb",
+  "lighting": {
+    "kind": "dayNight",
+    "nightScenePath": "./room-night.glb",
+    "pairing": "bake-crossfade-v1"
+  }
+}
+```
+
+Control the cycle at runtime (no-op when the active manifest omits `lighting`):
+
+```js
+await xb.core.simulator.preloadDayNight();
+await xb.core.simulator.setDayNightEnabled(true);
+await xb.core.simulator.setTimeOfDay(0.75); // 0 = day, 1 = night
+```
+
+## Virtual scene vs simulated physical objects
+
+XR Blocks keeps two Three.js scenes in the simulator:
+
+- `xb.core.scene` (`xb.add(...)`): your application's virtual objects.
+- `xb.core.simulator.simulatorScene`: the simulated physical room.
+
+Register simulated physical props or procedural room meshes through
+`xb.core.simulator.objects` (after startup, such as in `onSimulatorStarted()`), passing
+either `assetPath` or a runtime `object: THREE.Object3D`:
+
+```js
+const crateMesh = new THREE.Mesh(
+  new THREE.BoxGeometry(0.4, 0.4, 0.4),
+  new THREE.MeshStandardMaterial()
+);
+const [crate, chair] = await xb.core.simulator.objects.addObjects([
+  {
+    id: 'crate',
+    object: crateMesh,
+    position: [0, 0.2, -1.5],
+    physics: 'fixed',
+    data: {kind: 'prop'},
+  },
   {
     assetPath: './chair.glb',
     physics: 'fixed',
@@ -209,10 +363,31 @@ const [chair] = await xb.core.simulator.objects.addObjects([
   },
 ]);
 
+await xb.core.simulator.objects.updateObjects([
+  {id: crate.id, visible: true, data: {kind: 'prop', inspected: true}},
+]);
 xb.core.simulator.objects.get([chair.id]);
 xb.core.simulator.objects.removeObjects([chair.id]);
 xb.core.simulator.objects.clear();
 ```
+
+`simulator.objects` registers added objects with these subsystems when enabled:
+
+- Synthetic depth and occlusion when `options.enableDepth()` (or depth-based plane tracking)
+  is enabled.
+- `xb.world.meshes` (`DetectedMesh` and fixed `blendedWorld` colliders) when
+  `options.world.enableMeshDetection()` is enabled (fixed `blendedWorld` colliders also
+  require `options.physics.RAPIER`).
+- `SimulatorPhysics` bodies/colliders when both `options.physics.RAPIER` and
+  `options.simulator.physics.enabled = true` are set (otherwise `physics: 'fixed' | 'dynamic'`
+  throws).
+- Synthetic object detection when **both** `options.enableObjectDetection()`
+  (`options.world.objects.enabled = true`) and `options.world.objects.simulatorOverride = true`
+  are set.
+
+Calling `xb.core.simulator.simulatorScene.add(...)` directly only renders visuals and
+synthetic depth—it skips `SimulatorPhysics`, `world.meshes`, and `simulatorOverride`
+object detection.
 
 Use simulator ground truth through the normal world detector API:
 
@@ -228,11 +403,11 @@ backend.
 
 ## Rendering into your own render targets
 
-The simulator composites the scene through its own render targets, so it turns
-`renderer.autoClearColor` off while it runs. An application that renders a second scene
-into its own target, such as a mirror, self view or minimap, then keeps the previous
-frame's colour in that target, and anything moving leaves trails. Turn colour clearing back
-on just around that render:
+The simulator turns `renderer.autoClearColor` off while it runs regardless of
+`renderToRenderTexture` (both direct and offscreen render-target compositors). An application
+that renders a second scene into its own target, such as a mirror, self view or minimap,
+then keeps the previous frame's colour in that target, and anything moving leaves trails.
+Turn colour clearing back on just around that render:
 
 ```js
 const renderer = xb.core.renderer;
@@ -267,7 +442,16 @@ disabling the application's Rapier world.
 See `templates/14_simulator_setup`, `demos/sim_hand_poses`, and the API reference for
 [`SimulatorOptions`](/api/classes/SimulatorOptions).
 
-## Authoring hand rotations
+## Hand poses and authoring hand rotations
+
+Trigger built-in poses at runtime with `xb.SimulatorHandPose` (`NEUTRAL`, `RELAXED`,
+`PINCHING`, `FIST`, `THUMBS_UP`, `POINTING`, `ROCK`, `THUMBS_DOWN`, `VICTORY`) and the
+preset joint map `xb.SIMULATOR_HAND_POSE_ROTATIONS`:
+
+```js
+xb.core.simulator.hands.setLeftHandLerpPose(xb.SimulatorHandPose.POINTING);
+xb.core.simulator.hands.setRightHandLerpPose(xb.SimulatorHandPose.PINCHING);
+```
 
 `setLeftHandRotations()` and `setRightHandRotations()` accept joint-name maps of
 `[x, y, z]` Euler angles in **radians**, composed in XYZ order. The demo sliders
