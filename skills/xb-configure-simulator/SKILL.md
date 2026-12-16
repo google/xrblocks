@@ -35,12 +35,18 @@ Pick the narrowest environment branch before `xb.init(options)`:
   manifest JSON or inline `data:application/json,...` URL with resolved asset
   URLs.
 - **Empty or procedural room**: omit both `scenePath` and `videoPath` (for
-  example `{"objects": []}`) to skip default CDN GLB downloads.
+  example `{"objects": []}`) to skip default CDN GLB downloads; because no
+  room collider is created without a GLB, add a procedural floor with
+  `physics: 'fixed'` via `simulator.objects` when using dynamic props or
+  `handPhysics`. Call `options.enableVR()` before custom environment overrides
+  since it replaces default `simulator.environments` with an empty virtual room.
 
 Keep application content in `xb.core.scene` (`xb.add()`). Add simulated physical
 props and procedural room meshes through `xb.core.simulator.objects` rather than
-`simulatorScene.add()`, so depth, `world.meshes`, `SimulatorPhysics`, and
-`simulatorOverride` object detection all stay wired. Align custom GLB floors via
+`simulatorScene.add()`, so enabled depth, `world.meshes` (with
+`options.world.enableMeshDetection()`), `SimulatorPhysics`, and synthetic
+object detection (with `options.enableObjectDetection()` and
+`simulatorOverride`) stay wired. Align custom GLB floors via
 `manifest.position = [0, -y_floor * scaleY, 0]` and procedural floor tops at
 `y = 0`, respecting `initialCameraPosition > manifest.initialCameraPose > 1.5`.
 

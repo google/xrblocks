@@ -5,13 +5,14 @@ and [`../../../src/xrblocks.ts`](../../../src/xrblocks.ts) before changing envir
 
 ## Environment branches
 
-| Need                              | Configuration                                                                                | Notes                                                                                                                         |
-| --------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| Prebuilt room                     | Keep `options.simulator.environments` and set `activeEnvironmentIndex`                       | Built-in manifests align floors to `y = 0` and set `initialCameraPose` to `[0,1.2,0]`                                         |
-| Custom GLB room                   | Point `options.simulator.environments` to a manifest JSON or `data:application/json,...` URL | Supports `scenePath`, `position`, `quaternion`, `scale`, `scenePlanesPath`, `navMeshPath`, `locations`, `objects`, `lighting` |
-| Empty or procedural room (no GLB) | Omit both `scenePath` and `videoPath` (e.g. `{"objects": []}` or inline `data:` manifest)    | Skips default CDN GLB downloads; add procedural room meshes via `simulator.objects`                                           |
-| Video background                  | Set `manifest.videoPath` instead of `scenePath`                                              | `scenePath` and `videoPath` are mutually exclusive; unknown manifest keys throw                                               |
-| Runtime environment switch        | `await xb.core.simulator.setEnvironment(name, path, {resetCameraPose: true})`                | Default `resetCameraPose` is `false` (preserves current camera pose)                                                          |
+| Need                              | Configuration                                                                                | Notes                                                                                                                                                                           |
+| --------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Prebuilt room                     | Keep `options.simulator.environments` and set `activeEnvironmentIndex`                       | Built-in manifests align floors to `y = 0` and set `initialCameraPose` to `[0,1.2,0]`                                                                                           |
+| Custom GLB room                   | Point `options.simulator.environments` to a manifest JSON or `data:application/json,...` URL | Supports `scenePath`, `position`, `quaternion`, `scale`, `scenePlanesPath`, `navMeshPath`, `locations`, `objects`, `lighting`                                                   |
+| Empty or procedural room (no GLB) | Omit both `scenePath` and `videoPath` (e.g. `{"objects": []}` or inline `data:` manifest)    | Skips default CDN GLB downloads and built-in room/floor physics; add a procedural floor via `simulator.objects` with `physics: 'fixed'` for dynamic props or `handPhysics`      |
+| VR mode (`enableVR()`)            | Call `options.enableVR()` before custom `environments` overrides                             | Sets `xrSessionMode = 'immersive-vr'` and replaces default `simulator.environments` (resetting `activeEnvironmentIndex = 0`) unless custom environments were already configured |
+| Video background                  | Set `manifest.videoPath` instead of `scenePath`                                              | `scenePath` and `videoPath` are mutually exclusive; unknown manifest keys throw                                                                                                 |
+| Runtime environment switch        | `await xb.core.simulator.setEnvironment(name, path, {resetCameraPose: true})`                | Default `resetCameraPose` is `false` (preserves current camera pose)                                                                                                            |
 
 When embedding an inline `data:application/json,...` manifest URL, resolve relative asset URLs with `new URL('./asset.glb', document.baseURI).href`.
 
@@ -26,15 +27,16 @@ Register simulated physical props or procedural room meshes through `xb.core.sim
 
 - Accepts `assetPath` or runtime `object: THREE.Object3D` in `addObjects()`, plus `position`, `quaternion`, `scale`, `visible`, `detectObject`, `label`, `data`, and `physics` (`false | 'fixed' | 'dynamic'`).
 - Mutate existing objects with `updateObjects()` (including `visible` and `data`), inspect with `get()`, and remove with `removeObjects()` / `clear()`.
-- **What `simulator.objects` wires automatically**:
-  1. Synthetic depth and occlusion (`SimulatorDepth`).
-  2. `xb.world.meshes` (`DetectedMesh`, which also adds fixed Rapier colliders in `blendedWorld`).
+- **Subsystem wiring and prerequisites for `simulator.objects`**:
+  1. Synthetic depth and occlusion (`SimulatorDepth`, when `options.enableDepth()` or depth-based plane tracking is enabled).
+  2. `xb.world.meshes` (`DetectedMesh`, which also adds fixed Rapier colliders in `blendedWorld`) when `options.world.enableMeshDetection()` is enabled.
   3. `SimulatorPhysics` bodies/colliders (requires **both** `options.physics.RAPIER` and `options.simulator.physics.enabled = true`, else `physics: 'fixed' | 'dynamic'` throws).
-  4. Synthetic object detection when `options.world.objects.simulatorOverride = true`.
+  4. Synthetic object detection when **both** `options.enableObjectDetection()` (`options.world.objects.enabled = true`) and `options.world.objects.simulatorOverride = true` are set.
 
 **Gotchas**:
 
 - Calling `simulatorScene.add(...)` directly only renders visuals and synthetic depth—it skips `SimulatorPhysics`, `world.meshes`, and `simulatorOverride` object detection.
+- Without a `scenePath` GLB, `createRoomPhysics` is a no-op, so a procedural room has no floor collider unless you add a floor mesh via `simulator.objects` with `physics: 'fixed'`.
 - `simulator.objects.addObjects()` throws before the initial environment commits; run it in `onSimulatorStarted()` or after `await xb.core.startSimulator()`.
 - If `SimulatorPhysics` is enabled and a manifest supplies a `scenePath` GLB containing zero meshes, `Simulator.init()` throws.
 

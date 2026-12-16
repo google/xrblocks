@@ -36,12 +36,15 @@ Configure startup mode and cycling before `xb.init(options)`:
 
 - **`displayDiagonalFov`**: numeric diagonal FOV in degrees (for example `51` or `70`), paired with `blendingMode: 'screen'` to approximate bright-on-dark optical see-through compositing.
 - **`stereo.enabled`**: simulates left/right eye cameras (`1` and `2` keys toggle eye) for `showOnlyInLeftEye` / `showOnlyInRightEye`.
-- **`renderToRenderTexture`**: defaults to `true`; when `true`, the simulator disables `renderer.autoClearColor`. Save, enable, and restore `renderer.autoClearColor` around any custom app `renderer.render(...)` to an offscreen `WebGLRenderTarget`.
+- **`renderToRenderTexture`**: defaults to `true` (composits through an offscreen render target; `false` renders directly after the simulator pass). Regardless of `renderToRenderTexture`, the simulator disables `renderer.autoClearColor` while active—save, enable, and restore `renderer.autoClearColor` around any custom app `renderer.render(...)` to an offscreen `WebGLRenderTarget`.
 - **`deviceCamera.enabled`**: defaults to `true` (synthetic 512x512 simulator camera feed). Set `false` to pass through the host webcam.
 
 ## Lit UI panels, automation, and URL flags
 
 - Lit panels register automatically when `lit` is available (no simulator add-on import needed): `simulatorSettingsPanel`, `instructions` (`enabled`, `showAutomatically`, `overlayEnabled`, `fadeInDelayMs`, `customInstructions`), `handPosePanel`, `touchJoystick`, and `twoFingerWalk`.
-- **Simulator events**: `SetSimulatorEnvironmentEvent`, `SimulatorHandPoseChangeRequestEvent`, `SetSimulatorModeEvent`, `ShowSimulatorInstructionsEvent`, `SetSimulatorHandPhysicsEvent`, and `SetSimulatorPlaneTrackingModeEvent` attach listeners to the settings panel element, not `document` or `window`. Prefer `xb.core.simulator.*` methods whenever `simulatorSettingsPanel.enabled` may be `false`.
+- **Simulator events**: the root package exports 10 DOM events, none of which attach to `document` or `window`:
+  - **Settings panel element**: `SetSimulatorEnvironmentEvent`, `SetSimulatorModeEvent`, `ShowSimulatorInstructionsEvent`, `SetSimulatorHandPhysicsEvent`, `SetSimulatorPlaneTrackingModeEvent`, `SetSimulatorDayNightEvent`, `SetSimulatorTimeOfDayEvent`, `SetSimulatorTouchJoystickEvent`, and `SetSimulatorTwoFingerWalkEvent`.
+  - **Hand-pose panel element** (`SimulatorHands.setHandPosePanelElement()`): `SimulatorHandPoseChangeRequestEvent`.
+  - Prefer `xb.core.simulator.*` methods whenever `simulatorSettingsPanel.enabled` or `handPosePanel.enabled` may be `false`.
 - **Automation preset**: `options.enableAutomationMode()` defaults to `{hideSimulatorUi: true, defaultMode: SimulatorMode.POSE, defaultHand: Handedness.RIGHT, enableHands: true, enableCamera: true}` and sets `formFactor = 'desktop'`.
 - **URL flags**: `?formFactor=desktop` (autostart simulator with UI), `?xrAutomation=1` (automation preset, starts in `POSE` mode), `?debug=1` (exposes `window.xb` and `window.xbReady`), `?simulatorPlaneTracking=auto|hardcoded|realistic`.

@@ -122,16 +122,22 @@ When mode toggling is enabled, the configured toggle key cycles through
 
 ### Simulator events and runtime controls
 
-The root package exports six DOM events for simulator UI integrations:
-`SetSimulatorEnvironmentEvent`, `SimulatorHandPoseChangeRequestEvent`,
-`SetSimulatorModeEvent`, `ShowSimulatorInstructionsEvent`,
-`SetSimulatorHandPhysicsEvent`, and `SetSimulatorPlaneTrackingModeEvent`.
-Listeners for these events attach to the simulator settings panel element, not
-`document` or `window`. When `simulatorSettingsPanel.enabled` may be `false`
-(such as under `enableAutomationMode()`), call `xb.core.simulator` methods
-(`setEnvironment()`, `setPlaneTrackingMode()`, `controls.setSimulatorMode()`,
-`hands.setLeftHandLerpPose()`, `hands.setRightHandLerpPose()`) directly instead
-of dispatching DOM events.
+The root package exports 10 DOM events for simulator UI integrations:
+
+- **Settings panel element**: `SetSimulatorEnvironmentEvent`, `SetSimulatorModeEvent`,
+  `ShowSimulatorInstructionsEvent`, `SetSimulatorHandPhysicsEvent`,
+  `SetSimulatorPlaneTrackingModeEvent`, `SetSimulatorDayNightEvent`,
+  `SetSimulatorTimeOfDayEvent`, `SetSimulatorTouchJoystickEvent`, and
+  `SetSimulatorTwoFingerWalkEvent`.
+- **Hand-pose panel element** (registered by `SimulatorHands.setHandPosePanelElement()`):
+  `SimulatorHandPoseChangeRequestEvent`.
+
+None of these listeners attach to `document` or `window`. When
+`simulatorSettingsPanel.enabled` or `handPosePanel.enabled` may be `false` (such as under
+`enableAutomationMode()`), call `xb.core.simulator` methods (`setEnvironment()`,
+`setPlaneTrackingMode()`, `setDayNightEnabled()`, `setTimeOfDay()`,
+`controls.setSimulatorMode()`, `hands.setLeftHandLerpPose()`,
+`hands.setRightHandLerpPose()`) directly instead of dispatching DOM events.
 
 Keyboard navigation and simulator shortcuts are suspended while an input, textarea, select, or editable region has focus, including text controls inside open shadow roots. Focusing a text control clears held movement keys; leaving it does not resume movement until another navigation key is pressed. Text editing and its normal key events are not blocked, and IME composition does not trigger simulator shortcuts.
 
@@ -214,6 +220,16 @@ options.simulator.environments = [
   },
 ];
 ```
+
+Omitting `scenePath` creates no built-in room or floor collider (`createRoomPhysics` is a
+no-op without a GLB), so add a procedural floor through `simulator.objects` with
+`physics: 'fixed'` (with `options.physics.RAPIER` and `options.simulator.physics.enabled = true`)
+or dynamic props and `handPhysics` will fall through it.
+
+Calling `options.enableVR()` sets `xrSessionMode = 'immersive-vr'` and replaces default
+`simulator.environments` with an empty virtual environment (resetting
+`activeEnvironmentIndex = 0`) unless custom environments were already configured; call
+`enableVR()` before custom environment overrides if you combine them.
 
 Built-in simulator environments align their floor to `y = 0` so world coordinates match
 WebXR's default `local-floor` reference space, and each built-in manifest supplies an
@@ -351,13 +367,22 @@ xb.core.simulator.objects.removeObjects([chair.id]);
 xb.core.simulator.objects.clear();
 ```
 
-`simulator.objects` automatically wires added objects into synthetic depth and occlusion,
-`xb.world.meshes` (`DetectedMesh` and fixed `blendedWorld` colliders), `SimulatorPhysics`
-(requires both `options.physics.RAPIER` and `options.simulator.physics.enabled = true`,
-or setting `physics: 'fixed' | 'dynamic'` throws), and synthetic object detection when
-`options.world.objects.simulatorOverride` is enabled. Calling
-`xb.core.simulator.simulatorScene.add(...)` directly only renders visuals and synthetic
-depth—it skips `SimulatorPhysics`, `world.meshes`, and `simulatorOverride` object detection.
+`simulator.objects` registers added objects with these subsystems when enabled:
+
+- Synthetic depth and occlusion when `options.enableDepth()` (or depth-based plane tracking)
+  is enabled.
+- `xb.world.meshes` (`DetectedMesh` and fixed `blendedWorld` colliders) when
+  `options.world.enableMeshDetection()` is enabled.
+- `SimulatorPhysics` bodies/colliders when both `options.physics.RAPIER` and
+  `options.simulator.physics.enabled = true` are set (otherwise `physics: 'fixed' | 'dynamic'`
+  throws).
+- Synthetic object detection when **both** `options.enableObjectDetection()`
+  (`options.world.objects.enabled = true`) and `options.world.objects.simulatorOverride = true`
+  are set.
+
+Calling `xb.core.simulator.simulatorScene.add(...)` directly only renders visuals and
+synthetic depth—it skips `SimulatorPhysics`, `world.meshes`, and `simulatorOverride`
+object detection.
 
 Use simulator ground truth through the normal world detector API:
 
@@ -373,11 +398,11 @@ backend.
 
 ## Rendering into your own render targets
 
-The simulator composites the scene through its own render targets, so it turns
-`renderer.autoClearColor` off while it runs. An application that renders a second scene
-into its own target, such as a mirror, self view or minimap, then keeps the previous
-frame's colour in that target, and anything moving leaves trails. Turn colour clearing back
-on just around that render:
+The simulator turns `renderer.autoClearColor` off while it runs regardless of
+`renderToRenderTexture` (both direct and offscreen render-target compositors). An application
+that renders a second scene into its own target, such as a mirror, self view or minimap,
+then keeps the previous frame's colour in that target, and anything moving leaves trails.
+Turn colour clearing back on just around that render:
 
 ```js
 const renderer = xb.core.renderer;
