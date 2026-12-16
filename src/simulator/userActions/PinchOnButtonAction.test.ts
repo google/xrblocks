@@ -292,4 +292,70 @@ describe('PinchOnButtonAction and SimulatorUser actions', () => {
     ).rejects.toThrow('Dependency not found for key: MissingDependency');
     expect(played).toBe(false);
   });
+
+  it('releases the originally pinched hand when active handedness toggles mid-frame', async () => {
+    const ctx = createPinchTestContext();
+    cleanups.push(() => ctx.dispose());
+
+    const events: Array<{type: string; handedness?: string}> = [];
+    ctx.input.bindSelectStart((event) =>
+      events.push({type: 'selectstart', handedness: event.data?.handedness})
+    );
+    ctx.input.bindSelectEnd((event) =>
+      events.push({type: 'selectend', handedness: event.data?.handedness})
+    );
+
+    const target = new THREE.Object3D();
+    target.position.set(-0.3, 1.4, -2);
+    target.updateMatrixWorld(true);
+
+    const journey = ctx.simulator.simulatorUser.loadJourney([
+      new PinchOnButtonAction(target),
+    ]);
+    await flushMicrotasks();
+
+    expect(events).toEqual([{type: 'selectstart', handedness: 'left'}]);
+    expect(ctx.simulator.hands.leftHandPose).toBe(SimulatorHandPose.PINCHING);
+
+    ctx.simulator.hands.toggleHandedness();
+    ctx.waitFrame.onFrame();
+    await journey;
+
+    expect(events).toEqual([
+      {type: 'selectstart', handedness: 'left'},
+      {type: 'selectend', handedness: 'left'},
+    ]);
+    expect(ctx.simulator.hands.leftHandPose).toBe(SimulatorHandPose.RELAXED);
+    expect(ctx.simulator.hands.rightHandPose).toBe(SimulatorHandPose.RELAXED);
+  });
+
+  it('skips play when stopJourney is called while action init is pending', async () => {
+    const ctx = createPinchTestContext();
+    cleanups.push(() => ctx.dispose());
+
+    let resolveInit!: () => void;
+    let played = false;
+    class PendingInitAction extends SimulatorUserAction {
+      override async init() {
+        await new Promise<void>((resolve) => {
+          resolveInit = resolve;
+        });
+      }
+
+      override async play() {
+        played = true;
+      }
+    }
+
+    const journey = ctx.simulator.simulatorUser.loadJourney([
+      new PendingInitAction(),
+    ]);
+    await flushMicrotasks();
+
+    ctx.simulator.simulatorUser.stopJourney();
+    resolveInit();
+    await journey;
+
+    expect(played).toBe(false);
+  });
 });

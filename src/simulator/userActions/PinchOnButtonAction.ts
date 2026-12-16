@@ -21,8 +21,8 @@ const deltaRotation = new THREE.Quaternion();
 
 /**
  * Rotates the active simulator controller toward `target`, pinches for one
- * frame (`selectstart`), and releases on the next frame or cancellation
- * (`selectend`).
+ * frame (`selectstart`), and releases on the next frame (even if the journey
+ * is cancelled) (`selectend`).
  */
 export class PinchOnButtonAction extends SimulatorUserAction {
   static dependencies = {
@@ -108,13 +108,15 @@ export class PinchOnButtonAction extends SimulatorUserAction {
     localControllerRotation.premultiply(deltaRotation);
   }
 
-  pinchController(pinching = true) {
-    const simulator = this.simulator;
-    const controllerState = simulator.controls.simulatorControllerState;
-    if (controllerState.currentControllerIndex == 0) {
-      simulator.hands.setLeftHandPinching(pinching);
+  pinchController(
+    pinching = true,
+    controllerIndex = this.simulator.controls.simulatorControllerState
+      .currentControllerIndex
+  ) {
+    if (controllerIndex == 0) {
+      this.simulator.hands.setLeftHandPinching(pinching);
     } else {
-      simulator.hands.setRightHandPinching(pinching);
+      this.simulator.hands.setRightHandPinching(pinching);
     }
   }
 
@@ -127,10 +129,13 @@ export class PinchOnButtonAction extends SimulatorUserAction {
     journeyId: number;
     waitFrame: WaitFrame;
   }) {
-    let pinchedOnButton = false;
+    let pinchedControllerIndex: number | undefined;
 
     try {
-      while (simulatorUser.isOnJourneyId(journeyId) && !pinchedOnButton) {
+      while (
+        simulatorUser.isOnJourneyId(journeyId) &&
+        pinchedControllerIndex === undefined
+      ) {
         const deltaTime = this.timer.getDelta();
         if (
           !this.controllerIsPointingAtButton(
@@ -144,14 +149,16 @@ export class PinchOnButtonAction extends SimulatorUserAction {
             deltaTime
           );
         } else {
-          this.pinchController(true);
-          pinchedOnButton = true;
+          pinchedControllerIndex =
+            this.simulator.controls.simulatorControllerState
+              .currentControllerIndex;
+          this.pinchController(true, pinchedControllerIndex);
         }
         await waitFrame.waitFrame();
       }
     } finally {
-      if (pinchedOnButton) {
-        this.pinchController(false);
+      if (pinchedControllerIndex !== undefined) {
+        this.pinchController(false, pinchedControllerIndex);
       }
     }
   }
