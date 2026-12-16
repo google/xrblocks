@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.26.0
-* @commitid 829a91b
-* @builddate 2026-12-15T21:25:59.683Z
+* @commitid d74c9a4
+* @builddate 2026-12-16T21:25:57.902Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -298,69 +298,6 @@ var Hands = class {
 		return !!this.hands[0]?.visible && !!this.hands[1]?.visible;
 	}
 };
-//#endregion
-//#region src/utils/Keycodes.ts
-/**
-* A frozen object containing standardized string values for `event.code`.
-* Used for desktop simulation.
-*/
-let Keycodes = /* @__PURE__ */ function(Keycodes) {
-	Keycodes["W_CODE"] = "KeyW";
-	Keycodes["A_CODE"] = "KeyA";
-	Keycodes["S_CODE"] = "KeyS";
-	Keycodes["D_CODE"] = "KeyD";
-	Keycodes["UP"] = "ArrowUp";
-	Keycodes["DOWN"] = "ArrowDown";
-	Keycodes["LEFT"] = "ArrowLeft";
-	Keycodes["RIGHT"] = "ArrowRight";
-	Keycodes["Q_CODE"] = "KeyQ";
-	Keycodes["E_CODE"] = "KeyE";
-	Keycodes["PAGE_UP"] = "PageUp";
-	Keycodes["PAGE_DOWN"] = "PageDown";
-	Keycodes["SPACE_CODE"] = "Space";
-	Keycodes["ENTER_CODE"] = "Enter";
-	Keycodes["T_CODE"] = "KeyT";
-	Keycodes["LEFT_SHIFT_CODE"] = "ShiftLeft";
-	Keycodes["RIGHT_SHIFT_CODE"] = "ShiftRight";
-	Keycodes["LEFT_CTRL_CODE"] = "ControlLeft";
-	Keycodes["RIGHT_CTRL_CODE"] = "ControlRight";
-	Keycodes["LEFT_ALT_CODE"] = "AltLeft";
-	Keycodes["RIGHT_ALT_CODE"] = "AltRight";
-	Keycodes["CAPS_LOCK_CODE"] = "CapsLock";
-	Keycodes["ESCAPE_CODE"] = "Escape";
-	Keycodes["TAB_CODE"] = "Tab";
-	Keycodes["B_CODE"] = "KeyB";
-	Keycodes["C_CODE"] = "KeyC";
-	Keycodes["F_CODE"] = "KeyF";
-	Keycodes["G_CODE"] = "KeyG";
-	Keycodes["H_CODE"] = "KeyH";
-	Keycodes["I_CODE"] = "KeyI";
-	Keycodes["J_CODE"] = "KeyJ";
-	Keycodes["K_CODE"] = "KeyK";
-	Keycodes["L_CODE"] = "KeyL";
-	Keycodes["M_CODE"] = "KeyM";
-	Keycodes["N_CODE"] = "KeyN";
-	Keycodes["O_CODE"] = "KeyO";
-	Keycodes["P_CODE"] = "KeyP";
-	Keycodes["R_CODE"] = "KeyR";
-	Keycodes["U_CODE"] = "KeyU";
-	Keycodes["V_CODE"] = "KeyV";
-	Keycodes["X_CODE"] = "KeyX";
-	Keycodes["Y_CODE"] = "KeyY";
-	Keycodes["Z_CODE"] = "KeyZ";
-	Keycodes["DIGIT_0"] = "Digit0";
-	Keycodes["DIGIT_1"] = "Digit1";
-	Keycodes["DIGIT_2"] = "Digit2";
-	Keycodes["DIGIT_3"] = "Digit3";
-	Keycodes["DIGIT_4"] = "Digit4";
-	Keycodes["DIGIT_5"] = "Digit5";
-	Keycodes["DIGIT_6"] = "Digit6";
-	Keycodes["DIGIT_7"] = "Digit7";
-	Keycodes["DIGIT_8"] = "Digit8";
-	Keycodes["DIGIT_9"] = "Digit9";
-	Keycodes["BACKQUOTE"] = "Backquote";
-	return Keycodes;
-}({});
 //#endregion
 //#region src/simulator/DefaultManifests.ts
 const SIMULATOR_SCENES_PATH = `${XR_BLOCKS_ASSETS_PATH}simulator/scenes/`;
@@ -684,10 +621,80 @@ const DEFAULT_MANIFESTS = [
 function toDataUrl(manifest) {
 	return `data:application/json,${encodeURIComponent(JSON.stringify(manifest))}`;
 }
+const EMPTY_SIMULATOR_ENVIRONMENT = {
+	name: "Virtual Environment",
+	manifestPath: toDataUrl({
+		name: "Virtual Environment",
+		objects: []
+	})
+};
 const DEFAULT_ENVIRONMENTS = DEFAULT_MANIFESTS.map((manifest) => ({
 	name: manifest.name,
 	manifestPath: toDataUrl(manifest)
 }));
+//#endregion
+//#region src/utils/Keycodes.ts
+/**
+* A frozen object containing standardized string values for `event.code`.
+* Used for desktop simulation.
+*/
+let Keycodes = /* @__PURE__ */ function(Keycodes) {
+	Keycodes["W_CODE"] = "KeyW";
+	Keycodes["A_CODE"] = "KeyA";
+	Keycodes["S_CODE"] = "KeyS";
+	Keycodes["D_CODE"] = "KeyD";
+	Keycodes["UP"] = "ArrowUp";
+	Keycodes["DOWN"] = "ArrowDown";
+	Keycodes["LEFT"] = "ArrowLeft";
+	Keycodes["RIGHT"] = "ArrowRight";
+	Keycodes["Q_CODE"] = "KeyQ";
+	Keycodes["E_CODE"] = "KeyE";
+	Keycodes["PAGE_UP"] = "PageUp";
+	Keycodes["PAGE_DOWN"] = "PageDown";
+	Keycodes["SPACE_CODE"] = "Space";
+	Keycodes["ENTER_CODE"] = "Enter";
+	Keycodes["T_CODE"] = "KeyT";
+	Keycodes["LEFT_SHIFT_CODE"] = "ShiftLeft";
+	Keycodes["RIGHT_SHIFT_CODE"] = "ShiftRight";
+	Keycodes["LEFT_CTRL_CODE"] = "ControlLeft";
+	Keycodes["RIGHT_CTRL_CODE"] = "ControlRight";
+	Keycodes["LEFT_ALT_CODE"] = "AltLeft";
+	Keycodes["RIGHT_ALT_CODE"] = "AltRight";
+	Keycodes["CAPS_LOCK_CODE"] = "CapsLock";
+	Keycodes["ESCAPE_CODE"] = "Escape";
+	Keycodes["TAB_CODE"] = "Tab";
+	Keycodes["B_CODE"] = "KeyB";
+	Keycodes["C_CODE"] = "KeyC";
+	Keycodes["F_CODE"] = "KeyF";
+	Keycodes["G_CODE"] = "KeyG";
+	Keycodes["H_CODE"] = "KeyH";
+	Keycodes["I_CODE"] = "KeyI";
+	Keycodes["J_CODE"] = "KeyJ";
+	Keycodes["K_CODE"] = "KeyK";
+	Keycodes["L_CODE"] = "KeyL";
+	Keycodes["M_CODE"] = "KeyM";
+	Keycodes["N_CODE"] = "KeyN";
+	Keycodes["O_CODE"] = "KeyO";
+	Keycodes["P_CODE"] = "KeyP";
+	Keycodes["R_CODE"] = "KeyR";
+	Keycodes["U_CODE"] = "KeyU";
+	Keycodes["V_CODE"] = "KeyV";
+	Keycodes["X_CODE"] = "KeyX";
+	Keycodes["Y_CODE"] = "KeyY";
+	Keycodes["Z_CODE"] = "KeyZ";
+	Keycodes["DIGIT_0"] = "Digit0";
+	Keycodes["DIGIT_1"] = "Digit1";
+	Keycodes["DIGIT_2"] = "Digit2";
+	Keycodes["DIGIT_3"] = "Digit3";
+	Keycodes["DIGIT_4"] = "Digit4";
+	Keycodes["DIGIT_5"] = "Digit5";
+	Keycodes["DIGIT_6"] = "Digit6";
+	Keycodes["DIGIT_7"] = "Digit7";
+	Keycodes["DIGIT_8"] = "Digit8";
+	Keycodes["DIGIT_9"] = "Digit9";
+	Keycodes["BACKQUOTE"] = "Backquote";
+	return Keycodes;
+}({});
 //#endregion
 //#region src/simulator/internal/SimulatorOptionsState.ts
 const optionStates = /* @__PURE__ */ new WeakMap();
@@ -935,6 +942,32 @@ var SimulatorHandPoseChangeRequestEvent = class SimulatorHandPoseChangeRequestEv
 	}
 };
 //#endregion
+//#region src/simulator/events/SimulatorLightingEvents.ts
+var SetSimulatorTimeOfDayEvent = class SetSimulatorTimeOfDayEvent extends Event {
+	static {
+		this.type = "setSimulatorTimeOfDay";
+	}
+	constructor(timeOfDay) {
+		super(SetSimulatorTimeOfDayEvent.type, {
+			bubbles: true,
+			composed: true
+		});
+		this.timeOfDay = timeOfDay;
+	}
+};
+var SetSimulatorDayNightEvent = class SetSimulatorDayNightEvent extends Event {
+	static {
+		this.type = "setSimulatorDayNight";
+	}
+	constructor(enabled) {
+		super(SetSimulatorDayNightEvent.type, {
+			bubbles: true,
+			composed: true
+		});
+		this.enabled = enabled;
+	}
+};
+//#endregion
 //#region src/simulator/events/SimulatorModeEvents.ts
 var SetSimulatorModeEvent = class SetSimulatorModeEvent extends Event {
 	static {
@@ -991,6 +1024,32 @@ var SetSimulatorPlaneTrackingModeEvent = class SetSimulatorPlaneTrackingModeEven
 	}
 };
 //#endregion
+//#region src/simulator/events/SimulatorTouchEvents.ts
+var SetSimulatorTouchJoystickEvent = class SetSimulatorTouchJoystickEvent extends Event {
+	static {
+		this.type = "setSimulatorTouchJoystick";
+	}
+	constructor(enabled) {
+		super(SetSimulatorTouchJoystickEvent.type, {
+			bubbles: true,
+			composed: true
+		});
+		this.enabled = enabled;
+	}
+};
+var SetSimulatorTwoFingerWalkEvent = class SetSimulatorTwoFingerWalkEvent extends Event {
+	static {
+		this.type = "setSimulatorTwoFingerWalk";
+	}
+	constructor(enabled) {
+		super(SetSimulatorTwoFingerWalkEvent.type, {
+			bubbles: true,
+			composed: true
+		});
+		this.enabled = enabled;
+	}
+};
+//#endregion
 //#region src/simulator/handPoses/HandPoses.ts
 let SimulatorHandPose = /* @__PURE__ */ function(SimulatorHandPose) {
 	SimulatorHandPose["NEUTRAL"] = "neutral";
@@ -1016,6 +1075,6 @@ const SIMULATOR_HAND_POSE_NAMES = Object.freeze({
 	["victory"]: "Victory"
 });
 //#endregion
-export { Hands as _, ShowSimulatorInstructionsEvent as a, deepMerge as b, SetSimulatorEnvironmentEvent as c, SimulatorOptions as d, copySimulatorOptionsOverrides as f, Handedness as g, Keycodes as h, SetSimulatorHandPhysicsEvent as i, SIMULATOR_PLANE_TRACKING_MODES as l, hasNavMeshEyeHeightOverride as m, SimulatorHandPose as n, SetSimulatorModeEvent as o, hasInitialCameraPositionOverride as p, SetSimulatorPlaneTrackingModeEvent as r, SimulatorHandPoseChangeRequestEvent as s, SIMULATOR_HAND_POSE_NAMES as t, SimulatorMode as u, HAND_JOINT_NAMES as v, deepFreeze as y };
+export { Hands as C, deepMerge as E, Handedness as S, deepFreeze as T, hasInitialCameraPositionOverride as _, SetSimulatorPlaneTrackingModeEvent as a, DEFAULT_ENVIRONMENTS as b, SetSimulatorModeEvent as c, SimulatorHandPoseChangeRequestEvent as d, SetSimulatorEnvironmentEvent as f, copySimulatorOptionsOverrides as g, SimulatorOptions as h, SetSimulatorTwoFingerWalkEvent as i, SetSimulatorDayNightEvent as l, SimulatorMode as m, SimulatorHandPose as n, SetSimulatorHandPhysicsEvent as o, SIMULATOR_PLANE_TRACKING_MODES as p, SetSimulatorTouchJoystickEvent as r, ShowSimulatorInstructionsEvent as s, SIMULATOR_HAND_POSE_NAMES as t, SetSimulatorTimeOfDayEvent as u, hasNavMeshEyeHeightOverride as v, HAND_JOINT_NAMES as w, EMPTY_SIMULATOR_ENVIRONMENT as x, Keycodes as y };
 
 //# sourceMappingURL=HandPoses.js.map

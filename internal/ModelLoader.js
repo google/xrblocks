@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.26.0
-* @commitid 829a91b
-* @builddate 2026-12-15T21:25:59.683Z
+* @commitid d74c9a4
+* @builddate 2026-12-16T21:25:57.902Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -45,7 +45,7 @@ lego-styles.
 */
 import { A as objectIsDescendantOf, B as isUIElement, C as cloneScaleOptions, D as normalizeRotationAxis, E as normalizeManipulationConfig, F as getUIElementKind, G as resumeTransformScripts, I as getUIPresentationBounds, J as Script, K as suspendTransformScripts, L as getUIPresentationObject, N as cloneUIStyle, O as ManipulationAction, P as collectUIRoots, T as isManipulationActionEnabled, X as isDefaultScriptMethod, a as closeDropdownsOutside, b as isSemanticControl, d as getResolvedUICardSize, l as CARD_ANCHORS, m as measureUICardMinContentWidth, n as updatePanelBackfaceVisibility, o as UIScrollView, p as measureUICardContentHeight, q as MeshScript, r as UIDropdown, u as UICard, v as getSemanticControl, w as isHandleAction, x as isSemanticControlDisabled, y as hasNonScriptSemanticControls } from "./PanelBackfaceVisibility.js";
 import { a as HAND_JOINT_IDX_CONNECTION_MAP, d as XR_BLOCKS_ASSETS_PATH, n as DEFAULT_DEVICE_CAMERA_WIDTH, r as HAND_BONE_IDX_CONNECTION_MAP } from "./constants.js";
-import { _ as Hands, b as deepMerge, d as SimulatorOptions, f as copySimulatorOptionsOverrides, l as SIMULATOR_PLANE_TRACKING_MODES, v as HAND_JOINT_NAMES, y as deepFreeze$1 } from "./HandPoses.js";
+import { C as Hands, E as deepMerge, T as deepFreeze$1, b as DEFAULT_ENVIRONMENTS, g as copySimulatorOptionsOverrides, h as SimulatorOptions, p as SIMULATOR_PLANE_TRACKING_MODES, w as HAND_JOINT_NAMES, x as EMPTY_SIMULATOR_ENVIRONMENT } from "./HandPoses.js";
 import { c as isWebGPUBackendActive, i as disposeObjectTree, l as isWebGPURenderer, o as RendererHolder, r as disposeObjectChildren, s as assertWebGLRenderer, t as disposeMaterial, u as isSerializerRenderer } from "./ThreeDisposal.js";
 import { i as ensureWebGPUUIMaterials, w as glslFloat } from "./PanelMaterialFactory.js";
 import { t as RETICLE_GRADIENT_START_RATIO } from "./ReticleConstants.js";
@@ -4468,6 +4468,9 @@ var WorldOptions = class {
 };
 //#endregion
 //#region src/core/Options.ts
+function hasDefaultSimulatorEnvironments(environments) {
+	return environments.length === DEFAULT_ENVIRONMENTS.length && environments.every((environment, index) => environment.name === DEFAULT_ENVIRONMENTS[index].name && environment.manifestPath === DEFAULT_ENVIRONMENTS[index].manifestPath);
+}
 const OPTIONAL_REFERENCE_SPACES = [
 	"local-floor",
 	"bounded-floor",
@@ -4705,10 +4708,16 @@ var Options = class {
 		return this.enableSerializer(serializer);
 	}
 	/**
-	* Sets the session mode to VR and disables the simulator passthrough scene.
+	* Sets the session mode to VR and replaces the default simulator environments
+	* with an empty virtual environment (resetting `activeEnvironmentIndex` to
+	* `0`), unless custom simulator environments were already configured.
 	*/
 	enableVR() {
 		this.xrSessionMode = "immersive-vr";
+		if (hasDefaultSimulatorEnvironments(this.simulator.environments)) {
+			this.simulator.environments = [{ ...EMPTY_SIMULATOR_ENVIRONMENT }];
+			this.simulator.activeEnvironmentIndex = 0;
+		}
 		return this;
 	}
 	/**

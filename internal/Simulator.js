@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.26.0
-* @commitid 829a91b
-* @builddate 2026-12-15T21:25:59.683Z
+* @commitid d74c9a4
+* @builddate 2026-12-16T21:25:57.902Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -45,10 +45,9 @@ lego-styles.
 */
 import { J as Script } from "./PanelBackfaceVisibility.js";
 import { Et as WaitFrame, Nt as Interaction, V as callInitWithDependencyInjection, c as SIMULATOR_HAND_POSE_ROTATIONS, h as World, ht as Depth, kt as Registry, l as applySimulatorHandPoseRotationConstraints, mt as Reticle, qt as Options, sr as XRDeviceCamera, st as Input, t as ModelLoader, tt as Physics, u as resolveSimulatorHandPoseRotations } from "./ModelLoader.js";
-import { a as ShowSimulatorInstructionsEvent, c as SetSimulatorEnvironmentEvent, d as SimulatorOptions, h as Keycodes, i as SetSimulatorHandPhysicsEvent, m as hasNavMeshEyeHeightOverride, n as SimulatorHandPose, o as SetSimulatorModeEvent, p as hasInitialCameraPositionOverride, r as SetSimulatorPlaneTrackingModeEvent, s as SimulatorHandPoseChangeRequestEvent, v as HAND_JOINT_NAMES } from "./HandPoses.js";
+import { _ as hasInitialCameraPositionOverride, a as SetSimulatorPlaneTrackingModeEvent, c as SetSimulatorModeEvent, d as SimulatorHandPoseChangeRequestEvent, f as SetSimulatorEnvironmentEvent, h as SimulatorOptions, i as SetSimulatorTwoFingerWalkEvent, l as SetSimulatorDayNightEvent, n as SimulatorHandPose, o as SetSimulatorHandPhysicsEvent, r as SetSimulatorTouchJoystickEvent, s as ShowSimulatorInstructionsEvent, u as SetSimulatorTimeOfDayEvent, v as hasNavMeshEyeHeightOverride, w as HAND_JOINT_NAMES, y as Keycodes } from "./HandPoses.js";
 import { i as disposeObjectTree, l as isWebGPURenderer, r as disposeObjectChildren } from "./ThreeDisposal.js";
 import { n as BaseSimulatorCompositor, t as WebGLDirectCompositor } from "./WebGLDirectCompositor.js";
-import { i as SetSimulatorTimeOfDayEvent, n as SetSimulatorTwoFingerWalkEvent, r as SetSimulatorDayNightEvent, t as SetSimulatorTouchJoystickEvent } from "./SimulatorTouchEvents.js";
 import * as THREE from "three";
 import { FullScreenQuad } from "three/addons/postprocessing/Pass.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -2068,8 +2067,9 @@ var SimulatorInterface = class {
 		for (const element of this.elements) element.style.display = "";
 		this.interfaceVisible = true;
 	}
+	/** Returns whether the simulator overlay UI elements are currently visible. */
 	getInterfaceVisible() {
-		return !this.interfaceVisible;
+		return this.interfaceVisible;
 	}
 	toggleInterfaceVisible() {
 		if (this.interfaceVisible) this.hideUiElements();
@@ -2839,11 +2839,16 @@ var SimulatorUser = class extends Script {
 	isOnJourneyId(id) {
 		return id == this.journeyId;
 	}
+	/**
+	* Runs each action sequentially, awaiting dependency-injected `init()` before
+	* `play()`. Rejects if an action declares a missing required dependency.
+	*/
 	async loadJourney(actions) {
 		console.log("Load journey");
 		const currentJourneyId = ++this.journeyId;
 		for (let i = 0; this.isOnJourneyId(currentJourneyId) && i < actions.length; ++i) {
-			callInitWithDependencyInjection(actions[i], this.registry, void 0);
+			await callInitWithDependencyInjection(actions[i], this.registry, void 0);
+			if (!this.isOnJourneyId(currentJourneyId)) break;
 			await actions[i].play({
 				simulatorUser: this,
 				journeyId: currentJourneyId,
@@ -4080,6 +4085,7 @@ var Simulator = class extends Script {
 		this.displayFov.apply();
 		this.mainScene = scene;
 		this.registry = registry;
+		registry.register(this.navMesh);
 		this.world = world;
 		this.simulatorScene.add(this.navMesh.debugVisualization);
 		this.navMesh.showDebugVisualizations(this.options.navMesh.showDebugVisualizations);
@@ -4307,6 +4313,10 @@ var Simulator = class extends Script {
 				const displayFov = this.displayFov;
 				this.displayFov = void 0;
 				displayFov?.dispose();
+			},
+			() => {
+				if (this.registry?.get(SimulatorNavMesh) === this.navMesh) this.registry.unregister(SimulatorNavMesh);
+				this.registry = void 0;
 			},
 			() => this.controls.dispose(),
 			() => this.userInterface.dispose(),

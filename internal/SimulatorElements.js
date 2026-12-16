@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.26.0
-* @commitid 829a91b
-* @builddate 2026-12-15T21:25:59.683Z
+* @commitid d74c9a4
+* @builddate 2026-12-16T21:25:57.902Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -44,8 +44,7 @@ or generate from primitive shapes of use vox formats for voxels or
 lego-styles.
 */
 import { d as XR_BLOCKS_ASSETS_PATH } from "./constants.js";
-import { a as ShowSimulatorInstructionsEvent, c as SetSimulatorEnvironmentEvent, i as SetSimulatorHandPhysicsEvent, n as SimulatorHandPose, o as SetSimulatorModeEvent, r as SetSimulatorPlaneTrackingModeEvent, s as SimulatorHandPoseChangeRequestEvent, t as SIMULATOR_HAND_POSE_NAMES } from "./HandPoses.js";
-import { i as SetSimulatorTimeOfDayEvent, n as SetSimulatorTwoFingerWalkEvent, r as SetSimulatorDayNightEvent, t as SetSimulatorTouchJoystickEvent } from "./SimulatorTouchEvents.js";
+import { a as SetSimulatorPlaneTrackingModeEvent, c as SetSimulatorModeEvent, d as SimulatorHandPoseChangeRequestEvent, f as SetSimulatorEnvironmentEvent, i as SetSimulatorTwoFingerWalkEvent, l as SetSimulatorDayNightEvent, n as SimulatorHandPose, o as SetSimulatorHandPhysicsEvent, r as SetSimulatorTouchJoystickEvent, s as ShowSimulatorInstructionsEvent, t as SIMULATOR_HAND_POSE_NAMES, u as SetSimulatorTimeOfDayEvent } from "./HandPoses.js";
 import * as THREE from "three";
 import { LitElement, css, html } from "lit";
 import { customElement } from "lit/decorators/custom-element.js";
