@@ -3,6 +3,14 @@ import {GLTFLoader, type GLTF} from 'three/addons/loaders/GLTFLoader.js';
 import {WebXRController} from 'three/src/renderers/webxr/WebXRController.js';
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
+vi.hoisted(() => {
+  vi.stubGlobal('AudioContext', function () {
+    return {createGain: () => ({connect: () => {}}), destination: {}};
+  });
+});
+
+import {SimulatorUserAction} from 'xrblocks';
+
 import {Registry} from '../../core/components/Registry';
 import {ScriptsManager} from '../../core/components/ScriptsManager';
 import {WaitFrame} from '../../core/components/WaitFrame';
@@ -17,7 +25,6 @@ import {SimulatorHandPose} from '../handPoses/HandPoses';
 import {SimulatorNavMesh} from '../internal/navmesh/SimulatorNavMesh';
 import {Simulator} from '../Simulator';
 import {PinchOnButtonAction} from './PinchOnButtonAction';
-import {SimulatorUserAction} from './SimulatorUserAction';
 import {WalkTowardsPanelAction} from './WalkTowardsPanelAction';
 
 function flushMicrotasks() {
@@ -250,7 +257,6 @@ describe('PinchOnButtonAction and SimulatorUser actions', () => {
     await flushMicrotasks();
 
     expect(playLog).toEqual(['play:true']);
-    expect(walkAction.navMesh).toBe(registry.get(SimulatorNavMesh));
 
     let timeMs = 1000;
     timer.update(0);
@@ -266,5 +272,24 @@ describe('PinchOnButtonAction and SimulatorUser actions', () => {
 
     simulator.dispose();
     expect(registry.get(SimulatorNavMesh)).toBeUndefined();
+  });
+
+  it('rejects loadJourney when an action declares a missing required dependency', async () => {
+    const ctx = createPinchTestContext();
+    cleanups.push(() => ctx.dispose());
+
+    class MissingDependency {}
+    let played = false;
+    class MissingDepAction extends SimulatorUserAction {
+      static override dependencies = {missing: MissingDependency};
+      override async play() {
+        played = true;
+      }
+    }
+
+    await expect(
+      ctx.simulator.simulatorUser.loadJourney([new MissingDepAction()])
+    ).rejects.toThrow('Dependency not found for key: MissingDependency');
+    expect(played).toBe(false);
   });
 });

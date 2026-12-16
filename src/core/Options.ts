@@ -14,11 +14,15 @@ import {HeadGestureRecognitionOptions} from '../input/headGestures/HeadGestureRe
 import {StrokeRecognitionOptions} from '../input/strokes/StrokeRecognitionOptions';
 import {LightingOptions} from '../lighting/LightingOptions.js';
 import {PhysicsOptions} from '../physics/PhysicsOptions';
-import {EMPTY_SIMULATOR_ENVIRONMENT} from '../simulator/DefaultManifests';
+import {
+  DEFAULT_ENVIRONMENTS,
+  EMPTY_SIMULATOR_ENVIRONMENT,
+} from '../simulator/DefaultManifests';
 import {
   SIMULATOR_PLANE_TRACKING_MODES,
   SimulatorMode,
   SimulatorOptions,
+  type SimulatorEnvironment,
   type SimulatorPlaneTrackingMode,
 } from '../simulator/SimulatorOptions';
 import {copySimulatorOptionsOverrides} from '../simulator/internal/SimulatorOptionsState';
@@ -35,6 +39,19 @@ import type {
 } from './SerializerTypes';
 
 export type {SerializerRendererFactory};
+
+function hasDefaultSimulatorEnvironments(
+  environments: SimulatorEnvironment[]
+): boolean {
+  return (
+    environments.length === DEFAULT_ENVIRONMENTS.length &&
+    environments.every(
+      (environment, index) =>
+        environment.name === DEFAULT_ENVIRONMENTS[index].name &&
+        environment.manifestPath === DEFAULT_ENVIRONMENTS[index].manifestPath
+    )
+  );
+}
 
 const OPTIONAL_REFERENCE_SPACES = [
   'local-floor', // Height/floor tracking relative to user
@@ -485,12 +502,16 @@ export class Options {
   }
 
   /**
-   * Sets the session mode to VR and disables the simulator passthrough scene.
+   * Sets the session mode to VR and replaces the default simulator environments
+   * with an empty virtual environment (resetting `activeEnvironmentIndex` to
+   * `0`), unless custom simulator environments were already configured.
    */
   enableVR() {
     this.xrSessionMode = 'immersive-vr';
-    this.simulator.environments = [{...EMPTY_SIMULATOR_ENVIRONMENT}];
-    this.simulator.activeEnvironmentIndex = 0;
+    if (hasDefaultSimulatorEnvironments(this.simulator.environments)) {
+      this.simulator.environments = [{...EMPTY_SIMULATOR_ENVIRONMENT}];
+      this.simulator.activeEnvironmentIndex = 0;
+    }
     return this;
   }
 

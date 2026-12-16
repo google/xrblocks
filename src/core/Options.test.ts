@@ -60,3 +60,33 @@ it('configures enableVR with immersive-vr and an empty simulator environment', (
   expect(manifest.scenePlanesPath).toBeUndefined();
   expect(manifest.objects).toEqual([]);
 });
+
+it('preserves custom simulator environments when enableVR or formFactor vr is set', () => {
+  const customEnvironments = [
+    {name: 'Custom A', manifestPath: 'data:application/json,%7B%7D'},
+    {
+      name: 'Custom B',
+      manifestPath: 'data:application/json,%7B%22objects%22%3A%5B%5D%7D',
+    },
+  ];
+
+  const viaMethod = new Options();
+  viaMethod.simulator.environments = customEnvironments.map((env) => ({
+    ...env,
+  }));
+  viaMethod.simulator.activeEnvironmentIndex = 1;
+  viaMethod.enableVR();
+  expect(viaMethod.xrSessionMode).toBe('immersive-vr');
+  expect(viaMethod.simulator.environments).toEqual(customEnvironments);
+  expect(viaMethod.simulator.activeEnvironmentIndex).toBe(1);
+
+  const viaFormFactor = new Options();
+  viaFormFactor.simulator.environments = customEnvironments.map((env) => ({
+    ...env,
+  }));
+  viaFormFactor.simulator.activeEnvironmentIndex = 1;
+  viaFormFactor.formFactor = 'vr';
+  expect(viaFormFactor.xrSessionMode).toBe('immersive-vr');
+  expect(viaFormFactor.simulator.environments).toEqual(customEnvironments);
+  expect(viaFormFactor.simulator.activeEnvironmentIndex).toBe(1);
+});

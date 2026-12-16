@@ -19,6 +19,11 @@ const inverseControllerRotation = new THREE.Quaternion();
 const finalRotation = new THREE.Quaternion();
 const deltaRotation = new THREE.Quaternion();
 
+/**
+ * Rotates the active simulator controller toward `target`, pinches for one
+ * frame (`selectstart`), and releases on the next frame or cancellation
+ * (`selectend`).
+ */
 export class PinchOnButtonAction extends SimulatorUserAction {
   static dependencies = {
     simulator: Simulator,
