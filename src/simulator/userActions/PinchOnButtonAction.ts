@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 
 import {WaitFrame} from '../../core/components/WaitFrame';
-import {Input} from '../../input/Input';
 import {UP} from '../../utils/HelperConstants';
 import {clampRotationToAngle, lookAtRotation} from '../../utils/RotationUtils';
 import {Simulator} from '../Simulator';
@@ -25,12 +24,10 @@ export class PinchOnButtonAction extends SimulatorUserAction {
     simulator: Simulator,
     camera: THREE.Camera,
     timer: THREE.Timer,
-    input: Input,
   };
   private simulator!: Simulator;
   private camera!: THREE.Camera;
   private timer!: THREE.Timer;
-  private input!: Input;
 
   constructor(private target: THREE.Object3D) {
     super();
@@ -40,17 +37,14 @@ export class PinchOnButtonAction extends SimulatorUserAction {
     simulator,
     camera,
     timer,
-    input,
   }: {
     simulator: Simulator;
     camera: THREE.Camera;
     timer: THREE.Timer;
-    input: Input;
   }) {
     this.simulator = simulator;
     this.camera = camera;
     this.timer = timer;
-    this.input = input;
   }
 
   controllerIsPointingAtButton(
@@ -109,18 +103,13 @@ export class PinchOnButtonAction extends SimulatorUserAction {
     localControllerRotation.premultiply(deltaRotation);
   }
 
-  pinchController() {
+  pinchController(pinching = true) {
     const simulator = this.simulator;
     const controllerState = simulator.controls.simulatorControllerState;
-    const newSelectingState = true;
-    this.input.dispatchEvent({
-      type: newSelectingState ? 'selectstart' : 'selectend',
-      target: this.input.controllers[controllerState.currentControllerIndex],
-    });
     if (controllerState.currentControllerIndex == 0) {
-      simulator.hands.setLeftHandPinching(newSelectingState);
+      simulator.hands.setLeftHandPinching(pinching);
     } else {
-      simulator.hands.setRightHandPinching(newSelectingState);
+      simulator.hands.setRightHandPinching(pinching);
     }
   }
 
@@ -135,21 +124,30 @@ export class PinchOnButtonAction extends SimulatorUserAction {
   }) {
     let pinchedOnButton = false;
 
-    while (simulatorUser.isOnJourneyId(journeyId) && !pinchedOnButton) {
-      const deltaTime = this.timer.getDelta();
-      if (
-        !this.controllerIsPointingAtButton(this.simulator.controls, this.camera)
-      ) {
-        this.rotateControllerTowardsButton(
-          this.simulator.controls,
-          this.camera,
-          deltaTime
-        );
-      } else {
-        this.pinchController();
-        pinchedOnButton = true;
+    try {
+      while (simulatorUser.isOnJourneyId(journeyId) && !pinchedOnButton) {
+        const deltaTime = this.timer.getDelta();
+        if (
+          !this.controllerIsPointingAtButton(
+            this.simulator.controls,
+            this.camera
+          )
+        ) {
+          this.rotateControllerTowardsButton(
+            this.simulator.controls,
+            this.camera,
+            deltaTime
+          );
+        } else {
+          this.pinchController(true);
+          pinchedOnButton = true;
+        }
+        await waitFrame.waitFrame();
       }
-      await waitFrame.waitFrame();
+    } finally {
+      if (pinchedOnButton) {
+        this.pinchController(false);
+      }
     }
   }
 }

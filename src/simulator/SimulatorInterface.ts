@@ -586,7 +586,7 @@ export class SimulatorInterface {
   }
 
   getInterfaceVisible() {
-    return !this.interfaceVisible;
+    return this.interfaceVisible;
   }
 
   toggleInterfaceVisible() {

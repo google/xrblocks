@@ -37,7 +37,12 @@ export class SimulatorUser extends Script {
       this.isOnJourneyId(currentJourneyId) && i < actions.length;
       ++i
     ) {
-      callInitWithDependencyInjection(actions[i], this.registry, undefined);
+      await callInitWithDependencyInjection(
+        actions[i],
+        this.registry,
+        undefined
+      );
+      if (!this.isOnJourneyId(currentJourneyId)) break;
       await actions[i].play({
         simulatorUser: this,
         journeyId: currentJourneyId,
