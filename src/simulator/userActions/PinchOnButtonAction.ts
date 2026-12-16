@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 
 import {WaitFrame} from '../../core/components/WaitFrame';
-import {Input} from '../../input/Input';
 import {UP} from '../../utils/HelperConstants';
 import {clampRotationToAngle, lookAtRotation} from '../../utils/RotationUtils';
 import {Simulator} from '../Simulator';
@@ -20,17 +19,20 @@ const inverseControllerRotation = new THREE.Quaternion();
 const finalRotation = new THREE.Quaternion();
 const deltaRotation = new THREE.Quaternion();
 
+/**
+ * Rotates the active simulator controller toward `target`, pinches for one
+ * frame (`selectstart`), and releases on the next frame (even if the journey
+ * is cancelled) (`selectend`).
+ */
 export class PinchOnButtonAction extends SimulatorUserAction {
   static dependencies = {
     simulator: Simulator,
     camera: THREE.Camera,
     timer: THREE.Timer,
-    input: Input,
   };
   private simulator!: Simulator;
   private camera!: THREE.Camera;
   private timer!: THREE.Timer;
-  private input!: Input;
 
   constructor(private target: THREE.Object3D) {
     super();
@@ -40,17 +42,14 @@ export class PinchOnButtonAction extends SimulatorUserAction {
     simulator,
     camera,
     timer,
-    input,
   }: {
     simulator: Simulator;
     camera: THREE.Camera;
     timer: THREE.Timer;
-    input: Input;
   }) {
     this.simulator = simulator;
     this.camera = camera;
     this.timer = timer;
-    this.input = input;
   }
 
   controllerIsPointingAtButton(
@@ -109,18 +108,15 @@ export class PinchOnButtonAction extends SimulatorUserAction {
     localControllerRotation.premultiply(deltaRotation);
   }
 
-  pinchController() {
-    const simulator = this.simulator;
-    const controllerState = simulator.controls.simulatorControllerState;
-    const newSelectingState = true;
-    this.input.dispatchEvent({
-      type: newSelectingState ? 'selectstart' : 'selectend',
-      target: this.input.controllers[controllerState.currentControllerIndex],
-    });
-    if (controllerState.currentControllerIndex == 0) {
-      simulator.hands.setLeftHandPinching(newSelectingState);
+  pinchController(
+    pinching = true,
+    controllerIndex = this.simulator.controls.simulatorControllerState
+      .currentControllerIndex
+  ) {
+    if (controllerIndex == 0) {
+      this.simulator.hands.setLeftHandPinching(pinching);
     } else {
-      simulator.hands.setRightHandPinching(newSelectingState);
+      this.simulator.hands.setRightHandPinching(pinching);
     }
   }
 
@@ -133,23 +129,37 @@ export class PinchOnButtonAction extends SimulatorUserAction {
     journeyId: number;
     waitFrame: WaitFrame;
   }) {
-    let pinchedOnButton = false;
+    let pinchedControllerIndex: number | undefined;
 
-    while (simulatorUser.isOnJourneyId(journeyId) && !pinchedOnButton) {
-      const deltaTime = this.timer.getDelta();
-      if (
-        !this.controllerIsPointingAtButton(this.simulator.controls, this.camera)
+    try {
+      while (
+        simulatorUser.isOnJourneyId(journeyId) &&
+        pinchedControllerIndex === undefined
       ) {
-        this.rotateControllerTowardsButton(
-          this.simulator.controls,
-          this.camera,
-          deltaTime
-        );
-      } else {
-        this.pinchController();
-        pinchedOnButton = true;
+        const deltaTime = this.timer.getDelta();
+        if (
+          !this.controllerIsPointingAtButton(
+            this.simulator.controls,
+            this.camera
+          )
+        ) {
+          this.rotateControllerTowardsButton(
+            this.simulator.controls,
+            this.camera,
+            deltaTime
+          );
+        } else {
+          pinchedControllerIndex =
+            this.simulator.controls.simulatorControllerState
+              .currentControllerIndex;
+          this.pinchController(true, pinchedControllerIndex);
+        }
+        await waitFrame.waitFrame();
       }
-      await waitFrame.waitFrame();
+    } finally {
+      if (pinchedControllerIndex !== undefined) {
+        this.pinchController(false, pinchedControllerIndex);
+      }
     }
   }
 }
