@@ -171,6 +171,11 @@ function toDataUrl(manifest: SimulatorSceneManifest) {
   return `data:application/json,${encodeURIComponent(JSON.stringify(manifest))}`;
 }
 
+export const EMPTY_SIMULATOR_ENVIRONMENT: SimulatorEnvironment = {
+  name: 'Virtual Environment',
+  manifestPath: toDataUrl({name: 'Virtual Environment', objects: []}),
+};
+
 export const DEFAULT_ENVIRONMENTS: SimulatorEnvironment[] =
   DEFAULT_MANIFESTS.map((manifest) => ({
     name: manifest.name,

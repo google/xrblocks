@@ -14,6 +14,7 @@ import {HeadGestureRecognitionOptions} from '../input/headGestures/HeadGestureRe
 import {StrokeRecognitionOptions} from '../input/strokes/StrokeRecognitionOptions';
 import {LightingOptions} from '../lighting/LightingOptions.js';
 import {PhysicsOptions} from '../physics/PhysicsOptions';
+import {EMPTY_SIMULATOR_ENVIRONMENT} from '../simulator/DefaultManifests';
 import {
   SIMULATOR_PLANE_TRACKING_MODES,
   SimulatorMode,
@@ -488,6 +489,8 @@ export class Options {
    */
   enableVR() {
     this.xrSessionMode = 'immersive-vr';
+    this.simulator.environments = [{...EMPTY_SIMULATOR_ENVIRONMENT}];
+    this.simulator.activeEnvironmentIndex = 0;
     return this;
   }
 

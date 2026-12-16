@@ -1,4 +1,5 @@
 import {expect, it} from 'vitest';
+import {parseSimulatorSceneManifest} from '../simulator/scene/SimulatorEnvironmentManifest';
 import {Options} from './Options';
 
 it('enables dependent camera features without losing explicit camera settings', () => {
@@ -36,4 +37,26 @@ it('enables splats with WebGPU defaults without losing explicit renderer or anti
   expect(explicit.antialias).toBe(true);
   expect(explicit.framebufferScaleFactor).toBe(1);
   expect(explicit.splats.minContribution).toBe(2.25);
+});
+
+it('configures enableVR with immersive-vr and an empty simulator environment', () => {
+  const options = new Options().enableVR();
+  expect(options.xrSessionMode).toBe('immersive-vr');
+  expect(options.simulator.activeEnvironmentIndex).toBe(0);
+  expect(options.simulator.environments).toHaveLength(1);
+
+  const [environment] = options.simulator.environments;
+  const rawManifest = JSON.parse(
+    decodeURIComponent(
+      environment.manifestPath.replace(/^data:application\/json,/, '')
+    )
+  );
+  const manifest = parseSimulatorSceneManifest(
+    rawManifest,
+    environment.manifestPath
+  );
+  expect(manifest.name).toBe('Virtual Environment');
+  expect(manifest.scenePath).toBeUndefined();
+  expect(manifest.scenePlanesPath).toBeUndefined();
+  expect(manifest.objects).toEqual([]);
 });
