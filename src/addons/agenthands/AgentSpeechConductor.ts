@@ -66,6 +66,7 @@ export class AgentSpeechConductor {
 
   private queue: TimelineEntry[] = [];
   private timer = 0;
+  private playbackTime?: () => number;
   // Steps already played this utterance, so a step fired early on a word
   // boundary is not played again when the timed queue reaches it.
   private readonly fired = new Set<GestureStep>();
@@ -91,18 +92,31 @@ export class AgentSpeechConductor {
    * boundaries, matching steps fire early for tighter timing.
    * @param text - The text to speak.
    * @param steps - The timed gesture steps for `text`.
-   * @param duration - Estimated spoken duration of `text`, in seconds.
+   * @param duration - Known or estimated spoken duration in seconds.
+   * @param playbackTime - For externally played audio, elapsed seconds since
+   *     playback started. Replaces the synthesizer and frame clock. The clock
+   *     must keep advancing after playback for the final hold.
    */
-  speak(text: string, steps: GestureStep[], duration: number) {
+  speak(
+    text: string,
+    steps: GestureStep[],
+    duration: number,
+    playbackTime?: () => number
+  ) {
     this.queue = [
       ...steps.map((step) => ({at: step.at, step})),
       {at: duration + REST_DELAY_S, rest: true},
     ];
     this.timer = 0;
+    this.playbackTime = playbackTime;
     this.fired.clear();
     this.speaking = true;
-
     const synth = this.synth;
+    if (playbackTime) {
+      if (synth) synth.onBoundaryCallback = undefined;
+      return;
+    }
+
     if (synth?.speak) {
       const pending = [...steps];
       synth.onBoundaryCallback = (charIndex: number) => {
@@ -130,6 +144,8 @@ export class AgentSpeechConductor {
    */
   playTimeline(entries: TimelineEntry[]) {
     this.queue = [...entries];
+    this.playbackTime = undefined;
+    this.speaking = false;
     this.timer = 0;
     this.fired.clear();
   }
@@ -139,10 +155,11 @@ export class AgentSpeechConductor {
    * @param dt - Elapsed time since the last tick, in seconds.
    */
   tick(dt: number) {
-    this.timer += dt;
+    this.timer = this.playbackTime ? this.playbackTime() : this.timer + dt;
     while (this.queue.length && this.timer >= this.queue[0].at) {
       const entry = this.queue.shift()!;
       if (entry.rest) {
+        this.playbackTime = undefined;
         this.speaking = false;
         this.callbacks.onRest();
       } else if (entry.step) {
