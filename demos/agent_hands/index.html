@@ -127,25 +127,14 @@
           window.localStorage.setItem(STORAGE_KEY, params.get('key'));
           return;
         }
-        const stored = window.localStorage.getItem(STORAGE_KEY);
-        if (stored) {
-          params.set('key', stored);
-          const newUrl =
-            window.location.pathname +
-            '?' +
-            params.toString() +
-            window.location.hash;
-          window.history.replaceState(null, '', newUrl);
-          return;
-        }
+        if (window.localStorage.getItem(STORAGE_KEY)) return;
         try {
           const res = await fetch('./keys.json', {cache: 'no-store'});
           if (res.ok) {
             const k = (await res.json()).key;
             if (k) {
               window.localStorage.setItem(STORAGE_KEY, k);
-              params.set('key', k);
-              window.location.search = '?' + params.toString();
+              window.location.reload();
               return;
             }
           }
@@ -161,8 +150,7 @@
           const k = input.value.trim();
           if (!k) return;
           window.localStorage.setItem(STORAGE_KEY, k);
-          params.set('key', k);
-          window.location.search = '?' + params.toString();
+          window.location.reload();
         };
         save.addEventListener('click', submit);
         input.addEventListener('keydown', (e) => {

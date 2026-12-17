@@ -16,7 +16,7 @@ import * as xb from 'xrblocks';
 // AgentHands demo: a free-standing pair of agent hands that gesture as the
 // agent speaks.
 //
-// Without a Gemini key it plays a scripted monologue. Provide a key (?key=...)
+// Without a Gemini key it plays a scripted monologue. Enter a key at the prompt
 // to talk to the agent: it replies with [gesture:...] markup, which is parsed
 // into hand gestures played in sync with spoken (TTS) text.
 
@@ -202,7 +202,9 @@ class AgentHandsDemo extends xb.Script {
       // wait on detection. The user can re-scan from the panel.
       this.scan_();
     } else {
-      this.setStatus_('no key, playing a scripted demo. add ?key= to talk.');
+      this.setStatus_(
+        'no key, playing a scripted demo. reload to enter a key.'
+      );
       this.playLine_(0);
     }
   }
@@ -733,6 +735,7 @@ class AgentHandsDemo extends xb.Script {
 function start() {
   const options = new xb.Options();
   options.enableAI();
+  options.ai.gemini.apiKey = localStorage.getItem('gemini-api-key') || '';
   // Spatial UI (the control panel) + reticle for pointing at it.
   options.reticles.enabled = true;
   options.sound.speechSynthesizer.enabled = true;
@@ -761,8 +764,7 @@ function start() {
   options.depth.depthMesh.enabled = true;
   options.setAppTitle('Agent Hands');
   options.setAppDescription(
-    'A pair of agent hands that gesture as the agent speaks. Add ?key=... to ' +
-      'talk to it.'
+    'A pair of agent hands that gesture as the agent speaks. Enter a Gemini key to talk to it.'
   );
   options.xrButton.showEnterSimulatorButton = true;
 
