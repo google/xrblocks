@@ -561,6 +561,9 @@ class AgentHandsDemo extends xb.Script {
 
   startInteractive_() {
     const button = document.getElementById('talk');
+    const scan = document.getElementById('scan');
+    scan.style.display = 'block';
+    scan.addEventListener('click', () => this.scan_());
     const recognizer = xb.core.sound?.speechRecognizer;
     if (button) {
       button.style.display = 'block';
