@@ -33,6 +33,31 @@ const steps: GestureStep[] = [
 ];
 
 describe('AgentSpeechConductor', () => {
+  it('follows prerecorded speech through pauses and dropped frames without speaking twice', () => {
+    const speak = vi.fn();
+    const {conductor, fired, state} = harness({speak});
+    let elapsed = 0;
+    conductor.speak('some words here', steps, 4, () => elapsed);
+    conductor.tick(5);
+    expect(speak).not.toHaveBeenCalled();
+    expect(fired).toEqual([]);
+    expect(conductor.speaking).toBe(true);
+
+    elapsed = 2.5;
+    conductor.tick(0.01);
+    expect(fired).toEqual(steps);
+    expect(state.rests).toBe(0);
+    elapsed = 5;
+    conductor.tick(0.01);
+    expect(state.rests).toBe(1);
+    expect(conductor.speaking).toBe(false);
+
+    conductor.speak('next reply', steps, 2);
+    conductor.tick(1);
+    expect(speak).toHaveBeenCalledWith('next reply');
+    expect(fired).toEqual([...steps, steps[0]]);
+  });
+
   it('marks itself speaking and fires steps then rests as time passes', () => {
     const {conductor, fired, state} = harness();
     conductor.speak('some words here', steps, 2);
