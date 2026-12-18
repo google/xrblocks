@@ -11,6 +11,7 @@ This demo leverages the **XR Blocks SDK** to render, animate, fit, and interact 
 
 1. [Architecture Overview](#architecture-overview)
 2. [Data Formats & Container Pipeline](#data-formats--container-pipeline)
+   - [Import a GNM Prediction frame](#import-a-gnm-prediction-frame)
 3. [Mathematical & Algorithmic Foundations](#mathematical--algorithmic-foundations)
    - [Linear Anthropometric Forward Pipeline (FK + LBS)](#1-linear-anthropometric-forward-pipeline-fk--lbs)
    - [Conditional-VAE Semantic Sampling](#2-conditional-vae-semantic-sampling)
@@ -111,6 +112,22 @@ The model weights and samplers are packaged into a custom binary container forma
 | (Directly sliced as Float32Array, Int8Array, Uint16Array)   |
 +-------------------------------------------------------------+
 ```
+
+### Import a GNM Prediction frame
+
+Use the full `HEAD` result from the [GNM Prediction GMR example](https://github.com/google/GNM/tree/main/gnm/prediction). Copy [export_gnm_prediction.py](./export_gnm_prediction.py) next to your Python script and add these lines after `prediction = gmr_model.predict_from_rois(...)`:
+
+```python
+from export_gnm_prediction import export_gnm_prediction
+
+export_gnm_prediction(prediction, "frame.gnmhead.json", frame=0)
+```
+
+In Head Explorer, turn off **Pose > Eyes follow camera** to keep the predicted gaze. Choose **Save > Import from file** and select `frame.gnmhead.json`.
+
+`frame` selects a zero-based batch entry. The exporter keeps the local head and eye rotations and resets the root rotation and translation to center the head in the viewer. The preset contains parameters only, not the source image.
+
+GMR predicts GNM Head v4.0 parameters. [GNM Shape](https://github.com/google/GNM/tree/main/gnm/shape) documents that v4.0 and the viewer's v3.0 model share the same full-head identity and expression bases (253 and 383 coefficients respectively). The exporter does not accept the 68-channel OpenXR expression format.
 
 ### Quantization Strategy
 
