@@ -8,7 +8,7 @@ This demo ports the idea from AgentHands (Liu et al., CHI 2026, [paper](https://
 
 Serve the repo root and open `/demos/agent_hands/`. Enter a Gemini API key in the prompt to talk to the agent, or skip it for the scripted demo. Use the **talk** and **scan** buttons on the spatial panel or the on-screen controls.
 
-For local prototyping, the demo saves the key in your browser's local storage and reads it directly on reload. If you supply `?key=...` yourself, the key remains visible in the URL. Don't share that link.
+For local prototyping, the demo saves the key in your browser's local storage and reads it directly on reload. If your browser blocks storage, you can still watch the scripted demo. If you supply `?key=...` yourself, the key remains visible in the URL. Don't share that link.
 
 The hands and orb stay where they first appear in the room. If they are out of view when you press **talk** (or **replay** without a key), they come back in front of you. To have them turn to face you as you move, set `FACE_USER` in `main.js` or turn on **face me** on the panel. To have them follow you instead of staying put, set `FOLLOW_USER` or turn on **follow me**; they face you while they follow.
 

@@ -732,10 +732,73 @@ class AgentHandsDemo extends xb.Script {
   }
 }
 
-function start() {
+async function resolveApiKey() {
+  const storageKey = 'gemini-api-key';
+  function saveApiKey(key) {
+    try {
+      localStorage.setItem(storageKey, key);
+      return true;
+    } catch {
+      console.warn('[agent_hands] Could not save the key in this browser.');
+      return false;
+    }
+  }
+
+  const urlKey = new URLSearchParams(window.location.search).get('key');
+  if (urlKey !== null) {
+    saveApiKey(urlKey);
+    return urlKey;
+  }
+  let storageBlocked = false;
+  try {
+    const stored = localStorage.getItem(storageKey);
+    if (stored) return stored;
+  } catch {
+    console.warn('[agent_hands] Browser storage is unavailable.');
+    storageBlocked = true;
+  }
+  try {
+    const res = await fetch('./keys.json', {cache: 'no-store'});
+    if (res.ok) {
+      const {key} = await res.json();
+      if (typeof key === 'string' && key) {
+        if (!storageBlocked) saveApiKey(key);
+        return key;
+      }
+    }
+  } catch {
+    // The local keys.json file is optional.
+  }
+  if (storageBlocked) return '';
+
+  const overlay = document.getElementById('keyOverlay');
+  const input = document.getElementById('keyInput');
+  overlay.style.display = 'flex';
+  const submit = () => {
+    const key = input.value.trim();
+    if (!key) return;
+    if (saveApiKey(key)) {
+      window.location.reload();
+    } else {
+      input.setCustomValidity('Enable browser storage to save the key.');
+      input.reportValidity();
+    }
+  };
+  document.getElementById('keySave').addEventListener('click', submit);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') submit();
+  });
+  document.getElementById('keySkip').addEventListener('click', () => {
+    overlay.style.display = 'none';
+  });
+  input.focus();
+  return '';
+}
+
+async function start() {
   const options = new xb.Options();
   options.enableAI();
-  options.ai.gemini.apiKey = localStorage.getItem('gemini-api-key') || '';
+  options.ai.gemini.apiKey = await resolveApiKey();
   // Spatial UI (the control panel) + reticle for pointing at it.
   options.reticles.enabled = true;
   options.sound.speechSynthesizer.enabled = true;
