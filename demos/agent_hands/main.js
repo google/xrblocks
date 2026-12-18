@@ -107,6 +107,7 @@ class AgentHandsDemo extends xb.Script {
     // Modules (World Understanding / Gesture Animator / TTS conductor) are wired
     // in init() once core subsystems exist.
     this.world = null;
+    this.scanPending = false;
     this.animator = null;
     this.conductor = null;
     this.busy = false;
@@ -209,9 +210,9 @@ class AgentHandsDemo extends xb.Script {
 
     if (this.interactive) {
       this.startInteractive_();
-      // Scan the room once up front (in the background) so questions never
-      // wait on detection. The user can re-scan from the panel.
-      this.scan_();
+      if (xb.core.simulatorRunning || xb.core.renderer.xr.isPresenting) {
+        this.scan_();
+      }
     } else {
       this.setStatus_('no key, playing a scripted demo. add ?key= to talk.');
       this.playLine_(0);
@@ -336,14 +337,17 @@ class AgentHandsDemo extends xb.Script {
   // place the agent in front of the user again on the next frame.
   onXRSessionStarted() {
     this.anchor.reset();
+    if (this.interactive) this.scan_();
   }
 
   onXRSessionEnded() {
     this.anchor.reset();
+    this.scanPending = false;
   }
 
   onSimulatorStarted() {
     this.anchor.reset();
+    if (this.interactive) this.scan_();
   }
 
   // Updates the pointer ray + ring while pointing; hides it otherwise.
@@ -622,9 +626,10 @@ class AgentHandsDemo extends xb.Script {
       // Only offer objects from a scan completed this session; a cache restored
       // from local storage may be from another room, so we do not point at it
       // until a fresh scan confirms what is actually here.
-      const labels = this.world.scanned
-        ? this.world.objects.map((o) => o.label)
-        : [];
+      const labels =
+        this.world.scanned && !this.scanPending
+          ? this.world.objects.map((o) => o.label)
+          : [];
       const seen = labels.length
         ? `Visible objects you can point at: ${labels.join(', ')}.`
         : 'You have not scanned the room yet, so avoid pointing.';
@@ -645,20 +650,60 @@ class AgentHandsDemo extends xb.Script {
     }
   }
 
-  // Scans the room for objects (via the World Understanding module), updating
-  // the status so the user knows what happened. Detection is a Gemini vision
-  // call, so it runs off the conversation's critical path.
   scan_() {
-    // Never scan during a chat turn: detection mutates the shared Gemini
-    // config, which would corrupt an in-flight reply.
+    this.scanPending = true;
+    if (!xb.core.renderer.xr.isPresenting && !xb.core.simulatorRunning) {
+      this.setStatus_('enter XR or the simulator to scan.');
+    } else if (this.busy || this.world.scanning) {
+      this.setStatus_('scan queued...');
+    } else {
+      this.setStatus_('waiting for the camera...');
+    }
+  }
+
+  updateScan_() {
+    // Detection changes the shared Gemini config, so wait for chat to finish.
     if (this.busy || this.world.scanning) return;
+    const xr = xb.core.renderer.xr;
+    if (xr.isPresenting) {
+      const camera = xb.core.deviceCamera;
+      if (
+        !camera?.loaded ||
+        !xb.isDeviceCameraPoseAvailable(camera, xr.getCamera())
+      ) {
+        if (
+          this.scanPending &&
+          (camera?.state === xb.StreamState.ERROR ||
+            camera?.state === xb.StreamState.NO_DEVICES_FOUND)
+        ) {
+          this.scanPending = false;
+          this.setStatus_(
+            'camera unavailable. check camera access and press scan.'
+          );
+        }
+        return;
+      }
+      if (
+        !camera.isUsingXRCameraAccess &&
+        camera.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
+      )
+        return;
+    } else if (!xb.core.simulatorRunning) {
+      return;
+    }
+    if (!this.scanPending) {
+      this.world.maybeAutoScan();
+      return;
+    }
+    this.scanPending = false;
     this.setStatus_('scanning the room for objects...');
     this.world.scan().then(() => {
+      if (this.scanPending || this.busy) return;
       const n = this.world.objects.length;
       this.setStatus_(
-        n
+        this.world.scanned && n
           ? `found ${n} things i can point at. press talk.`
-          : 'press talk and say something to the agent.'
+          : 'no objects found. look at the room and press scan again.'
       );
     });
   }
@@ -713,7 +758,7 @@ class AgentHandsDemo extends xb.Script {
     this.head.setSpeaking(this.conductor.speaking ? 1 : 0);
     this.head.update(dt);
     this.updatePointerViz_();
-    if (this.interactive && !this.busy) this.world.maybeAutoScan();
+    if (this.interactive) this.updateScan_();
     this.ensureDepthMeshNonInteractive_();
   }
 
