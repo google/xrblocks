@@ -16,7 +16,7 @@ import * as xb from 'xrblocks';
 // AgentHands demo: a free-standing pair of agent hands that gesture as the
 // agent speaks.
 //
-// Without a Gemini key it plays a scripted monologue. Provide a key (?key=...)
+// Without a Gemini key it plays a scripted monologue. Enter a key at the prompt
 // to talk to the agent: it replies with [gesture:...] markup, which is parsed
 // into hand gestures played in sync with spoken (TTS) text.
 
@@ -202,7 +202,9 @@ class AgentHandsDemo extends xb.Script {
       // wait on detection. The user can re-scan from the panel.
       this.scan_();
     } else {
-      this.setStatus_('no key, playing a scripted demo. add ?key= to talk.');
+      this.setStatus_(
+        'no key, playing a scripted demo. reload to enter a key.'
+      );
       this.playLine_(0);
     }
   }
@@ -730,9 +732,73 @@ class AgentHandsDemo extends xb.Script {
   }
 }
 
-function start() {
+async function resolveApiKey() {
+  const storageKey = 'gemini-api-key';
+  function saveApiKey(key) {
+    try {
+      localStorage.setItem(storageKey, key);
+      return true;
+    } catch {
+      console.warn('[agent_hands] Could not save the key in this browser.');
+      return false;
+    }
+  }
+
+  const urlKey = new URLSearchParams(window.location.search).get('key');
+  if (urlKey !== null) {
+    saveApiKey(urlKey);
+    return urlKey;
+  }
+  let storageBlocked = false;
+  try {
+    const stored = localStorage.getItem(storageKey);
+    if (stored) return stored;
+  } catch {
+    console.warn('[agent_hands] Browser storage is unavailable.');
+    storageBlocked = true;
+  }
+  try {
+    const res = await fetch('./keys.json', {cache: 'no-store'});
+    if (res.ok) {
+      const {key} = await res.json();
+      if (typeof key === 'string' && key) {
+        if (!storageBlocked) saveApiKey(key);
+        return key;
+      }
+    }
+  } catch {
+    // The local keys.json file is optional.
+  }
+  if (storageBlocked) return '';
+
+  const overlay = document.getElementById('keyOverlay');
+  const input = document.getElementById('keyInput');
+  overlay.style.display = 'flex';
+  const submit = () => {
+    const key = input.value.trim();
+    if (!key) return;
+    if (saveApiKey(key)) {
+      window.location.reload();
+    } else {
+      input.setCustomValidity('Enable browser storage to save the key.');
+      input.reportValidity();
+    }
+  };
+  document.getElementById('keySave').addEventListener('click', submit);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') submit();
+  });
+  document.getElementById('keySkip').addEventListener('click', () => {
+    overlay.style.display = 'none';
+  });
+  input.focus();
+  return '';
+}
+
+async function start() {
   const options = new xb.Options();
   options.enableAI();
+  options.ai.gemini.apiKey = await resolveApiKey();
   // Spatial UI (the control panel) + reticle for pointing at it.
   options.reticles.enabled = true;
   options.sound.speechSynthesizer.enabled = true;
@@ -761,8 +827,7 @@ function start() {
   options.depth.depthMesh.enabled = true;
   options.setAppTitle('Agent Hands');
   options.setAppDescription(
-    'A pair of agent hands that gesture as the agent speaks. Add ?key=... to ' +
-      'talk to it.'
+    'A pair of agent hands that gesture as the agent speaks. Enter a Gemini key to talk to it.'
   );
   options.xrButton.showEnterSimulatorButton = true;
 
