@@ -146,6 +146,7 @@ export * from './simulator/SimulatorOptions';
 export type {SimulatorPointerLockController} from './simulator/SimulatorPointerLockController';
 export type {SimulatorScene} from './simulator/scene/SimulatorScene';
 export type {SimulatorUser} from './simulator/SimulatorUser';
+export {SimulatorUserAction} from './simulator/userActions/SimulatorUserAction';
 export * from './singletons';
 export * from './sound/AudioListener';
 export * from './sound/AudioPlayer';

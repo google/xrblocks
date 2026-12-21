@@ -46,6 +46,9 @@ if (!placed) showPlacementUnavailable();
 ```
 
 The result is a boolean. Treat `false` as a normal no-suitable-surface result.
+
+You can keep a model hidden until placement succeeds. The helper leaves its visibility unchanged and measures only visible descendants. For a `UICard`, set a fixed size if you need to place it before its first layout.
+
 The helper places once; it does not keep the object anchored or facing the
 viewer. Read [Placement scripts](Placement.md) for continuous behavior and
 manipulation rebasing.
