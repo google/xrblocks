@@ -125,7 +125,13 @@ export class CaptionLog {
       parts.push(line);
       const translation =
         this.showTranslations && this.translations.get(this.lineIds[index]);
-      if (translation) parts.push(`${TRANSLATION_MARK} ${translation}`);
+      if (translation) {
+        // Keep the arrow outside the right-to-left run, even with mixed text.
+        const text = /\p{Script=Arabic}/u.test(translation)
+          ? `\u2067${translation}\u2069`
+          : translation;
+        parts.push(`${TRANSLATION_MARK} ${text}`);
+      }
     });
     if (this.interim?.text) parts.push(`${this.interim.text} …`);
     return parts.join('\n');
