@@ -91,9 +91,9 @@ var AgentWorld = class {
 	/** Loads any persisted objects from local storage into the cache. */
 	loadPersisted() {
 		const key = this.opts.storageKey;
-		if (!key || typeof localStorage === "undefined") return;
+		if (!key) return;
 		try {
-			const raw = localStorage.getItem(key);
+			const raw = globalThis.localStorage?.getItem(key);
 			if (!raw) return;
 			const data = JSON.parse(raw);
 			if (!Array.isArray(data)) return;
@@ -158,13 +158,13 @@ var AgentWorld = class {
 	}
 	persist_() {
 		const key = this.opts.storageKey;
-		if (!key || typeof localStorage === "undefined") return;
+		if (!key) return;
 		try {
 			const data = this.objects.map((o) => ({
 				label: o.label,
 				point: o.point ? o.point.toArray() : null
 			}));
-			localStorage.setItem(key, JSON.stringify(data));
+			globalThis.localStorage?.setItem(key, JSON.stringify(data));
 		} catch {}
 	}
 	now_() {
