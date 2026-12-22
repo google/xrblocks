@@ -32,6 +32,8 @@ jobs:
     name: e2e (${{ matrix.group }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      GNM_REVISION: 35ab2adcfd38ebc8741b89c8fa96b19e39076cf8
     # Groups are balanced by measured runtime rather than Playwright's
     # count-based --shard, because most sim-webgpu cases are skipped. New xr-*
     # files land in `webxr`; any other new file lands in `simulator: other`.
@@ -75,6 +77,26 @@ jobs:
       # adds fonts no test asserts on, and its apt mirror fetch can take minutes.
       - name: Install Playwright Chromium
         run: npx playwright install chromium
+
+      - name: Cache GNM model files
+        if: matrix.id == 'webxr'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: samples/avatar_lab/gnm/assets/gnm_*_web.bin
+          key: gnm-${{ env.GNM_REVISION }}
+
+      - name: Download missing GNM model files
+        if: matrix.id == 'webxr'
+        run: |
+          base="https://raw.githubusercontent.com/xrblocks/assets-gnm/$GNM_REVISION"
+          mkdir -p samples/avatar_lab/gnm/assets
+          for file in gnm_head_web.bin gnm_samplers_web.bin; do
+            path="samples/avatar_lab/gnm/assets/$file"
+            if [[ ! -s "$path" ]]; then
+              curl --fail --silent --show-error --retry 3 "$base/$file" -o "$path"
+              test -s "$path"
+            fi
+          done
 
       - name: Run E2E suite
         run: npm run test:e2e -- ${{ matrix.args }}
