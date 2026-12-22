@@ -32,6 +32,7 @@ const REST_ROLL_Z = 0;
 // Silence (ms) after the user stops talking before we send their speech, so a
 // pause mid-sentence doesn't cut them off.
 const SPEECH_SILENCE_MS = 1000;
+const CAMERA_WAIT_S = 5;
 
 // localStorage key the World Understanding module persists grounded objects to,
 // so the agent has something to point at immediately on reload (a fresh scan
@@ -178,15 +179,15 @@ class AgentHandsDemo extends xb.Script {
         const detector = xb.core.world?.objects;
         const camera = xb.core.deviceCamera;
         if (!camera?.isUsingXRCameraAccess || !detector) return detector;
-        // Raw WebXR camera images are only readable during an XR frame.
-        // getSnapshot() alone would reuse the previous capture, or return null.
+        // Cache the pixels during the XR frame. Detection freezes pose and
+        // depth before Gemini starts encoding that image to base64.
         return {
           runDetection: async () => {
-            const base64 = await camera.captureSnapshot({
-              outputFormat: 'base64',
+            const image = await camera.captureSnapshot({
+              outputFormat: 'imageData',
             });
-            if (!base64) throw new Error('No XR camera frame available.');
-            return detector.runDetection({snapshot: {base64}});
+            if (!image) throw new Error('No XR camera frame available.');
+            return detector.runDetection();
           },
         };
       },
@@ -635,7 +636,9 @@ class AgentHandsDemo extends xb.Script {
           : [];
       const seen = labels.length
         ? `Visible objects you can point at: ${labels.join(', ')}.`
-        : 'You have not scanned the room yet, so avoid pointing.';
+        : this.scanPending
+          ? 'A room scan is pending, so avoid pointing.'
+          : 'No objects are confirmed, so avoid pointing.';
       const result = await xb.core.ai.query({
         prompt: `${META_INSTRUCTION}\n\n${seen}\n\nUser: ${userText}\nAssistant:`,
       });
@@ -655,6 +658,7 @@ class AgentHandsDemo extends xb.Script {
 
   scan_() {
     this.scanPending = true;
+    this.cameraWait = 0;
     if (!xb.core.renderer.xr.isPresenting && !xb.core.simulatorRunning) {
       this.setStatus_('enter XR or the simulator to scan.');
     } else if (this.busy || this.world.scanning) {
@@ -664,7 +668,7 @@ class AgentHandsDemo extends xb.Script {
     }
   }
 
-  updateScan_() {
+  updateScan_(dt) {
     // Detection changes the shared Gemini config, so wait for chat to finish.
     if (this.busy || this.world.scanning) return;
     const xr = xb.core.renderer.xr;
@@ -672,25 +676,25 @@ class AgentHandsDemo extends xb.Script {
       const camera = xb.core.deviceCamera;
       if (
         !camera?.loaded ||
-        !xb.isDeviceCameraPoseAvailable(camera, xr.getCamera())
+        !xb.isDeviceCameraPoseAvailable(camera, xr.getCamera()) ||
+        (!camera.isUsingXRCameraAccess &&
+          camera.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA)
       ) {
+        if (!this.scanPending) return;
+        this.cameraWait += dt;
         if (
-          this.scanPending &&
-          (camera?.state === xb.StreamState.ERROR ||
-            camera?.state === xb.StreamState.NO_DEVICES_FOUND)
+          this.cameraWait >= CAMERA_WAIT_S ||
+          camera?.state === xb.StreamState.ERROR ||
+          camera?.state === xb.StreamState.NO_DEVICES_FOUND
         ) {
           this.scanPending = false;
+          this.world.scanned = false;
           this.setStatus_(
             'camera unavailable. check camera access and press scan.'
           );
         }
         return;
       }
-      if (
-        !camera.isUsingXRCameraAccess &&
-        camera.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
-      )
-        return;
     } else if (!xb.core.simulatorRunning) {
       return;
     }
@@ -699,12 +703,19 @@ class AgentHandsDemo extends xb.Script {
       return;
     }
     this.scanPending = false;
+    // AgentWorld keeps its cached objects on failure. Only a successful
+    // detection should confirm them for this request.
+    this.world.scanned = false;
     this.setStatus_('scanning the room for objects...');
     this.world.scan().then(() => {
       if (this.scanPending || this.busy) return;
+      if (!this.world.scanned) {
+        this.setStatus_('scan failed. press scan to try again.');
+        return;
+      }
       const n = this.world.objects.length;
       this.setStatus_(
-        this.world.scanned && n
+        n
           ? `found ${n} things i can point at. press talk.`
           : 'no objects found. look at the room and press scan again.'
       );
@@ -718,7 +729,9 @@ class AgentHandsDemo extends xb.Script {
     this.setStatus_(`agent: "${text}"`);
     const duration = estimateSpeechDuration(text);
     const steps = buildGestureSteps(text, gestures, duration, (label) =>
-      this.world.pointFor(label)
+      this.world.scanned && !this.scanPending
+        ? this.world.pointFor(label)
+        : null
     );
     this.conductor.speak(text, steps, duration);
   }
@@ -761,7 +774,7 @@ class AgentHandsDemo extends xb.Script {
     this.head.setSpeaking(this.conductor.speaking ? 1 : 0);
     this.head.update(dt);
     this.updatePointerViz_();
-    if (this.interactive) this.updateScan_();
+    if (this.interactive) this.updateScan_(dt);
     this.ensureDepthMeshNonInteractive_();
   }
 

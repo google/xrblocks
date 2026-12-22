@@ -14,7 +14,7 @@ The hands and orb stay where they first appear in the room. If they are out of v
 
 The demo itself is scene glue (lighting, the world-locked rig, the pointer visualization, the spatial control panel, and the microphone wiring) on top of five modules in [`src/addons/agenthands/`](../../src/addons/agenthands/):
 
-- **World understanding** (`AgentWorld`): scans when you enter XR or the simulator and rescans as you move. The demo uses the detector's 3D positions from the scan, even if you turn your head before the results arrive. Press **scan** to refresh the targets. If a scan or chat request is in progress, the demo queues one more scan.
+- **World understanding** (`AgentWorld`): scans when you enter XR or the simulator and rescans as you move. The demo uses the detector's 3D positions from the scan, even if you turn your head before the results arrive. Press **scan** to refresh the targets. If a scan or chat request is in progress, the demo queues one more scan. If the camera isn't ready after five seconds or capture fails, press **scan** to retry.
 - **Response parser** (`buildGestureSteps` in `AgentGestures`): turns the reply's inline markup into an ordered, timed list of gesture steps, with each point target resolved to a world position.
 - **TTS timestamp matcher** (`AgentSpeechConductor`): plays the gesture timeline and tightens it to the spoken words using the synthesizer's word boundaries.
 - **Gesture animator** (`AgentGestureAnimator`): turns each step into hand movement (poses, motions, and pointing) and tracks which hand is pointing, for the pointer visualization and the orb's gaze.
