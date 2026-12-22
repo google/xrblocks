@@ -171,9 +171,9 @@ export class AgentWorld {
   /** Loads any persisted objects from local storage into the cache. */
   loadPersisted() {
     const key = this.opts.storageKey;
-    if (!key || typeof localStorage === 'undefined') return;
+    if (!key) return;
     try {
-      const raw = localStorage.getItem(key);
+      const raw = globalThis.localStorage?.getItem(key);
       if (!raw) return;
       const data = JSON.parse(raw) as PersistedObject[];
       if (!Array.isArray(data)) return;
@@ -186,7 +186,7 @@ export class AgentWorld {
             : null,
         }));
     } catch {
-      // Ignore malformed storage.
+      // Ignore blocked storage or malformed data.
     }
   }
 
@@ -266,13 +266,13 @@ export class AgentWorld {
 
   private persist_() {
     const key = this.opts.storageKey;
-    if (!key || typeof localStorage === 'undefined') return;
+    if (!key) return;
     try {
       const data: PersistedObject[] = this.objects.map((o) => ({
         label: o.label,
         point: o.point ? o.point.toArray() : null,
       }));
-      localStorage.setItem(key, JSON.stringify(data));
+      globalThis.localStorage?.setItem(key, JSON.stringify(data));
     } catch {
       // Ignore storage failures (quota, private mode, etc.).
     }

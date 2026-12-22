@@ -1,12 +1,14 @@
 # Agent Hands
 
-A free-standing pair of agent hands and a glowing orb that gesture while the agent talks and point at real things in the room. Without a Gemini key the demo plays a short scripted monologue of hand poses so you can see the hands move; add `?key=...` and you get the full loop: you talk, Gemini replies with inline gesture markup, the reply is spoken, and the hands gesture in sync with the spoken words while pointing at detected objects.
+A free-standing pair of agent hands and a glowing orb that gesture while the agent talks and point at real things in the room. Without a Gemini key the demo plays a short scripted monologue of hand poses so you can see the hands move. With a key, you talk, Gemini replies with inline gesture markup, and the hands gesture in sync with the spoken reply while pointing at detected objects.
 
 This demo ports the idea from AgentHands (Liu et al., CHI 2026, [paper](https://www.duruofei.com/papers/Liu_AgentHands-GeneratingInteractiveHandsGesturesForSpatiallyGroundedAgentConversationsInXR_CHI2026.pdf)) to the open web on three.js and WebXR. The paper's insight is that an agent feels more present when it can gesture and physically point at things in your space rather than only talk at you. It drives the gestures from a language model through inline markup, grounds them to real objects, and keeps the embodiment deliberately minimal, a calm orb as the locus of attention plus translucent hands and no face, so it does not tip into the uncanny.
 
 ## Running
 
-Serve the repo root and open `/demos/agent_hands/`. The demo runs in the desktop simulator and on Android XR. Use the **talk** and **scan** buttons on the spatial panel, or the on-screen controls. Add `?key=YOUR_GEMINI_KEY` to the URL for the interactive loop; without a key it plays the scripted demo.
+Serve the repo root and open `/demos/agent_hands/`. Enter a Gemini API key in the prompt to talk to the agent, or skip it for the scripted demo. Use the **talk** and **scan** buttons on the spatial panel or the on-screen controls.
+
+For local prototyping, the demo saves the key in your browser's local storage and reads it directly on reload. If your browser blocks storage, you can still watch the scripted demo. If you supply `?key=...` yourself, the key remains visible in the URL. Don't share that link.
 
 The hands and orb stay where they first appear in the room. If they are out of view when you press **talk** (or **replay** without a key), they come back in front of you. To have them turn to face you as you move, set `FACE_USER` in `main.js` or turn on **face me** on the panel. To have them follow you instead of staying put, set `FOLLOW_USER` or turn on **follow me**; they face you while they follow.
 
