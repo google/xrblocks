@@ -588,6 +588,22 @@ export class SimulatorHands {
     );
     this.handPosePanelElement = undefined;
     this.onHandednessChanged = undefined;
+    if (this.input?.hands) {
+      this.input.hands[0]?.dispatchEvent?.({
+        type: 'disconnected',
+        data: {
+          hand: this.leftXRHand,
+          handedness: 'left',
+        } as XRInputSource,
+      });
+      this.input.hands[1]?.dispatchEvent?.({
+        type: 'disconnected',
+        data: {
+          hand: this.rightXRHand,
+          handedness: 'right',
+        } as XRInputSource,
+      });
+    }
     disposeObjectChildren(this.leftController);
     disposeObjectChildren(this.rightController);
     this.leftController.removeFromParent();

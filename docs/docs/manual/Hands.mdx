@@ -17,28 +17,32 @@ To enable hand tracking, set the corresponding options in your [`Options`](/api/
 import * as xb from 'xrblocks';
 
 const options = new xb.Options();
-options.enableHands();
+options.enableHandsVisualization();
 
-// Optional visualization settings
-options.hands.enabled = true;
-options.hands.visualization = true; // Render hand groups
-options.hands.visualizeJoints = true; // Render joint spheres
-options.hands.visualizeMeshes = true; // Render skinned hand meshes
+// Optional customization for stylized hand meshes
+options.hands.mesh.compositeMode = 'overVirtual'; // Default: 'overVirtual' or 'always'
+options.hands.mesh.outlineColor = 0xffffff;
+options.hands.mesh.outlineOpacity = 0.9;
+options.hands.mesh.outlineThickness = 0.0015;
+options.hands.mesh.outlineDepthBias = 0.02;
+options.hands.mesh.fillColor = 0xffffff;
+options.hands.mesh.fillOpacity = 0.25;
+options.hands.mesh.wristFade = true;
 
 xb.init(options);
 ```
 
-`enableHands()` requests `hand-tracking` as an optional WebXR feature. Browsers that cannot grant it can still enter XR and use their available controllers or screen-tap input. Hand joints and direct-touch interactions are unavailable until tracking data is present, so check returned joints before using them. An app that cannot operate without tracked hands can explicitly add `'hand-tracking'` to `options.webxrRequiredFeatures`.
+`enableHands()` requests `hand-tracking` as an optional WebXR feature. `enableHandsVisualization()` enables hand tracking and turns on stylized hand mesh rendering (an on-screen white silhouette outline with a slightly white translucent infill, using the WebXR generic-hand rig). Browsers that cannot grant `hand-tracking` can still enter XR and use their available controllers or screen-tap input. Hand joints and direct-touch interactions are unavailable until tracking data is present, so check returned joints before using them. An app that cannot operate without tracked hands can explicitly add `'hand-tracking'` to `options.webxrRequiredFeatures`.
 
-To test hand tracking on a desktop browser using the simulator, configure the default mode to POSE mode:
+By default, `options.hands.mesh.compositeMode` uses `'overVirtual'`, which applies hardware `source-atop` blending on-screen so stylized hands appear only over virtual content in passthrough AR without adding off-screen passes. Set `options.hands.mesh.compositeMode = 'always'` for standard alpha blending over both virtual content and passthrough, or set `options.hands.mesh.style = 'default'` to keep the raw glTF material.
+
+To test hand tracking on a desktop browser using the simulator, configure the default mode to POSE or CONTROLLER mode:
 
 ```javascript
 options.simulator.defaultMode = xb.SimulatorMode.POSE;
 ```
 
-The simulator renders its own hand meshes. `options.hands.visualization`,
-`visualizeJoints`, and `visualizeMeshes` configure native WebXR hand visuals.
-The simulator does not require these options to display its own hand meshes.
+The simulator renders its own background hand meshes in the simulator scene. When `options.hands.visualization` and `options.hands.visualizeMeshes` are enabled, the stylized hand overlay also renders in the main scene on desktop whenever simulator hands are visible.
 
 ---
 

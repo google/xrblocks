@@ -534,7 +534,6 @@ async function start() {
   options.gestures.setGestureEnabled('point', true);
   options.gestures.setGestureEnabled('spread', true);
   options.hands.visualization = true;
-  options.hands.visualizeJoints = true;
   options.hands.visualizeMeshes = true;
   options.simulator.defaultMode = xb.SimulatorMode.POSE;
 
