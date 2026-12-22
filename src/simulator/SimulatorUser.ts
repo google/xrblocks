@@ -29,6 +29,10 @@ export class SimulatorUser extends Script {
     return id == this.journeyId;
   }
 
+  /**
+   * Runs each action sequentially, awaiting dependency-injected `init()` before
+   * `play()`. Rejects if an action declares a missing required dependency.
+   */
   async loadJourney(actions: SimulatorUserAction[]) {
     console.log('Load journey');
     const currentJourneyId = ++this.journeyId;
@@ -37,7 +41,12 @@ export class SimulatorUser extends Script {
       this.isOnJourneyId(currentJourneyId) && i < actions.length;
       ++i
     ) {
-      callInitWithDependencyInjection(actions[i], this.registry, undefined);
+      await callInitWithDependencyInjection(
+        actions[i],
+        this.registry,
+        undefined
+      );
+      if (!this.isOnJourneyId(currentJourneyId)) break;
       await actions[i].play({
         simulatorUser: this,
         journeyId: currentJourneyId,

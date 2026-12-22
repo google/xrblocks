@@ -270,12 +270,17 @@ export class World extends Script {
 
   /**
    * Samples horizontal planes once without moving or revealing the object.
-   * The entire plane-local bounding footprint must fit at a clear candidate.
+   * This synchronous query returns `no-plane` before World initializes or
+   * when no eligible plane is available.
+   *
+   * The full footprint must fit on the plane. The obstacle check uses visible
+   * scene meshes but skips the detected room mesh.
    * Copy the returned parent-local position and quaternion without changing scale.
    *
-   * `no-plane` means no eligible plane, `no-bounds` means no measurable content,
-   * `no-fit` means no supported sampled pose, and `blocked` means every fitting
-   * pose intersected a scene obstacle.
+   * `no-bounds` means the object has no measurable content. `no-fit` means
+   * no sampled pose fits, the object has a zero scale axis, or its parent's
+   * world matrix is singular. `blocked` means every fitting pose overlaps
+   * a scene obstacle.
    */
   findHorizontalPlacement(object: THREE.Object3D): HorizontalPlacementResult {
     return findHorizontalPlacement(
@@ -293,7 +298,7 @@ export class World extends Script {
    * Places an object onto a suitable horizontal plane in the environment.
    * Unlike `findHorizontalPlacement`, it allows the object to overhang the plane.
    * It prioritizes planes in front of the user, prefers tables/elevated surfaces over floors,
-   * and ensures the object does not intersect other existing objects or other planes in the scene.
+   * and checks visible scene meshes for overlap, excluding the detected room mesh.
    * If placement fails in the current frame, it continues retrying frame-by-frame until the timeout is reached.
    *
    * @param objectToPlace - The Three.js Object3D to place.
