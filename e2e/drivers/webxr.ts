@@ -1,5 +1,4 @@
 import type {Page} from '@playwright/test';
-import {fileURLToPath} from 'node:url';
 import type {
   CompoundControl,
   FrameStats,
@@ -89,16 +88,16 @@ export async function installEmulatedHeadset(
   // IWER must exist before the app runs: this is what makes the SDK take
   // its WebXR path instead of the desktop simulator.
   await page.addInitScript({
-    path: fileURLToPath(
-      new URL('../../node_modules/iwer/build/iwer.js', import.meta.url)
-    ),
+    path: new URL('../../node_modules/iwer/build/iwer.js', import.meta.url)
+      .pathname,
   });
   // The Synthetic Environment Module emulates planes, meshes, hit-test,
   // and depth; it attaches to the IWER namespace and needs IWER first.
   await page.addInitScript({
-    path: fileURLToPath(
-      new URL('../../node_modules/@iwer/sem/build/iwer-sem.js', import.meta.url)
-    ),
+    path: new URL(
+      '../../node_modules/@iwer/sem/build/iwer-sem.js',
+      import.meta.url
+    ).pathname,
   });
   await page.addInitScript((environmentBlendMode) => {
     type SemInstance = {
