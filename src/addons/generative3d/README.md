@@ -1,6 +1,6 @@
 # Generative 3D Addon (`xrblocks/addons/generative3d`)
 
-Generates and iteratively edits watertight, UV-baked Three.js 3D meshes from 4-angle orthographic texture, depth, and normal maps produced by **Gemini Nano Banana 3** (`gemini-nano-banana-3`), running CPU mesh fusion and texture baking off the main thread in a zero-dependency Web Worker.
+Generates, iteratively edits, and **auto-rigs & animates** watertight, UV-baked Three.js 3D meshes 100% client-side in TypeScript/JavaScript using **Gemini Nano Banana 3** (`gemini-nano-banana-3`) and **Gemini Vision** (`gemini-4-neon`), running CPU mesh fusion and texture baking off the main thread in a zero-dependency Web Worker.
 
 ## Pipeline
 
@@ -10,12 +10,20 @@ Generates and iteratively edits watertight, UV-baked Three.js 3D meshes from 4-a
    - **Iterative editing (`generator.edit()`)**: Conditions Nano Banana 3 on the current turnaround strip to apply color, material, or geometry changes across all 4 views while locking pose and scale.
 2. **Slicing & per-row depth calibration (`MultiViewSlicer`, `NormalDepthFusion`)**: Uses native alpha silhouettes (or depth + border flood-fill consensus), cross-registers tile bounds, anchors every horizontal depth slice to its orthogonal silhouette envelope, and refines surface detail with screened-Poisson normal integration.
 3. **Off-main-thread volumetric fusion & UV atlas baking (`ReconstructionWorker`, `SurfaceNets`, `AtlasBaker`)**: Fuses 2D visual-hull distance transforms and depth carving into a 3D SDF, extracts a watertight Surface Nets mesh with small-island pruning and Taubin smoothing, and bakes a seamless 2×2 UV atlas (`map` + `ObjectSpaceNormalMap`) onto a standard `THREE.MeshStandardMaterial` (compatible with WebGL, WebGPU, depth occlusion, and glTF export).
+4. **Online Auto-Rigging & Procedural Animation (`AutoRigPipeline`, `MultiViewCalibration`, `SkeletonTriangulation`, `AutoSkinner`, `ProceduralAnimator`)**:
+   - **Multi-view calibration**: Captures calibrated offscreen `THREE.WebGLRenderer` perspective views (including elevated 3/4 views for winged/quadruped creatures) OR reuses `NanoBanana3DGenerator`'s 4 orthographic turnaround tiles directly with zero GPU re-render.
+   - **2D→3D skeleton estimation & BVH refinement**: Discovers creature topology dynamically (or uses canonical `HUMANOID_TOPOLOGY`, `DRAGON_TOPOLOGY`, `QUADRUPED_TOPOLOGY` presets), regresses 2D keypoints across views via `gemini-4-neon` (or optional Nano Banana 3 X-ray overlay + RGBA color-blob CV via `NanoBananaSkeletonOverlay`), triangulates with pairwise parallax consensus + Huber LM + automatic L/R swap & symmetry checks, and snaps every joint inside the mesh volume using a pure-TS AABB BVH.
+   - **Pure-TS geodesic-Laplacian auto-skinning (`autoSkinMesh`)**: Welds UV-split seam vertices so seams never tear, computes capsule-radius Voronoi seeds + CSR surface-graph Dijkstra geodesic distances + harmonic Laplacian diffusion, locks humanoid heads/glasses rigidly onto `head`, isolates creature wings and legs by semantic chain, normalizes top-4 WebGL/glTF skin weights, and automatically adapts `THREE.ObjectSpaceNormalMap` materials for skeletal deformation.
+   - **Procedural animation clips & X-Ray overlay**: Generates seamless looping `THREE.AnimationClip`s (`Walk`, `Idle`, `Wave` for humanoids; `Fly`, `Walk`, `Idle` for winged/quadruped creatures) driven by `THREE.AnimationMixer`, plus a toggleable live 3D X-Ray skeleton overlay.
 
 ## Usage
 
 ```js
 import * as xb from 'xrblocks';
-import {NanoBanana3DGenerator} from 'xrblocks/addons/generative3d/index.js';
+import {
+  AutoRigPipeline,
+  NanoBanana3DGenerator,
+} from 'xrblocks/addons/generative3d/index.js';
 
 const generator = new NanoBanana3DGenerator();
 const obj = await generator.generate(xb.ai, 'a red ceramic dragon figurine', {
@@ -31,8 +39,19 @@ const edited = await generator.edit(
 );
 obj.dispose();
 viewer.setContent(edited.mesh);
+
+// Online 100% client-side auto-rigging & animation:
+const rigger = new AutoRigPipeline();
+const rigged = await rigger.rig(xb.ai, edited.mesh, {
+  renderer: xb.core.renderer.isWebGLRenderer ? xb.core.renderer : null,
+  generatedResult: edited,
+  topology: 'auto',
+});
+rigged.playClip();
+viewer.setContent(rigged.rig.rootGroup);
+// Inside your Script.update(): rigged.update(dt);
 ```
 
 ## Demo
 
-See [`demos/nano_banana_3d/`](../../../demos/nano_banana_3d/) for a simple voice-driven generation and editing demo using XR Blocks UI.
+See [`demos/nano_banana_3d/`](../../../demos/nano_banana_3d/) for a voice-driven generation, iterative editing, and live auto-rigging demo using XR Blocks UI.

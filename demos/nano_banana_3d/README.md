@@ -1,6 +1,6 @@
 # 3D Object Generation with Nano Banana
 
-Voice-driven 3D object generation and iterative editing for XR Blocks powered by **Gemini Nano Banana 3** (`gemini-nano-banana-3`) and [`xrblocks/addons/generative3d`](../../src/addons/generative3d/README.md).
+Voice-driven 3D object generation, iterative editing, and **online client-side auto-rigging & animation** for XR Blocks powered by **Gemini Nano Banana 3** (`gemini-nano-banana-3`), **Gemini Vision** (`gemini-4-neon`), and [`xrblocks/addons/generative3d`](../../src/addons/generative3d/README.md).
 
 ## How it works
 
@@ -10,7 +10,8 @@ Voice-driven 3D object generation and iterative editing for XR Blocks powered by
    - **Step 2**: Nano Banana 3 generates pixel-locked `4:1` 2K depth and camera-space OpenGL normal strips in parallel from that exact albedo strip.
 3. **Off-main-thread Web Worker meshing & UV baking**: `xrblocks/addons/generative3d` runs volumetric visual-hull + depth/normal fusion, Surface Nets extraction, small-island pruning, and 1024×1024 2×2 UV atlas baking (`map` + `ObjectSpaceNormalMap`) inside a zero-dependency Web Worker.
 4. **Iterative voice editing**: Tap **Edit** on any generated object to modify its colors, materials, or accessories by voice (e.g., _"turn it emerald green with gold wings and add a tiny golden crown"_) while locking pose and scale across all four views.
-5. The reconstructed 3D mesh mounts on `xb.ModelViewer` so you can grab, move, rotate, and scale it.
+5. **Online Auto-Rigging & Animation**: Tap **Auto-Rig** on any generated character or creature to run 100% client-side multi-view calibration, Gemini topology discovery + 2D keypoint regression, Huber-LM 3D triangulation + pure-TS BVH interior snapping, geodesic-Laplacian UV-seam-preserving skinning (`THREE.SkinnedMesh`), and live procedural animations (**Clip** switcher for `Walk`/`Idle`/`Wave` or `Fly`/`Walk`/`Idle`, **Play/Pause**, and **X-Ray** skeleton overlay).
+6. The reconstructed (or rigged & animated) 3D mesh mounts on `xb.ModelViewer` so you can grab, move, rotate, and scale it.
 
 ## Running locally
 
