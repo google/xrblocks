@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.26.0
-* @commitid 7ef20ae
-* @builddate 2026-12-22T20:43:25.049Z
+* @commitid 4a5a315
+* @builddate 2026-12-23T23:55:21.670Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -44,7 +44,7 @@ or generate from primitive shapes of use vox formats for voxels or
 lego-styles.
 */
 import { J as Script } from "./PanelBackfaceVisibility.js";
-import { Et as WaitFrame, Nt as Interaction, V as callInitWithDependencyInjection, c as SIMULATOR_HAND_POSE_ROTATIONS, h as World, ht as Depth, kt as Registry, l as applySimulatorHandPoseRotationConstraints, mt as Reticle, qt as Options, sr as XRDeviceCamera, st as Input, t as ModelLoader, tt as Physics, u as resolveSimulatorHandPoseRotations } from "./ModelLoader.js";
+import { Et as WaitFrame, Nt as Interaction, V as callInitWithDependencyInjection, c as SIMULATOR_HAND_POSE_ROTATIONS, cr as XRDeviceCamera, h as World, ht as Depth, kt as Registry, l as applySimulatorHandPoseRotationConstraints, mt as Reticle, qt as Options, st as Input, t as ModelLoader, tt as Physics, u as resolveSimulatorHandPoseRotations } from "./ModelLoader.js";
 import { _ as hasInitialCameraPositionOverride, a as SetSimulatorPlaneTrackingModeEvent, c as SetSimulatorModeEvent, d as SimulatorHandPoseChangeRequestEvent, f as SetSimulatorEnvironmentEvent, h as SimulatorOptions, i as SetSimulatorTwoFingerWalkEvent, l as SetSimulatorDayNightEvent, n as SimulatorHandPose, o as SetSimulatorHandPhysicsEvent, r as SetSimulatorTouchJoystickEvent, s as ShowSimulatorInstructionsEvent, u as SetSimulatorTimeOfDayEvent, v as hasNavMeshEyeHeightOverride, w as HAND_JOINT_NAMES, y as Keycodes } from "./HandPoses.js";
 import { i as disposeObjectTree, l as isWebGPURenderer, r as disposeObjectChildren } from "./ThreeDisposal.js";
 import { n as BaseSimulatorCompositor, t as WebGLDirectCompositor } from "./WebGLDirectCompositor.js";
@@ -1713,13 +1713,17 @@ var SimulatorHands = class {
 	showHands() {
 		this.leftController.visible = true;
 		this.rightController.visible = true;
-		for (const hand of this.input.hands) if (hand) hand.visible = true;
+		if (this.input?.hands) {
+			for (const hand of this.input.hands) if (hand) hand.visible = true;
+		}
 		this.updateHandPosePanel();
 	}
 	hideHands() {
 		this.leftController.visible = false;
 		this.rightController.visible = false;
-		for (const hand of this.input.hands) if (hand) hand.visible = false;
+		if (this.input?.hands) {
+			for (const hand of this.input.hands) if (hand) hand.visible = false;
+		}
 		this.updateHandPosePanel();
 	}
 	updateHandPosePanel() {
@@ -1742,6 +1746,27 @@ var SimulatorHands = class {
 		this.handPosePanelElement?.removeEventListener(SimulatorHandPoseChangeRequestEvent.type, this.onHandPoseChangeRequest);
 		this.handPosePanelElement = void 0;
 		this.onHandednessChanged = void 0;
+		this.hideHands();
+		if (this.input?.hands) {
+			for (const hand of this.input.hands) {
+				if (!hand?.joints) continue;
+				for (const joint of Object.values(hand.joints)) if (joint) joint.visible = false;
+			}
+			this.input.hands[0]?.dispatchEvent?.({
+				type: "disconnected",
+				data: {
+					hand: this.leftXRHand,
+					handedness: "left"
+				}
+			});
+			this.input.hands[1]?.dispatchEvent?.({
+				type: "disconnected",
+				data: {
+					hand: this.rightXRHand,
+					handedness: "right"
+				}
+			});
+		}
 		disposeObjectChildren(this.leftController);
 		disposeObjectChildren(this.rightController);
 		this.leftController.removeFromParent();

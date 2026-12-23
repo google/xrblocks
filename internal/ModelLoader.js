@@ -15,8 +15,8 @@
 *
 * @file xrblocks.js
 * @version v0.26.0
-* @commitid 7ef20ae
-* @builddate 2026-12-22T20:43:25.049Z
+* @commitid 4a5a315
+* @builddate 2026-12-23T23:55:21.670Z
 * @description XR Blocks SDK, built from source with the above commit ID.
 * @agent When using with Gemini to create XR apps, use **Gemini Canvas** mode,
 * and follow rules below:
@@ -49,6 +49,7 @@ import { C as Hands, E as deepMerge, T as deepFreeze$1, b as DEFAULT_ENVIRONMENT
 import { c as isWebGPUBackendActive, i as disposeObjectTree, l as isWebGPURenderer, o as RendererHolder, r as disposeObjectChildren, s as assertWebGLRenderer, t as disposeMaterial, u as isSerializerRenderer } from "./ThreeDisposal.js";
 import { i as ensureWebGPUUIMaterials, w as glslFloat } from "./PanelMaterialFactory.js";
 import { t as RETICLE_GRADIENT_START_RATIO } from "./ReticleConstants.js";
+import { t as applyStylizedHandAppearance } from "./HandMeshVisual.js";
 import * as THREE from "three";
 import { FullScreenQuad, Pass } from "three/addons/postprocessing/Pass.js";
 import { XRControllerModelFactory } from "three/addons/webxr/XRControllerModelFactory.js";
@@ -2661,12 +2662,29 @@ const xrDepthMeshPhysicsOptions = deepFreeze$1(new DepthOptions({
 }));
 //#endregion
 //#region src/input/HandsOptions.ts
+/** Configuration for stylized tracked hand mesh rendering. */
+var HandMeshVisualizationOptions = class {
+	constructor(options) {
+		this.style = "outline";
+		this.outlineColor = 16777215;
+		this.outlineOpacity = .9;
+		this.outlineThickness = .0015;
+		this.outlineDepthBias = .02;
+		this.fillColor = 16777215;
+		this.fillOpacity = .25;
+		this.compositeMode = "overVirtual";
+		this.wristFade = true;
+		this.wristFadeLength = .03;
+		this.renderOrder = 1e9;
+		deepMerge(this, options);
+	}
+};
 var HandsOptions = class {
 	constructor(options) {
 		this.enabled = false;
 		this.visualization = false;
-		this.visualizeJoints = false;
-		this.visualizeMeshes = false;
+		this.visualizeMeshes = true;
+		this.mesh = new HandMeshVisualizationOptions();
 		this.debugging = false;
 		deepMerge(this, options);
 	}
@@ -2678,9 +2696,16 @@ var HandsOptions = class {
 		this.enabled = true;
 		return this;
 	}
-	enableHandsVisualization() {
+	/**
+	* Enables hand tracking and stylized hand mesh visualization.
+	* @param meshOptions - Optional overrides for hand mesh appearance.
+	* @returns The instance for chaining.
+	*/
+	enableHandsVisualization(meshOptions) {
 		this.enabled = true;
 		this.visualization = true;
+		this.visualizeMeshes = true;
+		if (meshOptions) deepMerge(this.mesh, meshOptions);
 		return this;
 	}
 };
@@ -4852,6 +4877,15 @@ var Options = class {
 	*/
 	enableHands() {
 		this.hands.enabled = true;
+		return this;
+	}
+	/**
+	* Enables hand tracking and stylized hand mesh visualization.
+	* @param meshOptions - Optional overrides for hand mesh appearance.
+	* @returns The instance for chaining.
+	*/
+	enableHandsVisualization(meshOptions) {
+		this.hands.enableHandsVisualization(meshOptions);
 		return this;
 	}
 	/**
@@ -12864,6 +12898,8 @@ var Input = class {
 		this.activeControllers = new ActiveControllers();
 		this.reticles = new Reticles();
 		this.ownedReticles = new Set(this.gazeController.reticle ? [this.gazeController.reticle] : []);
+		this.handMeshVisualHandles = /* @__PURE__ */ new Set();
+		this.handModelCleanups = [];
 		this.raySourceInputs = [];
 		this.raySourceSlots = /* @__PURE__ */ new Map();
 		this.directTouchInputs = [];
@@ -12929,30 +12965,74 @@ var Input = class {
 					this.controllerHands.push(hand);
 					this.activeControllers.add(hand);
 				}
-				if (options.hands.visualization) {
-					if (options.hands.visualizeJoints) {
-						console.log("Visualize hand joints.");
-						const handModelFactory = new XRHandModelFactory();
-						for (let i = 0; i < NUM_CONTROLLER_SLOTS; ++i) {
-							const handModel = handModelFactory.createHandModel(this.controllerHands[i], "boxes");
-							handModel.xb = {
-								...handModel.xb,
-								pointerEvents: "none"
-							};
-							this.controllerHands[i].add(handModel);
+				if (options.hands.visualization && options.hands.visualizeMeshes) {
+					console.log("Visualize hand meshes.");
+					const meshOptions = options.hands.mesh;
+					const useStylizedMesh = meshOptions.style === "outline";
+					let handVisualsDisposed = false;
+					const handVisualByModel = /* @__PURE__ */ new Map();
+					const handSpaceByModel = /* @__PURE__ */ new Map();
+					const connectedSpaces = /* @__PURE__ */ new Set();
+					const handModelFactory = new XRHandModelFactory(null, (object) => {
+						const handModel = object.parent;
+						const expectedSpace = handModel ? handSpaceByModel.get(handModel) : void 0;
+						if (handVisualsDisposed || !handModel || !expectedSpace || handModel.parent !== expectedSpace || !connectedSpaces.has(expectedSpace)) {
+							object.removeFromParent();
+							return;
 						}
+						for (const child of [...handModel.children]) if (child !== object) child.removeFromParent();
+						if (!useStylizedMesh) return;
+						const existing = handVisualByModel.get(handModel);
+						if (existing) {
+							existing.dispose();
+							this.handMeshVisualHandles.delete(existing);
+						}
+						const handle = applyStylizedHandAppearance(object, meshOptions, this.handMaterialFactory);
+						if (handle) {
+							handVisualByModel.set(handModel, handle);
+							this.handMeshVisualHandles.add(handle);
+						}
+					});
+					if (meshOptions.profilePath) handModelFactory.setPath(meshOptions.profilePath);
+					this.handModelCleanups.push(() => {
+						handVisualsDisposed = true;
+					});
+					const visualHandSpaces = [...this.controllerHands];
+					if (useStylizedMesh) for (const placeholder of this.placeholderHands) {
+						this.activeControllers.add(placeholder);
+						visualHandSpaces.push(placeholder);
 					}
-					if (options.hands.visualizeMeshes) {
-						console.log("Visualize hand meshes.");
-						const handModelFactory = new XRHandModelFactory();
-						for (let i = 0; i < NUM_CONTROLLER_SLOTS; ++i) {
-							const handModel = handModelFactory.createHandModel(this.controllerHands[i], "mesh");
-							handModel.xb = {
-								...handModel.xb,
-								pointerEvents: "none"
-							};
-							this.controllerHands[i].add(handModel);
-						}
+					for (const handSpace of visualHandSpaces) {
+						const onConnected = (event) => {
+							if (event.data?.hand) connectedSpaces.add(handSpace);
+						};
+						handSpace.addEventListener("connected", onConnected);
+						const handModel = handModelFactory.createHandModel(handSpace, "mesh");
+						handModel.xb = {
+							...handModel.xb,
+							pointerEvents: "none"
+						};
+						handSpaceByModel.set(handModel, handSpace);
+						handSpace.add(handModel);
+						const onDisconnected = () => {
+							connectedSpaces.delete(handSpace);
+							const handle = handVisualByModel.get(handModel);
+							if (handle) {
+								handle.dispose();
+								this.handMeshVisualHandles.delete(handle);
+								handVisualByModel.delete(handModel);
+							}
+						};
+						handSpace.addEventListener("disconnected", onDisconnected);
+						this.handModelCleanups.push(() => {
+							handSpace.removeEventListener("connected", onConnected);
+							handSpace.removeEventListener("disconnected", onDisconnected);
+							onDisconnected();
+							handModel.motionController = null;
+							handModel.clear();
+							handModel.removeFromParent();
+							handSpaceByModel.delete(handModel);
+						});
 					}
 				}
 			}
@@ -13028,6 +13108,14 @@ var Input = class {
 			configurer(controller.reticle);
 			configured.add(controller.reticle);
 		}
+	}
+	/**
+	* Sets a material factory for stylized hand meshes (such as WebGPU TSL
+	* `NodeMaterial`s). Must be registered before `Input.init()` creates hand
+	* models, or before hand spaces connect.
+	*/
+	setHandMaterialFactory(factory) {
+		this.handMaterialFactory = factory;
 	}
 	/**
 	* Default action to handle the start of a selection, setting the selecting
@@ -13467,6 +13555,10 @@ var Input = class {
 		for (const controller of this.controllers) this.removeNativeSelectTracking(controller);
 		this.listeners.clear();
 		for (const controller of /* @__PURE__ */ new Set([...this.controllers, this.gazeController])) if (controller.reticle && this.ownedReticles.has(controller.reticle)) controller.reticle = void 0;
+		for (const cleanup of this.handModelCleanups.splice(0)) cleanup();
+		for (const handle of this.handMeshVisualHandles) handle.dispose();
+		this.handMeshVisualHandles.clear();
+		this.handMaterialFactory = void 0;
 		for (const reticle of this.ownedReticles) reticle.dispose();
 		this.ownedReticles.clear();
 		this.reticles.clear();
@@ -21655,6 +21747,11 @@ var Core = class Core {
 			const { setWebGPUUIMaterialLoader } = await import("./PanelMaterialFactory2.js");
 			this.assertInitializing();
 			setWebGPUUIMaterialLoader(() => import("./WebGPUUIMaterials.js"));
+			if (options.hands.enabled && options.hands.visualization && options.hands.visualizeMeshes && options.hands.mesh.style === "outline") {
+				const { createWebGPUHandMeshMaterials } = await import("./HandMeshWebGPUMaterials.js");
+				this.assertInitializing();
+				this.input.setHandMaterialFactory(createWebGPUHandMeshMaterials);
+			}
 		}
 		if (typeof window !== "undefined") {
 			this.renderer.setPixelRatio(window.devicePixelRatio);
@@ -24287,6 +24384,6 @@ async function ensureSceneSparkRenderer({ scene, renderer, registry, maxStdDev, 
 	if (registry && !registry.get(SparkRendererHolder)) registry.register(new SparkRendererHolder(sparkRenderer));
 }
 //#endregion
-export { AudioPlayer as $, xrDepthMeshPhysicsOptions as $n, defaultAnchorStorageKey as $t, AnchorManager as A, getFingerJoint as An, Gemini as Ar, Context as At, loadingSpinnerManager as B, getPalmWidth as Bn, getUrlParamFloat as Br, FORWARD as Bt, enableAcceleratedRaycast as C, clamp01 as Cn, DeviceCameraOptions as Cr, XRButton as Ct, PoseJointName as D, getFingerBendAngles as Dn, xrDeviceCameraUserOptions as Dr, ScriptsManager as Dt, DetectedBodyPose as E, getBoneVectors as En, xrDeviceCameraUserContinuousOptions as Er, WaitFrame as Et, DetectedPlane as F, getFingertipPalmDistance as Fn, GeminiOptions as Fr, DEFAULT_FACE_CAMERA_SMOOTHING as Ft, SpeechSynthesizer as G, getThumbOpposition as Gn, parseBase64DataURL as Gr, InputOptions as Gt, RadixSplatManager as H, getThumbBendAngles as Hn, getUrlParameter as Hr, RIGHT as Ht, ObjectDetector as I, getPalmNormal as In, OpenAIOptions as Ir, faceCameraQuaternion as It, SOUND_PRESETS as J, LayersOptions as Jn, RENDERER_BACKENDS as Jt, SpeechRecognizer as K, getThumbStraightness as Kn, print as Kr, InteractionOptions as Kt, DetectedObject as L, getPalmPose as Ln, clamp$1 as Lr, faceCameraSlerpAlpha as Lt, LocalStorageAnchorStore as M, getFingerSpread as Mn, GEMINI_DEFAULT_FLASH_MODEL as Mr, DepthMesh as Mt, anchorCapability as N, getFingerStraightness as Nn, GEMINI_DEFAULT_IMAGE_MODEL as Nr, Interaction as Nt, MeshDetector as O, getFingerCurl as On, AI as Or, ScriptsManagerEventType as Ot, PlaneDetector as P, getFingertipDistance as Pn, GEMINI_DEFAULT_LIVE_MODEL as Pr, DEFAULT_FACE_CAMERA_CAPSULE_HALF_HEIGHT as Pt, BackgroundMusic as Q, xrDepthMeshOptions as Qn, AnchorsOptions as Qt, placeObjectAtIntersectionFacingTarget as R, getPalmRight as Rn, getColorHex as Rr, BACK as Rt, disposeBVH as S, average as Sn, DEFAULT_RGB_TO_DEPTH_PARAMS as Sr, XRPass as St, HumanRecognizer as T, getAdjacentFingerSpreads as Tn, xrDeviceCameraEnvironmentOptions as Tr, WebXRSessionManager as Tt, RadixSplatObject as U, getThumbCurl as Un, getVec4ByColorString as Ur, UP as Ut, callInitWithDependencyInjection as V, getRelativeBoneAngles as Vn, getUrlParamInt as Vr, LEFT as Vt, CoreSound as W, getThumbDirection as Wn, lerp as Wr, ZERO_VECTOR3 as Wt, CategoryVolumes as X, DepthMeshOptions as Xn, XRTransitionOptions as Xt, SoundSynthesizer as Y, HandsOptions as Yn, ReticleOptions as Yt, VolumeCategory as Z, DepthOptions as Zn, WorldOptions as Zt, FaceRecognizer as _, WebXRHandContext as _n, getDeviceCameraWorldFromView as _r, OcclusionPass as _t, SPLAT_EXTENSIONS as a, MeshDetectionOptions as an, SceneVisibilityOptions as ar, User as at, _getBvhImportStatus as b, HeuristicGestureRecognizer as bn, transformRgbUvToWorld as br, XRReferenceSpaceCache as bt, SIMULATOR_HAND_POSE_ROTATIONS as c, SpeechRecognizerOptions as cn, StreamState as cr, Reticles as ct, resolveSimulatorRotationsFromKeypoints as d, LightingOptions as dn, assertDeviceCameraTarget as dr, GazeController as dt, SegmentationOptions as en, xrDepthMeshVisualizationOptions as er, AudioListener as et, SIMULATOR_HAND_COMMON_BIOMECHANICAL_CONSTRAINTS_DEGREES as f, StrokeRecognitionOptions as fn, cropImage as fr, GamepadController as ft, Segmenter as g, GestureRecognitionOptions as gn, getDeviceCameraWorldFromClip as gr, OcclusionUtils as gt, World as h, HeuristicHeadGestureRecognizer as hn, getDeviceCameraClipFromView as hr, Depth as ht, GLTF_EXTENSIONS as i, ObjectsOptions as in, SceneSetOfMarkOptions as ir, GestureRecognition as it, SimulatorAnchor as j, getFingerPalmAlignment as jn, AIOptions as jr, SceneDetector as jt, DetectedMesh as k, getFingerDirection as kn, OpenAI as kr, Registry as kt, applySimulatorHandPoseRotationConstraints as l, SpeechSynthesizerOptions as ln, VideoStream as lr, MouseController as lt, Core as m, HeadGestureRecognitionOptions as mn, getCameraParametersSnapshot as mr, Reticle as mt, ensureSceneSparkRenderer as n, HumansOptions as nn, ContextOptions as nr, Lighting as nt, getGroupBoundingBox as o, SplatsOptions as on, ScreenshotSynthesizer as or, ActiveControllers as ot, parseSimulatorHandPoseRotations as p, OneDollarUnistrokeRecognizer as pn, detectDeviceCameraTarget as pr, GamepadBindings as pt, SpatialAudio as q, getThumbVerticalDirection as qn, urlParams as qr, Options as qt, SparkRendererHolder as r, PlanesOptions as rn, SceneOptions as rr, ui as rt, getModelFileExtension as s, SoundOptions as sn, XRDeviceCamera as sr, Input as st, ModelLoader as t, FacesOptions as tn, resolveSerializerRenderer as tr, Physics as tt, resolveSimulatorHandPoseRotations as u, PhysicsOptions as un, DEVICE_CAMERA_PARAMETERS as ur, HeadGestureRecognition as ut, DetectedFace as v, WebXRHandPoseEstimator as vn, isDeviceCameraPoseAvailable as vr, DepthTextures as vt, isBVHReady as w, estimateHandScale as wn, xrDeviceCameraEnvironmentContinuousOptions as wr, WebXRSessionEventType as wt, applyBVH as x, FINGER_ORDER as xn, intrinsicsToProjectionMatrix as xr, XREffects as xt, FaceLandmarkName as y, HAND_INDEX_TO_LABEL as yn, resolveDeviceCameraTarget as yr, registerDebugGlobals as yt, LoadingSpinnerManager as z, getPalmUp as zn, getUrlParamBool as zr, DOWN as zt };
+export { AudioPlayer as $, xrDepthMeshOptions as $n, defaultAnchorStorageKey as $t, AnchorManager as A, getFingerJoint as An, OpenAI as Ar, Context as At, loadingSpinnerManager as B, getPalmWidth as Bn, getUrlParamBool as Br, FORWARD as Bt, enableAcceleratedRaycast as C, clamp01 as Cn, DEFAULT_RGB_TO_DEPTH_PARAMS as Cr, XRButton as Ct, PoseJointName as D, getFingerBendAngles as Dn, xrDeviceCameraUserContinuousOptions as Dr, ScriptsManager as Dt, DetectedBodyPose as E, getBoneVectors as En, xrDeviceCameraEnvironmentOptions as Er, WaitFrame as Et, DetectedPlane as F, getFingertipPalmDistance as Fn, GEMINI_DEFAULT_LIVE_MODEL as Fr, DEFAULT_FACE_CAMERA_SMOOTHING as Ft, SpeechSynthesizer as G, getThumbOpposition as Gn, lerp as Gr, InputOptions as Gt, RadixSplatManager as H, getThumbBendAngles as Hn, getUrlParamInt as Hr, RIGHT as Ht, ObjectDetector as I, getPalmNormal as In, GeminiOptions as Ir, faceCameraQuaternion as It, SOUND_PRESETS as J, LayersOptions as Jn, urlParams as Jr, RENDERER_BACKENDS as Jt, SpeechRecognizer as K, getThumbStraightness as Kn, parseBase64DataURL as Kr, InteractionOptions as Kt, DetectedObject as L, getPalmPose as Ln, OpenAIOptions as Lr, faceCameraSlerpAlpha as Lt, LocalStorageAnchorStore as M, getFingerSpread as Mn, AIOptions as Mr, DepthMesh as Mt, anchorCapability as N, getFingerStraightness as Nn, GEMINI_DEFAULT_FLASH_MODEL as Nr, Interaction as Nt, MeshDetector as O, getFingerCurl as On, xrDeviceCameraUserOptions as Or, ScriptsManagerEventType as Ot, PlaneDetector as P, getFingertipDistance as Pn, GEMINI_DEFAULT_IMAGE_MODEL as Pr, DEFAULT_FACE_CAMERA_CAPSULE_HALF_HEIGHT as Pt, BackgroundMusic as Q, DepthOptions as Qn, AnchorsOptions as Qt, placeObjectAtIntersectionFacingTarget as R, getPalmRight as Rn, clamp$1 as Rr, BACK as Rt, disposeBVH as S, average as Sn, intrinsicsToProjectionMatrix as Sr, XRPass as St, HumanRecognizer as T, getAdjacentFingerSpreads as Tn, xrDeviceCameraEnvironmentContinuousOptions as Tr, WebXRSessionManager as Tt, RadixSplatObject as U, getThumbCurl as Un, getUrlParameter as Ur, UP as Ut, callInitWithDependencyInjection as V, getRelativeBoneAngles as Vn, getUrlParamFloat as Vr, LEFT as Vt, CoreSound as W, getThumbDirection as Wn, getVec4ByColorString as Wr, ZERO_VECTOR3 as Wt, CategoryVolumes as X, HandsOptions as Xn, XRTransitionOptions as Xt, SoundSynthesizer as Y, HandMeshVisualizationOptions as Yn, ReticleOptions as Yt, VolumeCategory as Z, DepthMeshOptions as Zn, WorldOptions as Zt, FaceRecognizer as _, WebXRHandContext as _n, getDeviceCameraWorldFromClip as _r, OcclusionPass as _t, SPLAT_EXTENSIONS as a, MeshDetectionOptions as an, SceneSetOfMarkOptions as ar, User as at, _getBvhImportStatus as b, HeuristicGestureRecognizer as bn, resolveDeviceCameraTarget as br, XRReferenceSpaceCache as bt, SIMULATOR_HAND_POSE_ROTATIONS as c, SpeechRecognizerOptions as cn, XRDeviceCamera as cr, Reticles as ct, resolveSimulatorRotationsFromKeypoints as d, LightingOptions as dn, DEVICE_CAMERA_PARAMETERS as dr, GazeController as dt, SegmentationOptions as en, xrDepthMeshPhysicsOptions as er, AudioListener as et, SIMULATOR_HAND_COMMON_BIOMECHANICAL_CONSTRAINTS_DEGREES as f, StrokeRecognitionOptions as fn, assertDeviceCameraTarget as fr, GamepadController as ft, Segmenter as g, GestureRecognitionOptions as gn, getDeviceCameraClipFromView as gr, OcclusionUtils as gt, World as h, HeuristicHeadGestureRecognizer as hn, getCameraParametersSnapshot as hr, Depth as ht, GLTF_EXTENSIONS as i, ObjectsOptions as in, SceneOptions as ir, GestureRecognition as it, SimulatorAnchor as j, getFingerPalmAlignment as jn, Gemini as jr, SceneDetector as jt, DetectedMesh as k, getFingerDirection as kn, AI as kr, Registry as kt, applySimulatorHandPoseRotationConstraints as l, SpeechSynthesizerOptions as ln, StreamState as lr, MouseController as lt, Core as m, HeadGestureRecognitionOptions as mn, detectDeviceCameraTarget as mr, Reticle as mt, ensureSceneSparkRenderer as n, HumansOptions as nn, resolveSerializerRenderer as nr, Lighting as nt, getGroupBoundingBox as o, SplatsOptions as on, SceneVisibilityOptions as or, ActiveControllers as ot, parseSimulatorHandPoseRotations as p, OneDollarUnistrokeRecognizer as pn, cropImage as pr, GamepadBindings as pt, SpatialAudio as q, getThumbVerticalDirection as qn, print as qr, Options as qt, SparkRendererHolder as r, PlanesOptions as rn, ContextOptions as rr, ui as rt, getModelFileExtension as s, SoundOptions as sn, ScreenshotSynthesizer as sr, Input as st, ModelLoader as t, FacesOptions as tn, xrDepthMeshVisualizationOptions as tr, Physics as tt, resolveSimulatorHandPoseRotations as u, PhysicsOptions as un, VideoStream as ur, HeadGestureRecognition as ut, DetectedFace as v, WebXRHandPoseEstimator as vn, getDeviceCameraWorldFromView as vr, DepthTextures as vt, isBVHReady as w, estimateHandScale as wn, DeviceCameraOptions as wr, WebXRSessionEventType as wt, applyBVH as x, FINGER_ORDER as xn, transformRgbUvToWorld as xr, XREffects as xt, FaceLandmarkName as y, HAND_INDEX_TO_LABEL as yn, isDeviceCameraPoseAvailable as yr, registerDebugGlobals as yt, LoadingSpinnerManager as z, getPalmUp as zn, getColorHex as zr, DOWN as zt };
 
 //# sourceMappingURL=ModelLoader.js.map
