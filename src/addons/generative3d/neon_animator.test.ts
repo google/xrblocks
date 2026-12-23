@@ -12,6 +12,7 @@ import {
   DRAGON_TOPOLOGY,
   HUMANOID_TOPOLOGY,
   auditClipDeformation,
+  auditClipGroundContact,
   autoSkinMesh,
   buildHarmonicPrompt,
   buildKeyframePrompt,
@@ -27,6 +28,7 @@ import {
   projectPointWithMatrix,
   sanitizeHarmonicPlan,
   sanitizeKeyframePlan,
+  selectNeonGroundContactMode,
   selectNeonRepresentation,
   type CameraViewInput,
   type PredictionsByView,
@@ -1129,5 +1131,141 @@ describe('AutoRigPipeline & rigSession.generateMotion async lifecycle', () => {
     );
 
     session.dispose();
+  });
+
+  it('enforces zero floor penetration across deep crouch Prowl, rear-up Roar, and airborne Fly while preserving Fly lift', async () => {
+    expect(
+      selectNeonGroundContactMode('powerful flying wingbeat soaring', 'auto')
+    ).toBe('clamp');
+    expect(
+      selectNeonGroundContactMode('playful jumping leap forward', 'auto')
+    ).toBe('clamp');
+    expect(
+      selectNeonGroundContactMode(
+        'stealthy quadruped prowl stalking low',
+        'auto'
+      )
+    ).toBe('plant');
+    expect(
+      selectNeonGroundContactMode(
+        'stealthy quadruped prowl with hovering folded wings',
+        'auto'
+      )
+    ).toBe('plant');
+    expect(
+      selectNeonGroundContactMode('dramatic dragon roar rearing up', 'auto')
+    ).toBe('plant');
+    expect(selectNeonGroundContactMode('DragonFly', 'auto')).toBe('clamp');
+    expect(selectNeonGroundContactMode('DragonRoar', 'auto')).toBe('plant');
+    expect(selectNeonGroundContactMode('flying wingbeat', 'plant')).toBe(
+      'plant'
+    );
+    expect(selectNeonGroundContactMode('stealthy prowl', 'none')).toBe('none');
+
+    const dragon = createSyntheticDragonRig();
+    const rig = autoSkinMesh(dragon.root, dragon.skeletonData, {
+      topologyMode: 'creature',
+    });
+
+    // 1. Deep crouch Prowl (root_offset.up = -0.18 dips paws deeply below floor).
+    const deepProwlPlan = {
+      clip_name: 'DeepProwl',
+      duration_sec: 1.4,
+      keyframes: [
+        {
+          phase: 0.0,
+          root_offset: [0, -0.18, 0],
+          bones: {
+            hips: [-14, 0, 0],
+            front_upper_leg_l: [22, 0, 0],
+            front_lower_leg_l: [-28, 0, 0],
+            back_upper_leg_r: [-18, 0, 0],
+          },
+        },
+        {
+          phase: 0.5,
+          root_offset: [0, -0.15, 0.02],
+          bones: {
+            hips: [-12, 4, 0],
+            front_upper_leg_r: [22, 0, 0],
+            front_lower_leg_r: [-28, 0, 0],
+            back_upper_leg_l: [-18, 0, 0],
+          },
+        },
+      ],
+    };
+
+    const prowlUnclamped = compileNeonAnimationPlan(deepProwlPlan, rig, {
+      representation: 'keyframes',
+      groundContact: 'none',
+    });
+    const prowlBefore = auditClipGroundContact(rig, prowlUnclamped.clip);
+    expect(prowlBefore.maxPenetration).toBeGreaterThan(0.03);
+
+    const prowlRes = await generateNeonAnimation(
+      rig,
+      'stealthy quadruped prowl stalking low',
+      {
+        representation: 'keyframes',
+        callModel: async () => JSON.stringify(deepProwlPlan),
+      }
+    );
+    expect(prowlRes.ok).toBe(true);
+    if (!prowlRes.ok) throw new Error('Expected prowlRes ok');
+    expect(prowlRes.metrics.groundContactMode).toBe('plant');
+    expect(prowlRes.metrics.groundPenetrationBeforeMm).toBeGreaterThan(30);
+    expect(prowlRes.metrics.groundPenetrationAfterMm).toBeLessThanOrEqual(0.1);
+    const prowlAfter = auditClipGroundContact(rig, prowlRes.clip);
+    expect(prowlAfter.minHeight).toBeGreaterThanOrEqual(
+      prowlAfter.restGroundY - 1e-4
+    );
+    expect(prowlAfter.maxPenetration).toBeLessThanOrEqual(1e-4);
+    expect(prowlAfter.maxHoverClearance).toBeLessThanOrEqual(1e-4);
+    expect(prowlRes.metrics.audit?.finalLoopQuatErrorDeg).toBe(0);
+    expect(prowlRes.metrics.audit?.finalLoopPosError).toBe(0);
+
+    // 2. Backward rear-up Roar (hips +35° pushes tail/hind claws downward).
+    const roarRes = await generateNeonAnimation(
+      rig,
+      'dramatic dragon roar rearing up with spread wings',
+      {
+        representation: 'keyframes',
+        callModel: async () => JSON.stringify(SAMPLE_ROAR_KEYFRAME_PLAN),
+      }
+    );
+    expect(roarRes.ok).toBe(true);
+    if (!roarRes.ok) throw new Error('Expected roarRes ok');
+    expect(roarRes.metrics.groundContactMode).toBe('plant');
+    const roarAfter = auditClipGroundContact(rig, roarRes.clip);
+    expect(roarAfter.minHeight).toBeGreaterThanOrEqual(
+      roarAfter.restGroundY - 1e-4
+    );
+    expect(roarAfter.maxPenetration).toBeLessThanOrEqual(1e-4);
+    expect(roarAfter.maxHoverClearance).toBeLessThanOrEqual(1e-4);
+    expect(roarRes.metrics.audit?.finalLoopQuatErrorDeg).toBe(0);
+    expect(roarRes.metrics.audit?.finalLoopPosError).toBe(0);
+
+    // 3. Airborne Fly: 'clamp' prevents any floor dip while preserving positive hover!
+    const flyRes = await generateNeonAnimation(
+      rig,
+      'powerful flying wingbeat soaring forward',
+      {
+        representation: 'harmonic',
+        callModel: async () => JSON.stringify(SAMPLE_FLY_HARMONIC_PLAN),
+      }
+    );
+    expect(flyRes.ok).toBe(true);
+    if (!flyRes.ok) throw new Error('Expected flyRes ok');
+    expect(flyRes.metrics.groundContactMode).toBe('clamp');
+    const flyAfter = auditClipGroundContact(rig, flyRes.clip);
+    expect(flyAfter.minHeight).toBeGreaterThanOrEqual(
+      flyAfter.restGroundY - 1e-4
+    );
+    expect(flyAfter.maxPenetration).toBeLessThanOrEqual(1e-4);
+    expect(flyAfter.maxHoverClearance).toBeGreaterThan(0.015);
+    expect(flyRes.metrics.audit?.finalLoopQuatErrorDeg).toBe(0);
+    expect(flyRes.metrics.audit?.finalLoopPosError).toBe(0);
+
+    rig.dispose();
   });
 });

@@ -733,6 +733,9 @@ export type NeonAnimationRepresentation = 'keyframes' | 'harmonic';
 /** Representation selector accepting `'auto'` prompt-aware routing. */
 export type NeonRepresentationChoice = 'auto' | NeonAnimationRepresentation;
 
+/** Ground-contact constraint selector accepting `'auto'` prompt-aware routing. */
+export type NeonGroundContactChoice = 'auto' | GroundContactMode;
+
 /** Flexible reference view input accepted by {@link generateNeonAnimation}. */
 export type NeonReferenceImageInput =
   | string
@@ -922,6 +925,10 @@ export interface NeonCompileOptions {
   maxAllowedStretch?: number;
   /** Number of evenly spaced frames evaluated during {@link auditClipDeformation}. Defaults to `12`. */
   sampleCount?: number;
+  /** Ground-plane contact mode (`'auto'`, `'plant'`, `'clamp'`, or `'none'`). Defaults to `'auto'`. */
+  groundContact?: NeonGroundContactChoice;
+  /** Optional action prompt context used when `groundContact` is `'auto'`. */
+  actionPrompt?: string;
 }
 
 export interface CompiledNeonAnimation {
@@ -931,6 +938,7 @@ export interface CompiledNeonAnimation {
   sanitizedPlan: SanitizedNeonPlan;
   sanitizeStats: NeonSanitizeStats;
   dampingApplied: number;
+  groundContact: GroundContactResult | null;
   audit: ClipDeformationAudit;
 }
 
@@ -954,11 +962,14 @@ export interface NeonAnimationMetrics {
   rawLoopQuatErrorDeg?: number;
   rawLoopPosErrorFrac?: number;
   dampingApplied?: number;
+  groundContactMode?: GroundContactMode;
+  groundPenetrationBeforeMm?: number;
+  groundPenetrationAfterMm?: number;
   audit?: ClipDeformationAudit;
 }
 
 export interface NeonAnimationOptions
-  extends Omit<NeonCompileOptions, 'representation'> {
+  extends Omit<NeonCompileOptions, 'representation' | 'actionPrompt'> {
   /** XR Blocks AI instance used to resolve credentials or call `ai.query()`. */
   ai?: AI | null;
   /** Explicit Gemini API key (passed strictly via `x-goog-api-key` header; never logged or returned). */

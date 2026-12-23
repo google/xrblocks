@@ -81,6 +81,7 @@ export type {
   NeonAxisLimits,
   NeonClampedSample,
   NeonCompileOptions,
+  NeonGroundContactChoice,
   NeonHarmonicChannel,
   NeonKeyframePose,
   NeonModelCaller,
@@ -226,6 +227,7 @@ export {
   normalizeReferenceImage,
   sanitizeHarmonicPlan,
   sanitizeKeyframePlan,
+  selectNeonGroundContactMode,
   selectNeonRepresentation,
 } from './NeonAnimator.js';
 export {AutoRigPipeline, autoRigGeneratedMesh} from './AutoRigPipeline.js';

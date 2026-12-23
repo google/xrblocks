@@ -37,10 +37,16 @@
 
 import * as THREE from 'three';
 
+import {
+  enforceClipGroundContact,
+  extractBindTransformsFromSkeleton,
+} from './ProceduralAnimator.js';
 import type {
   CharacterFrame,
   ClipDeformationAudit,
   CompiledNeonAnimation,
+  GroundContactMode,
+  GroundContactResult,
   NeonAnimationMetrics,
   NeonAnimationOptions,
   NeonAnimationRepresentation,
@@ -48,6 +54,7 @@ import type {
   NeonAxisChannels,
   NeonAxisLimits,
   NeonCompileOptions,
+  NeonGroundContactChoice,
   NeonHarmonicChannel,
   NeonKeyframePose,
   NeonReferenceImageInput,
@@ -77,6 +84,15 @@ const STAGED_ACTION_PATTERN =
 
 const CYCLIC_LOCOMOTION_PATTERN =
   /\b(fly|flying|flight|soar|soaring|hover|hovering|glide|gliding|flap|flapping|wingbeat|walk|walking|run|running|sprint|trot|trotting|gallop|prowl|prowling|stalk|stalking|crawl|crawling|swim|swimming|slither|patrol|march|marching|idle|breathing|breathe|pant|panting|float|floating|bob|sway|swaying)\b/i;
+
+const PRIMARY_AIRBORNE_PATTERN =
+  /\b(fly|flying|flight|soar|soaring|jump|jumping|leap|leaping|hop|hopping|takeoff|take\s*off|pounce|pouncing|flip|vault)\b/i;
+
+const SECONDARY_AIRBORNE_PATTERN =
+  /\b(hover|hovering|glide|gliding|flap|flapping|wingbeat|float|floating)\b/i;
+
+const GROUNDED_GAIT_PATTERN =
+  /\b(prowl|prowling|stalk|stalking|walk|walking|trot|trotting|crawl|crawling|roar|roaring|bow|bowing|crouch|crouching|sit|sitting|stand|standing|idle)\b/i;
 
 const BONE_NAME_ALIASES: Record<string, string> = {
   pelvis: 'hips',
@@ -233,6 +249,35 @@ export function selectNeonRepresentation(
   return 'keyframes';
 }
 
+/**
+ * Selects the ground-plane contact mode for a Neon action prompt.
+ *
+ * When `requested` is `'auto'`:
+ * - Airborne or jumping prompts (`fly`, `soar`, `hover`, `glide`, `jump`,
+ *   `leap`, `hop`, `takeoff`) use `'clamp'` so genuine airtime is preserved
+ *   while guaranteeing strict zero floor penetration.
+ * - Grounded prompts (`prowl`, `walk`, `roar`, `playful`, `bow`, `idle`,
+ *   `stalk`, `crouch`, `sit`) use `'plant'` so feet/paws stay firmly seated on
+ *   `restGroundY` throughout crouches, prowls, play-bows, and rear-ups.
+ */
+export function selectNeonGroundContactMode(
+  actionPrompt: string,
+  requested: NeonGroundContactChoice = 'auto'
+): GroundContactMode {
+  if (requested === 'plant' || requested === 'clamp' || requested === 'none') {
+    return requested;
+  }
+  // Split CamelCase clip names (e.g., "DragonFly" -> "Dragon Fly") so word
+  // boundaries match whether given a natural prompt or a compiled clip name.
+  const normalized = String(actionPrompt ?? '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim();
+  if (PRIMARY_AIRBORNE_PATTERN.test(normalized)) return 'clamp';
+  if (GROUNDED_GAIT_PATTERN.test(normalized)) return 'plant';
+  return SECONDARY_AIRBORNE_PATTERN.test(normalized) ? 'clamp' : 'plant';
+}
+
 // ============================================================================
 // 1. Bone Classification & Rig Descriptor Extraction
 // ============================================================================
@@ -336,69 +381,6 @@ interface RawBoneEntry {
   head: THREE.Vector3;
   tail: THREE.Vector3;
   restQuat: THREE.Quaternion;
-}
-
-interface BindBoneTransform {
-  position: THREE.Vector3;
-  quaternion: THREE.Quaternion;
-  scale: THREE.Vector3;
-  worldPosition: THREE.Vector3;
-}
-
-/**
- * Derives immutable local & canonical-world bind transforms directly from
- * `skeleton.boneInverses` so descriptor extraction and deformation auditing
- * never read live animated bone poses or parent XR transforms.
- */
-function extractBindTransformsFromSkeleton(
-  skeleton: THREE.Skeleton | null | undefined,
-  bones: readonly THREE.Bone[]
-): Map<string, BindBoneTransform> | null {
-  if (
-    !skeleton ||
-    !Array.isArray(skeleton.bones) ||
-    !Array.isArray(skeleton.boneInverses) ||
-    skeleton.bones.length === 0 ||
-    skeleton.boneInverses.length < skeleton.bones.length
-  ) {
-    return null;
-  }
-
-  const indexByBone = new Map<THREE.Bone, number>();
-  for (let i = 0; i < skeleton.bones.length; i++) {
-    indexByBone.set(skeleton.bones[i], i);
-  }
-
-  const bindWorlds = skeleton.boneInverses.map((inv) => inv.clone().invert());
-  const localMat = new THREE.Matrix4();
-  const result = new Map<string, BindBoneTransform>();
-
-  for (const bone of bones) {
-    const idx = indexByBone.get(bone);
-    if (idx === undefined) continue;
-    const bindWorld = bindWorlds[idx];
-    const parentBone =
-      bone.parent && (bone.parent as THREE.Bone).isBone
-        ? (bone.parent as THREE.Bone)
-        : null;
-    const parentIdx = parentBone ? indexByBone.get(parentBone) : undefined;
-    if (parentIdx !== undefined) {
-      localMat.multiplyMatrices(skeleton.boneInverses[parentIdx], bindWorld);
-    } else {
-      localMat.copy(bindWorld);
-    }
-
-    const position = new THREE.Vector3();
-    const quaternion = new THREE.Quaternion();
-    const scale = new THREE.Vector3();
-    localMat.decompose(position, quaternion, scale);
-    quaternion.normalize();
-
-    const worldPosition = new THREE.Vector3().setFromMatrixPosition(bindWorld);
-    result.set(bone.name, {position, quaternion, scale, worldPosition});
-  }
-
-  return result;
 }
 
 /**
@@ -2317,6 +2299,17 @@ export function compileNeonAnimationPlan(
     );
   }
 
+  const groundContactMode = selectNeonGroundContactMode(
+    options.actionPrompt ?? clip.name,
+    options.groundContact ?? 'auto'
+  );
+  let groundContact: GroundContactResult | null = null;
+  if (isRiggedMeshResult(rigOrSkeleton) && groundContactMode !== 'none') {
+    groundContact = enforceClipGroundContact(clip, rigOrSkeleton, {
+      mode: groundContactMode,
+    });
+  }
+
   let audit = auditClipDeformation(rigOrSkeleton, clip, options);
   let dampingApplied = 1.0;
   const maxAllowedStretch = options.maxAllowedStretch ?? 2.4;
@@ -2329,6 +2322,11 @@ export function compileNeonAnimationPlan(
     let scale = 0.85;
     for (let attempt = 0; attempt < 4; attempt++) {
       const candidate = dampAnimationClip(clip, descriptor, scale);
+      if (isRiggedMeshResult(rigOrSkeleton) && groundContactMode !== 'none') {
+        groundContact = enforceClipGroundContact(candidate, rigOrSkeleton, {
+          mode: groundContactMode,
+        });
+      }
       const candAudit = auditClipDeformation(rigOrSkeleton, candidate, options);
       clip = candidate;
       audit = candAudit;
@@ -2350,6 +2348,7 @@ export function compileNeonAnimationPlan(
     sanitizedPlan,
     sanitizeStats,
     dampingApplied,
+    groundContact,
     audit,
   };
 }
@@ -2387,6 +2386,7 @@ export async function generateNeonAnimation(
     autoDampOnStretch = false,
     maxAllowedStretch = 2.4,
     sampleCount = 12,
+    groundContact: requestedGroundContact = 'auto',
     apiEndpoint = DEFAULT_GEMINI_API_ENDPOINT,
     fetchImpl = globalThis.fetch,
     callModel,
@@ -2634,6 +2634,11 @@ export async function generateNeonAnimation(
 
   if (clipName) rawPlan.clip_name = clipName;
 
+  const groundContactMode = selectNeonGroundContactMode(
+    trimmedPrompt,
+    requestedGroundContact
+  );
+
   let compiled: CompiledNeonAnimation;
   try {
     compiled = compileNeonAnimationPlan(rawPlan, rigOrSkeleton, {
@@ -2643,6 +2648,8 @@ export async function generateNeonAnimation(
       autoDampOnStretch,
       maxAllowedStretch,
       sampleCount,
+      groundContact: groundContactMode,
+      actionPrompt: trimmedPrompt,
       clipName,
     });
   } catch (err) {
@@ -2678,6 +2685,13 @@ export async function generateNeonAnimation(
       rawLoopQuatErrorDeg: compiled.sanitizeStats.rawLoopQuatErrorDeg,
       rawLoopPosErrorFrac: compiled.sanitizeStats.rawLoopPosErrorFrac,
       dampingApplied: compiled.dampingApplied,
+      groundContactMode,
+      groundPenetrationBeforeMm: compiled.groundContact
+        ? roundNum(compiled.groundContact.maxPenetrationBefore * 1000, 2)
+        : undefined,
+      groundPenetrationAfterMm: compiled.groundContact
+        ? roundNum(compiled.groundContact.maxPenetrationAfter * 1000, 2)
+        : undefined,
       audit: compiled.audit,
     },
   };
