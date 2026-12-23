@@ -17,6 +17,7 @@ import {
   buildOrthoCamerasFromGenerative3D,
   buildProceduralAnimationClips,
   buildSkeletonOnline,
+  captureCalibratedViews,
   computePerspectiveCameraMatrices,
   createXRaySkeletonOverlay,
   extractColorBlobsFromRgba,
@@ -630,5 +631,123 @@ describe('generative3d auto-rigging', () => {
     await expect(
       pipeline.rig(null, root, {views, signal: ac.signal})
     ).rejects.toMatchObject({name: 'AbortError'});
+  });
+
+  it('normalizes parented XR transforms, locks X-Ray overlay to world bones, and disables XR during offscreen capture', async () => {
+    const {root, joints} = createSyntheticHumanoidMesh();
+    const localBoxBefore = new THREE.Box3().setFromObject(root);
+    const localCenterBefore = localBoxBefore.getCenter(new THREE.Vector3());
+
+    // Mount source mesh inside a positioned & rotated XR viewer parent.
+    const xrViewerParent = new THREE.Group();
+    xrViewerParent.position.set(0.32, 1.35, -1.2);
+    xrViewerParent.rotation.set(0.15, 0.7, -0.1);
+    root.rotation.y = 0.85;
+    xrViewerParent.add(root);
+    xrViewerParent.updateMatrixWorld(true);
+
+    const views = buildSyntheticPerspectiveRing([0, 45, 90, 180, 270, 315]);
+    const preds = projectJointsToPredictions(views, joints);
+
+    const pipeline = new AutoRigPipeline();
+    const result = await pipeline.rig(null, root, {
+      views,
+      predictionsByView: preds,
+      topology: HUMANOID_TOPOLOGY,
+    });
+
+    // Rigged mesh must remain in local origin (not double-translated by xrViewerParent).
+    const rigLocalBox = new THREE.Box3().setFromObject(result.rig.rootGroup);
+    const rigLocalCenter = rigLocalBox.getCenter(new THREE.Vector3());
+    expect(rigLocalCenter.distanceTo(localCenterBefore)).toBeLessThan(0.03);
+
+    // Mount rigged root back inside the translated & rotated XR parent with active turntable spin.
+    const rigHolder = new THREE.Group();
+    rigHolder.position.set(0.32, 1.35, -1.2);
+    rigHolder.rotation.set(0.15, 0.7, -0.1);
+    result.rig.rootGroup.rotation.y = 1.1;
+    rigHolder.add(result.rig.rootGroup);
+    rigHolder.updateMatrixWorld(true);
+
+    result.playClip('Walk', 0);
+    result.xrayOverlay!.group.visible = true;
+    result.update(0.25);
+    rigHolder.updateMatrixWorld(true);
+
+    // Every X-Ray joint sphere world position must match its animated bone world position (0 double-transform).
+    const sphereMeshes = result.xrayOverlay!.group.children.filter(
+      (c): c is THREE.Mesh =>
+        (c as THREE.Mesh).isMesh &&
+        (c as THREE.Mesh).geometry.type === 'SphereGeometry'
+    );
+    expect(sphereMeshes.length).toBe(result.rig.bones.length);
+    const sphereWorld = new THREE.Vector3();
+    const boneWorld = new THREE.Vector3();
+    for (let i = 0; i < result.rig.bones.length; i++) {
+      sphereMeshes[i].getWorldPosition(sphereWorld);
+      result.rig.bones[i].getWorldPosition(boneWorld);
+      expect(sphereWorld.distanceTo(boneWorld)).toBeLessThan(1e-4);
+    }
+
+    // Verify captureCalibratedViews preserves parented world transform & toggles renderer.xr.enabled safely.
+    const xrEnabledDuringRender: boolean[] = [];
+    const renderedCloneCenters: THREE.Vector3[] = [];
+    const fakeRenderer = {
+      xr: {enabled: true},
+      getRenderTarget: () => null,
+      setRenderTarget: vi.fn(),
+      getClearColor: (c: THREE.Color) => c.setHex(0x000000),
+      getClearAlpha: () => 1,
+      setClearColor: vi.fn(),
+      clear: vi.fn(),
+      render: (scene: THREE.Scene) => {
+        xrEnabledDuringRender.push(fakeRenderer.xr.enabled);
+        const clonedTarget = scene.children.find(
+          (ch) => !(ch as THREE.Light).isLight
+        )!;
+        const b = new THREE.Box3().setFromObject(clonedTarget);
+        renderedCloneCenters.push(b.getCenter(new THREE.Vector3()));
+      },
+      readRenderTargetPixels: vi.fn(),
+    };
+    const origCreateElement = document.createElement.bind(document);
+    const createSpy = vi
+      .spyOn(document, 'createElement')
+      .mockImplementation((tag: string) => {
+        if (tag === 'canvas') {
+          return {
+            width: 0,
+            height: 0,
+            getContext: () => ({
+              createImageData: (w: number, h: number) => ({
+                data: new Uint8ClampedArray(w * h * 4),
+              }),
+              putImageData: vi.fn(),
+            }),
+            toDataURL: () => 'data:image/png;base64,AA==',
+          } as unknown as HTMLCanvasElement;
+        }
+        return origCreateElement(tag);
+      });
+
+    try {
+      const cap = captureCalibratedViews(
+        fakeRenderer as unknown as THREE.WebGLRenderer,
+        root,
+        {width: 32, height: 32, azimuthsDeg: [0, 90], extraAngles: []}
+      );
+      expect(xrEnabledDuringRender).toEqual([false, false]);
+      expect(fakeRenderer.xr.enabled).toBe(true);
+      const expectedWorldCenter = new THREE.Vector3(...cap.bbox.center);
+      expect(
+        expectedWorldCenter.distanceTo(new THREE.Vector3(0.32, 1.35, -1.2))
+      ).toBeLessThan(0.1);
+      for (const c of renderedCloneCenters) {
+        expect(c.distanceTo(expectedWorldCenter)).toBeLessThan(1e-5);
+      }
+    } finally {
+      createSpy.mockRestore();
+      result.dispose();
+    }
   });
 });

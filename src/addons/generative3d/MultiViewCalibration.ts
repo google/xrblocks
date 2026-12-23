@@ -193,12 +193,6 @@ export function captureCalibratedViews(
   }
 
   targetObject.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(targetObject);
-  const center = new THREE.Vector3();
-  const size = new THREE.Vector3();
-  box.getCenter(center);
-  box.getSize(size);
-  const radius = Math.max(size.length() * 0.5, 0.05);
 
   const capScene = new THREE.Scene();
   capScene.background = new THREE.Color(backgroundColor);
@@ -209,8 +203,23 @@ export function captureCalibratedViews(
   fill.position.set(-1.5, 1.0, -1.8);
   capScene.add(key, fill);
 
+  // Preserve targetObject's full world transform inside the isolated capture
+  // scene so bounding box, camera orbit center, and rendered geometry always agree.
   const cloneObj = targetObject.clone(true);
+  targetObject.matrixWorld.decompose(
+    cloneObj.position,
+    cloneObj.quaternion,
+    cloneObj.scale
+  );
   capScene.add(cloneObj);
+  capScene.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(cloneObj);
+  const center = new THREE.Vector3();
+  const size = new THREE.Vector3();
+  box.getCenter(center);
+  box.getSize(size);
+  const radius = Math.max(size.length() * 0.5, 0.05);
 
   const fovRad = THREE.MathUtils.degToRad(fovDeg);
   const dist =
@@ -246,6 +255,10 @@ export function captureCalibratedViews(
   const prevClearColor = new THREE.Color();
   const prevClearAlpha = renderer.getClearAlpha();
   renderer.getClearColor(prevClearColor);
+  const prevXrEnabled = renderer.xr?.enabled ?? false;
+  if (renderer.xr) {
+    renderer.xr.enabled = false;
+  }
 
   const angles: Array<[number, number, string]> = [
     ...azimuthsDeg.map((az): [number, number, string] => [
@@ -304,6 +317,9 @@ export function captureCalibratedViews(
       });
     }
   } finally {
+    if (renderer.xr) {
+      renderer.xr.enabled = prevXrEnabled;
+    }
     renderer.setRenderTarget(prevTarget);
     renderer.setClearColor(prevClearColor, prevClearAlpha);
     rt.dispose();

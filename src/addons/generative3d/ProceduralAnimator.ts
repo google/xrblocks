@@ -909,18 +909,23 @@ export function createXRaySkeletonOverlay(
     items.push({bone, jointMesh, tubes});
   }
 
+  const invGroupWorld = new THREE.Matrix4();
+  const boneToGroup = new THREE.Matrix4();
   const pHead = new THREE.Vector3();
   const pTail = new THREE.Vector3();
   const vec = new THREE.Vector3();
   const upY = new THREE.Vector3(0, 1, 0);
 
   const update = (): void => {
+    group.updateWorldMatrix(true, false);
+    invGroupWorld.copy(group.matrixWorld).invert();
     for (const item of items) {
       item.bone.updateWorldMatrix(true, false);
-      pHead.set(0, 0, 0).applyMatrix4(item.bone.matrixWorld);
+      boneToGroup.multiplyMatrices(invGroupWorld, item.bone.matrixWorld);
+      pHead.set(0, 0, 0).applyMatrix4(boneToGroup);
       item.jointMesh.position.copy(pHead);
       for (const t of item.tubes) {
-        pTail.copy(t.localTail).applyMatrix4(item.bone.matrixWorld);
+        pTail.copy(t.localTail).applyMatrix4(boneToGroup);
         vec.subVectors(pTail, pHead);
         const len = Math.max(vec.length(), 1e-4);
         t.boneMesh.position.copy(pHead).addScaledVector(vec, 0.5);

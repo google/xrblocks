@@ -139,6 +139,16 @@ export class AutoRigPipeline {
     };
     checkAborted(signal);
 
+    // Normalize into sourceObject's local canonical frame via a detached
+    // identity-root clone so parent XR/viewer transforms (e.g. ModelViewer
+    // placement or turntable spin) never misalign capture cameras or get
+    // double-baked into the resulting SkinnedMesh.
+    const localRoot = sourceObject.clone(true);
+    localRoot.position.set(0, 0, 0);
+    localRoot.quaternion.identity();
+    localRoot.scale.set(1, 1, 1);
+    localRoot.updateMatrixWorld(true);
+
     // 1. Obtain calibrated multi-view images & matrices.
     let views: CameraViewInput[];
     if (options.views && options.views.length > 0) {
@@ -151,7 +161,7 @@ export class AutoRigPipeline {
       });
       const capture = captureCalibratedViews(
         options.renderer,
-        sourceObject,
+        localRoot,
         options.captureOptions
       );
       views = capture.views.map((v) => ({
@@ -181,8 +191,7 @@ export class AutoRigPipeline {
         options.generatedResult.sheetDataUrl!;
       const rgba = await this.decodeImage(dataUrl, signal);
       checkAborted(signal);
-      sourceObject.updateMatrixWorld(true);
-      const meshBox = new THREE.Box3().setFromObject(sourceObject);
+      const meshBox = new THREE.Box3().setFromObject(localRoot);
       views = sliceTurnaroundStripToViews(rgba, meshBox, {
         isFullSheet: !useStrip,
       });
@@ -194,7 +203,7 @@ export class AutoRigPipeline {
     checkAborted(signal);
 
     // 2. Prepare mesh BVH + normalized camera views.
-    const tris = extractTrianglesFromThreeObject(sourceObject);
+    const tris = extractTrianglesFromThreeObject(localRoot);
     const bvh = buildMeshBVH(tris.positions, tris.indices);
     const sceneCenter = v3Scale(v3Add(bvh.bboxMin, bvh.bboxMax), 0.5);
     const preparedViews = views.map((v) => prepareCameraView(v, sceneCenter));
@@ -299,7 +308,7 @@ export class AutoRigPipeline {
       progress: 0.84,
       message: 'Computing geodesic-Laplacian skin weights...',
     });
-    const rig = autoSkinMesh(sourceObject, skeletonData, options.skinOptions);
+    const rig = autoSkinMesh(localRoot, skeletonData, options.skinOptions);
     checkAborted(signal);
 
     // 7. Procedural animation clips, AnimationMixer, and optional X-Ray overlay.
@@ -320,6 +329,7 @@ export class AutoRigPipeline {
     if (xrayOverlay) {
       xrayOverlay.group.visible = false;
       rig.rootGroup.add(xrayOverlay.group);
+      xrayOverlay.update();
     }
 
     let activeAction: THREE.AnimationAction | null = null;

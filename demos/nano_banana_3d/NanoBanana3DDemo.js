@@ -345,14 +345,14 @@ export class NanoBanana3DDemo extends xb.Script {
       this.progressBar.value =
         cur + (this.progressTarget - cur) * Math.min(1, dt * 8);
     }
-    if (this.rigSession && this.rigPlaying) {
-      this.rigSession.update(dt);
-    }
     const activeTarget =
       this.rigSession?.rig.rootGroup ?? this.currentResult?.mesh;
     if (activeTarget && !this.interaction?.isManipulating(this.viewer)) {
       this.turntableAngle += dt * 0.35;
       activeTarget.rotation.y = this.turntableAngle;
+    }
+    if (this.rigSession && this.rigPlaying) {
+      this.rigSession.update(dt);
     }
   }
 
@@ -633,11 +633,6 @@ export class NanoBanana3DDemo extends xb.Script {
   autoRigCurrentObject() {
     if (!this.canRigCurrent()) return;
     const sourceResult = this.currentResult;
-    // Reset turntable rotation on source mesh so multi-view capture aligns to canonical +Z front.
-    const prevAngle = sourceResult.mesh.rotation.y;
-    sourceResult.mesh.rotation.y = 0;
-    sourceResult.mesh.updateMatrixWorld(true);
-
     const activeRenderer = xb.core?.renderer;
     const webglRenderer = activeRenderer?.isWebGLRenderer
       ? activeRenderer
@@ -663,7 +658,6 @@ export class NanoBanana3DDemo extends xb.Script {
         };
       },
       ({rigSession}) => {
-        sourceResult.mesh.rotation.y = prevAngle;
         this.presentRigSession(rigSession);
       }
     );
