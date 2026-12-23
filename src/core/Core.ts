@@ -665,6 +665,18 @@ export class Core {
       setWebGPUUIMaterialLoader(
         () => import('../ui/internal/WebGPUUIMaterials')
       );
+      if (
+        options.hands.enabled &&
+        options.hands.visualization &&
+        options.hands.visualizeMeshes &&
+        options.hands.mesh.style === 'outline'
+      ) {
+        const {createWebGPUHandMeshMaterials} = await import(
+          '../input/components/HandMeshWebGPUMaterials'
+        );
+        this.assertInitializing();
+        this.input.setHandMaterialFactory(createWebGPUHandMeshMaterials);
+      }
     }
     if (typeof window !== 'undefined') {
       this.renderer.setPixelRatio(window.devicePixelRatio);
