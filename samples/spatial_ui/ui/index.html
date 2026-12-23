@@ -461,6 +461,7 @@
 
       document.addEventListener('DOMContentLoaded', () => {
         const options = new xb.Options();
+        options.enableHandsVisualization();
         options.setAppTitle('Spatial UI');
         xb.add(new MainScript());
         xb.init(options);
