@@ -15,10 +15,35 @@ export interface StylizedHandGeometries {
   outlineGeometry: THREE.BufferGeometry;
 }
 
+export interface AcquiredStylizedHandGeometries extends StylizedHandGeometries {
+  /**
+   * Releases one reference to the cached geometry views. When the last
+   * reference is released, the derived views and their newly allocated
+   * `smoothNormals`/`aWristFade` attributes are disposed without touching the
+   * source geometry's shared vertex buffers.
+   */
+  release(): void;
+}
+
+interface CachedStylizedHandEntry {
+  geometries: StylizedHandGeometries;
+  ownedInfillAttributes: Set<
+    THREE.BufferAttribute | THREE.InterleavedBufferAttribute
+  >;
+  ownedOutlineAttributes: Set<
+    THREE.BufferAttribute | THREE.InterleavedBufferAttribute
+  >;
+  refCount: number;
+  unmanaged: boolean;
+  disposed: boolean;
+}
+
 const geometryCache = new WeakMap<
   THREE.BufferGeometry,
-  Map<string, StylizedHandGeometries>
+  Map<string, CachedStylizedHandEntry>
 >();
+
+const sourceDisposeListeners = new WeakMap<THREE.BufferGeometry, () => void>();
 
 const scratchMatrix = new THREE.Matrix4();
 const scratchWristPos = new THREE.Vector3();
@@ -289,16 +314,58 @@ function createSharedGeometryView(
   return view;
 }
 
-/**
- * Returns cached lightweight geometry views sharing `source`'s vertex buffers
- * without mutating `source`.
- */
-export function getStylizedHandGeometries(
+function disposeDerivedGeometryView(
+  view: THREE.BufferGeometry,
+  ownedAttributes: Set<THREE.BufferAttribute | THREE.InterleavedBufferAttribute>
+): void {
+  // Detach all source-owned attributes and index before calling dispose() so
+  // Three.js's WebGL/WebGPU geometry disposal releases this view's VAO and
+  // only our newly allocated smooth-normal / wrist-fade GPU buffers.
+  view.setIndex(null);
+  for (const name of Object.keys(view.attributes)) {
+    const attr = view.attributes[name];
+    if (!ownedAttributes.has(attr)) {
+      view.deleteAttribute(name);
+    }
+  }
+  view.dispose();
+}
+
+function disposeCachedEntry(
+  source: THREE.BufferGeometry,
+  cacheKey: string,
+  entry: CachedStylizedHandEntry
+): void {
+  if (entry.disposed) return;
+  entry.disposed = true;
+  const perSource = geometryCache.get(source);
+  if (perSource?.get(cacheKey) === entry) {
+    perSource.delete(cacheKey);
+    if (perSource.size === 0) {
+      geometryCache.delete(source);
+      const listener = sourceDisposeListeners.get(source);
+      if (listener) {
+        source.removeEventListener('dispose', listener);
+        sourceDisposeListeners.delete(source);
+      }
+    }
+  }
+  disposeDerivedGeometryView(
+    entry.geometries.infillGeometry,
+    entry.ownedInfillAttributes
+  );
+  disposeDerivedGeometryView(
+    entry.geometries.outlineGeometry,
+    entry.ownedOutlineAttributes
+  );
+}
+
+function getOrCreateCachedEntry(
   source: THREE.BufferGeometry,
   skeleton?: THREE.Skeleton,
   bindMatrixInverse?: THREE.Matrix4,
   wristFadeLength = 0
-): StylizedHandGeometries {
+): {cacheKey: string; entry: CachedStylizedHandEntry} {
   const normalizedFade =
     Number.isFinite(wristFadeLength) && wristFadeLength > 0
       ? Math.round(wristFadeLength * 1e5) / 1e5
@@ -312,10 +379,20 @@ export function getStylizedHandGeometries(
   if (!perSource) {
     perSource = new Map();
     geometryCache.set(source, perSource);
+    const onSourceDispose = () => {
+      const entries = geometryCache.get(source);
+      if (!entries) return;
+      for (const [key, item] of [...entries.entries()]) {
+        disposeCachedEntry(source, key, item);
+      }
+    };
+    sourceDisposeListeners.set(source, onSourceDispose);
+    source.addEventListener('dispose', onSourceDispose);
   }
-  const cached = perSource.get(cacheKey);
-  if (cached) {
-    return cached;
+
+  let entry = perSource.get(cacheKey);
+  if (entry && !entry.disposed) {
+    return {cacheKey, entry};
   }
 
   const smoothNormals = computeSmoothNormals(source);
@@ -332,12 +409,83 @@ export function getStylizedHandGeometries(
   const outlineGeometry = createSharedGeometryView(source);
   outlineGeometry.setAttribute('normal', smoothNormals);
 
+  const ownedInfillAttributes = new Set<
+    THREE.BufferAttribute | THREE.InterleavedBufferAttribute
+  >();
+  const ownedOutlineAttributes = new Set<
+    THREE.BufferAttribute | THREE.InterleavedBufferAttribute
+  >([smoothNormals]);
+
   if (wristFade) {
     infillGeometry.setAttribute('aWristFade', wristFade);
     outlineGeometry.setAttribute('aWristFade', wristFade);
+    // Keep wristFade owned by infillGeometry so disposal releases it once.
+    ownedInfillAttributes.add(wristFade);
   }
 
-  const result: StylizedHandGeometries = {infillGeometry, outlineGeometry};
-  perSource.set(cacheKey, result);
-  return result;
+  entry = {
+    geometries: {infillGeometry, outlineGeometry},
+    ownedInfillAttributes,
+    ownedOutlineAttributes,
+    refCount: 0,
+    unmanaged: false,
+    disposed: false,
+  };
+  perSource.set(cacheKey, entry);
+  return {cacheKey, entry};
+}
+
+/**
+ * Returns cached lightweight geometry views sharing `source`'s vertex buffers
+ * without mutating `source`. Views are automatically disposed when `source`
+ * emits its `dispose` event.
+ */
+export function getStylizedHandGeometries(
+  source: THREE.BufferGeometry,
+  skeleton?: THREE.Skeleton,
+  bindMatrixInverse?: THREE.Matrix4,
+  wristFadeLength = 0
+): StylizedHandGeometries {
+  const {entry} = getOrCreateCachedEntry(
+    source,
+    skeleton,
+    bindMatrixInverse,
+    wristFadeLength
+  );
+  entry.unmanaged = true;
+  return entry.geometries;
+}
+
+/**
+ * Acquires a reference-counted handle to cached stylized hand geometry views.
+ * Calling `release()` disposes the derived views and their newly allocated
+ * attributes once all active holders have released, preventing GPU VAO/buffer
+ * retention across repeated init/dispose cycles on the same renderer context.
+ */
+export function acquireStylizedHandGeometries(
+  source: THREE.BufferGeometry,
+  skeleton?: THREE.Skeleton,
+  bindMatrixInverse?: THREE.Matrix4,
+  wristFadeLength = 0
+): AcquiredStylizedHandGeometries {
+  const {cacheKey, entry} = getOrCreateCachedEntry(
+    source,
+    skeleton,
+    bindMatrixInverse,
+    wristFadeLength
+  );
+  entry.refCount++;
+  let released = false;
+  return {
+    infillGeometry: entry.geometries.infillGeometry,
+    outlineGeometry: entry.geometries.outlineGeometry,
+    release() {
+      if (released) return;
+      released = true;
+      entry.refCount = Math.max(0, entry.refCount - 1);
+      if (entry.refCount === 0 && !entry.unmanaged) {
+        disposeCachedEntry(source, cacheKey, entry);
+      }
+    },
+  };
 }

@@ -34,7 +34,7 @@ xb.init(options);
 
 `enableHands()` requests `hand-tracking` as an optional WebXR feature. `enableHandsVisualization()` enables hand tracking and turns on stylized hand mesh rendering (an on-screen white silhouette outline with a slightly white translucent infill, using the WebXR generic-hand rig). Browsers that cannot grant `hand-tracking` can still enter XR and use their available controllers or screen-tap input. Hand joints and direct-touch interactions are unavailable until tracking data is present, so check returned joints before using them. An app that cannot operate without tracked hands can explicitly add `'hand-tracking'` to `options.webxrRequiredFeatures`.
 
-By default, `options.hands.mesh.compositeMode` uses `'overVirtual'`, which applies hardware `source-atop` blending on-screen so stylized hands appear only over virtual content in passthrough AR without adding off-screen passes. Set `options.hands.mesh.compositeMode = 'always'` for standard alpha blending over both virtual content and passthrough, or set `options.hands.mesh.style = 'default'` to keep the raw glTF material.
+By default, `options.hands.mesh.compositeMode` uses `'overVirtual'`, which applies hardware `source-atop` blending on-screen so stylized hands appear only over virtual content in passthrough AR without adding off-screen passes. In the desktop simulator, `'overVirtual'` relies on the default `options.simulator.renderToRenderTexture = true`; when `renderToRenderTexture` is `false`, direct compositing writes alpha `1.0` for the simulator room first, so `'overVirtual'` behaves like `'always'`. Set `options.hands.mesh.compositeMode = 'always'` for standard alpha blending over both virtual content and passthrough, or set `options.hands.mesh.style = 'default'` to keep the raw glTF material in XR sessions.
 
 To test hand tracking on a desktop browser using the simulator, configure the default mode to POSE or CONTROLLER mode:
 
@@ -42,7 +42,7 @@ To test hand tracking on a desktop browser using the simulator, configure the de
 options.simulator.defaultMode = xb.SimulatorMode.POSE;
 ```
 
-The simulator renders its own background hand meshes in the simulator scene. When `options.hands.visualization` and `options.hands.visualizeMeshes` are enabled, the stylized hand overlay also renders in the main scene on desktop whenever simulator hands are visible.
+The simulator renders its own background hand meshes in the simulator scene. When `options.hands.visualization` and `options.hands.visualizeMeshes` are enabled with `style: 'outline'`, the stylized hand overlay also renders in the main scene on desktop whenever simulator hands are visible. With `style: 'default'`, desktop uses only the simulator's existing background hand mesh to avoid rendering a duplicate mesh.
 
 ---
 

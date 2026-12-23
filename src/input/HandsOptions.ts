@@ -38,6 +38,9 @@ export class HandMeshVisualizationOptions {
   /**
    * Framebuffer compositing mode.
    * - `'overVirtual'`: renders only over virtual pixels using hardware `source-atop` blending.
+   *   In the desktop simulator, this requires `options.simulator.renderToRenderTexture = true`
+   *   (the default); when `renderToRenderTexture` is `false`, direct compositing draws the
+   *   opaque simulator room first (writing alpha `1.0`), so `'overVirtual'` behaves like `'always'`.
    * - `'always'`: renders with standard alpha blending over both virtual content and passthrough.
    */
   compositeMode: HandMeshCompositeMode = 'overVirtual';

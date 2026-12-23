@@ -273,7 +273,6 @@ document.addEventListener('DOMContentLoaded', async function () {
   options.reticles.enabled = false;
   options.hands.enabled = true;
   options.hands.visualization = true;
-  options.hands.visualizeMeshes = true;
 
   xb.add(new WalkthroughManager());
   await xb.init(options);

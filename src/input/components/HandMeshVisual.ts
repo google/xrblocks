@@ -5,7 +5,7 @@ import type {
   HandMeshCompositeMode,
   HandMeshVisualizationOptions,
 } from '../HandsOptions';
-import {getStylizedHandGeometries} from './HandMeshGeometry';
+import {acquireStylizedHandGeometries} from './HandMeshGeometry';
 
 export interface HandMeshMaterialSet {
   depth: THREE.Material;
@@ -303,15 +303,24 @@ export function applyStylizedHandAppearance(
   const infillMeshes: THREE.SkinnedMesh[] = [];
   const outlineMeshes: THREE.SkinnedMesh[] = [];
   const ownedMaterials: THREE.Material[] = [];
+  const geometryReleases: Array<() => void> = [];
+  const restoredGeometries: Array<{
+    mesh: THREE.SkinnedMesh;
+    geometry: THREE.BufferGeometry;
+  }> = [];
 
   for (const sourceMesh of skinnedMeshes) {
+    const originalGeometry = sourceMesh.geometry;
     const fadeLength = options.wristFade ? options.wristFadeLength : 0;
-    const {infillGeometry, outlineGeometry} = getStylizedHandGeometries(
-      sourceMesh.geometry,
-      sourceMesh.skeleton,
-      sourceMesh.bindMatrixInverse,
-      fadeLength
-    );
+    const {infillGeometry, outlineGeometry, release} =
+      acquireStylizedHandGeometries(
+        originalGeometry,
+        sourceMesh.skeleton,
+        sourceMesh.bindMatrixInverse,
+        fadeLength
+      );
+    geometryReleases.push(release);
+    restoredGeometries.push({mesh: sourceMesh, geometry: originalGeometry});
     const hasWristFade = Boolean(infillGeometry.getAttribute('aWristFade'));
 
     const materials = materialFactory
@@ -366,6 +375,12 @@ export function applyStylizedHandAppearance(
       }
       for (const mesh of outlineMeshes) {
         mesh.removeFromParent();
+      }
+      for (const {mesh, geometry} of restoredGeometries) {
+        mesh.geometry = geometry;
+      }
+      for (const release of geometryReleases) {
+        release();
       }
       for (const material of ownedMaterials) {
         material.dispose();

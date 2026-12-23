@@ -16,7 +16,6 @@ options.gestures.setGestureEnabled('spread', true);
 
 options.hands.enabled = true;
 options.hands.visualization = true;
-options.hands.visualizeMeshes = true;
 
 options.simulator.defaultMode = xb.SimulatorMode.POSE;
 

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {describe, expect, it} from 'vitest';
 
 import {
+  acquireStylizedHandGeometries,
   computeSmoothNormals,
   computeWristFadeAttribute,
   getStylizedHandGeometries,
@@ -124,6 +125,64 @@ describe('HandMeshGeometry', () => {
     expect(first.outlineGeometry.getAttribute('aWristFade')).toBe(
       first.infillGeometry.getAttribute('aWristFade')
     );
+
+    let infillDisposed = false;
+    let outlineDisposed = false;
+    first.infillGeometry.addEventListener('dispose', () => {
+      infillDisposed = true;
+    });
+    first.outlineGeometry.addEventListener('dispose', () => {
+      outlineDisposed = true;
+    });
+
+    source.dispose();
+    expect(infillDisposed).toBe(true);
+    expect(outlineDisposed).toBe(true);
+  });
+
+  it('ref-counts acquired views and strips source-owned attributes before disposing derived buffers', () => {
+    const source = createSplitSeamGeometry();
+    source.setIndex([0, 1, 2]);
+    const skeleton = createWristSkeleton();
+
+    const first = acquireStylizedHandGeometries(
+      source,
+      skeleton,
+      new THREE.Matrix4(),
+      0.03
+    );
+    const second = acquireStylizedHandGeometries(
+      source,
+      skeleton,
+      new THREE.Matrix4(),
+      0.03
+    );
+    expect(second.infillGeometry).toBe(first.infillGeometry);
+    expect(second.outlineGeometry).toBe(first.outlineGeometry);
+
+    const disposedInfillAttrs: string[][] = [];
+    const disposedOutlineAttrs: string[][] = [];
+    first.infillGeometry.addEventListener('dispose', () => {
+      disposedInfillAttrs.push(Object.keys(first.infillGeometry.attributes));
+      expect(first.infillGeometry.getIndex()).toBeNull();
+    });
+    first.outlineGeometry.addEventListener('dispose', () => {
+      disposedOutlineAttrs.push(Object.keys(first.outlineGeometry.attributes));
+      expect(first.outlineGeometry.getIndex()).toBeNull();
+    });
+
+    // Releasing one of two holders keeps the shared views alive.
+    first.release();
+    expect(disposedInfillAttrs).toHaveLength(0);
+    expect(disposedOutlineAttrs).toHaveLength(0);
+
+    // Releasing the final holder disposes only derived views and newly
+    // allocated attributes without detaching/deleting source-owned buffers.
+    second.release();
+    expect(disposedInfillAttrs).toEqual([['aWristFade']]);
+    expect(disposedOutlineAttrs).toEqual([['normal']]);
+    expect(source.getAttribute('position')).toBeDefined();
+    expect(source.getIndex()).not.toBeNull();
 
     source.dispose();
   });

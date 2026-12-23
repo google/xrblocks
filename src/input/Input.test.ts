@@ -681,6 +681,21 @@ describe('Input stylized hand mesh visualization', () => {
       data: xrInputSource,
     });
     expect(disposedMaterials).toHaveLength(3);
+
+    // Reconnecting hits XRHandModelFactory._assetCache synchronously while
+    // handModel.motionController is still being constructed; stylized passes
+    // must still attach cleanly.
+    input.hands[0].dispatchEvent({
+      type: 'connected',
+      data: xrInputSource,
+    });
+    const reconnectedSkinned: THREE.SkinnedMesh[] = [];
+    input.hands[0].traverse((obj) => {
+      if ((obj as THREE.SkinnedMesh).isSkinnedMesh) {
+        reconnectedSkinned.push(obj as THREE.SkinnedMesh);
+      }
+    });
+    expect(reconnectedSkinned).toHaveLength(3);
   });
 
   it('defaults visualizeMeshes to true when hands.visualization is enabled and does not attach box joint models', () => {
@@ -714,5 +729,92 @@ describe('Input stylized hand mesh visualization', () => {
     // Only one hand model ('mesh') is attached per hand space, not 'boxes'.
     expect(spaces[0].getHandSpace().children).toHaveLength(1);
     expect(input.hands[0].children).toHaveLength(1);
+  });
+
+  it('ignores late async GLB loads after disconnect or Input.dispose without leaking materials', () => {
+    const pendingLoads: Array<(gltf: GLTF) => void> = [];
+    vi.spyOn(GLTFLoader.prototype, 'load').mockImplementation(
+      (_url, onLoad) => {
+        pendingLoads.push(onLoad);
+      }
+    );
+
+    const createdMaterials: THREE.Material[] = [];
+    const input = new Input();
+    inputs.push(input);
+    input.setHandMaterialFactory(() => {
+      const depth = new THREE.MeshBasicMaterial();
+      const infill = new THREE.MeshBasicMaterial();
+      const outline = new THREE.MeshBasicMaterial();
+      createdMaterials.push(depth, infill, outline);
+      return {depth, infill, outline};
+    });
+
+    const spaces = Array.from({length: 4}, () => new WebXRController());
+    const options = new Options().enableHandsVisualization();
+    input.init({
+      systemsGroup: new XRSystems(),
+      options,
+      renderer: {
+        xr: {
+          getController: (index: number) => spaces[index].getTargetRaySpace(),
+          getHand: (index: number) => spaces[index].getHandSpace(),
+        },
+      } as unknown as THREE.WebGLRenderer,
+    });
+
+    const leftSource = {
+      handedness: 'left',
+      targetRayMode: 'tracked-pointer',
+      hand: new Map(),
+    } as unknown as XRInputSource;
+    const rightSource = {
+      handedness: 'right',
+      targetRayMode: 'tracked-pointer',
+      hand: new Map(),
+    } as unknown as XRInputSource;
+
+    // Start async loads on both placeholder hands.
+    input.hands[0].dispatchEvent({type: 'connected', data: leftSource});
+    input.hands[1].dispatchEvent({type: 'connected', data: rightSource});
+    expect(pendingLoads).toHaveLength(2);
+
+    // Case 1: hand disconnects before GLB load resolves.
+    input.hands[0].dispatchEvent({type: 'disconnected', data: leftSource});
+    pendingLoads[0](createFakeHandGltf());
+    expect(input.hands[0].children[0].children).toHaveLength(0);
+    expect(createdMaterials).toHaveLength(0);
+
+    // Case 2: Input.dispose() runs before the remaining GLB load resolves.
+    const rightHandModel = input.hands[1].children[0];
+    input.dispose();
+    pendingLoads[1](createFakeHandGltf());
+    expect(rightHandModel.children).toHaveLength(0);
+    expect(createdMaterials).toHaveLength(0);
+  });
+
+  it('does not attach duplicate default glTF hand models to desktop placeholderHands', () => {
+    const input = new Input();
+    inputs.push(input);
+    const spaces = Array.from({length: 4}, () => new WebXRController());
+    const options = new Options().enableHandsVisualization({style: 'default'});
+
+    input.init({
+      systemsGroup: new XRSystems(),
+      options,
+      renderer: {
+        xr: {
+          getController: (index: number) => spaces[index].getTargetRaySpace(),
+          getHand: (index: number) => spaces[index].getHandSpace(),
+        },
+      } as unknown as THREE.WebGLRenderer,
+    });
+
+    // Native XR hand spaces still receive the default glTF hand model.
+    expect(spaces[0].getHandSpace().children).toHaveLength(1);
+    // Desktop placeholderHands stay detached from activeControllers and receive
+    // no duplicate XRHandModel (SimulatorHands already renders raw glTF hands).
+    expect(input.hands[0].parent).toBeNull();
+    expect(input.hands[0].children).toHaveLength(0);
   });
 });

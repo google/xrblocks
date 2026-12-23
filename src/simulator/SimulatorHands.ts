@@ -540,8 +540,10 @@ export class SimulatorHands {
   showHands() {
     this.leftController.visible = true;
     this.rightController.visible = true;
-    for (const hand of this.input.hands) {
-      if (hand) hand.visible = true;
+    if (this.input?.hands) {
+      for (const hand of this.input.hands) {
+        if (hand) hand.visible = true;
+      }
     }
     this.updateHandPosePanel();
   }
@@ -549,8 +551,10 @@ export class SimulatorHands {
   hideHands() {
     this.leftController.visible = false;
     this.rightController.visible = false;
-    for (const hand of this.input.hands) {
-      if (hand) hand.visible = false;
+    if (this.input?.hands) {
+      for (const hand of this.input.hands) {
+        if (hand) hand.visible = false;
+      }
     }
     this.updateHandPosePanel();
   }
@@ -588,7 +592,14 @@ export class SimulatorHands {
     );
     this.handPosePanelElement = undefined;
     this.onHandednessChanged = undefined;
+    this.hideHands();
     if (this.input?.hands) {
+      for (const hand of this.input.hands) {
+        if (!hand?.joints) continue;
+        for (const joint of Object.values(hand.joints)) {
+          if (joint) joint.visible = false;
+        }
+      }
       this.input.hands[0]?.dispatchEvent?.({
         type: 'disconnected',
         data: {

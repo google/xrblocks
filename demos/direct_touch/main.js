@@ -284,7 +284,6 @@ options.setAppDescription(
 );
 options.enableHands();
 options.hands.visualization = true;
-options.hands.visualizeMeshes = true;
 options.simulator.defaultMode = xb.SimulatorMode.CONTROLLER;
 options.simulator.defaultHand = xb.Handedness.RIGHT;
 options.controllers.visualizeRays = false;
