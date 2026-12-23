@@ -338,6 +338,69 @@ interface RawBoneEntry {
   restQuat: THREE.Quaternion;
 }
 
+interface BindBoneTransform {
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+  scale: THREE.Vector3;
+  worldPosition: THREE.Vector3;
+}
+
+/**
+ * Derives immutable local & canonical-world bind transforms directly from
+ * `skeleton.boneInverses` so descriptor extraction and deformation auditing
+ * never read live animated bone poses or parent XR transforms.
+ */
+function extractBindTransformsFromSkeleton(
+  skeleton: THREE.Skeleton | null | undefined,
+  bones: readonly THREE.Bone[]
+): Map<string, BindBoneTransform> | null {
+  if (
+    !skeleton ||
+    !Array.isArray(skeleton.bones) ||
+    !Array.isArray(skeleton.boneInverses) ||
+    skeleton.bones.length === 0 ||
+    skeleton.boneInverses.length < skeleton.bones.length
+  ) {
+    return null;
+  }
+
+  const indexByBone = new Map<THREE.Bone, number>();
+  for (let i = 0; i < skeleton.bones.length; i++) {
+    indexByBone.set(skeleton.bones[i], i);
+  }
+
+  const bindWorlds = skeleton.boneInverses.map((inv) => inv.clone().invert());
+  const localMat = new THREE.Matrix4();
+  const result = new Map<string, BindBoneTransform>();
+
+  for (const bone of bones) {
+    const idx = indexByBone.get(bone);
+    if (idx === undefined) continue;
+    const bindWorld = bindWorlds[idx];
+    const parentBone =
+      bone.parent && (bone.parent as THREE.Bone).isBone
+        ? (bone.parent as THREE.Bone)
+        : null;
+    const parentIdx = parentBone ? indexByBone.get(parentBone) : undefined;
+    if (parentIdx !== undefined) {
+      localMat.multiplyMatrices(skeleton.boneInverses[parentIdx], bindWorld);
+    } else {
+      localMat.copy(bindWorld);
+    }
+
+    const position = new THREE.Vector3();
+    const quaternion = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    localMat.decompose(position, quaternion, scale);
+    quaternion.normalize();
+
+    const worldPosition = new THREE.Vector3().setFromMatrixPosition(bindWorld);
+    result.set(bone.name, {position, quaternion, scale, worldPosition});
+  }
+
+  return result;
+}
+
 /**
  * Normalizes either a live {@link RiggedMeshResult} (from `autoSkinMesh`) or a
  * standalone {@link RigSkeletonData} object into a unified {@link RigDescriptor}
@@ -369,21 +432,28 @@ export function extractRigDescriptor(
       forward: toVec3(rr.frame?.forward, [0, 0, 1]).normalize(),
     };
     const segByName = new Map(rr.boneSegments.map((s) => [s.name, s]));
+    const bindTransforms = extractBindTransformsFromSkeleton(
+      rr.skeleton,
+      rr.bones
+    );
     rootBoneName = rr.rootBone?.name ?? rr.bones[0]?.name ?? 'hips';
-    rootRestPos = rr.rootBone
-      ? rr.rootBone.position.clone()
-      : (segByName.get(rootBoneName)?.head?.clone() ?? new THREE.Vector3());
+    const rootBind = bindTransforms?.get(rootBoneName);
+    rootRestPos =
+      rootBind?.position.clone() ??
+      segByName.get(rootBoneName)?.head?.clone() ??
+      new THREE.Vector3();
     charHeight = rr.proportions?.charHeight ?? 0.42;
     charExtent = rr.proportions?.charExtent ?? charHeight;
     topologyMode = rr.topologyMode ?? 'creature';
 
     for (const b of rr.bones) {
       const seg = segByName.get(b.name);
+      const bind = bindTransforms?.get(b.name);
       const parentObj = b.parent as THREE.Bone | null;
       const parentName = parentObj && parentObj.isBone ? parentObj.name : null;
       const head = seg?.head
         ? toVec3(seg.head)
-        : b.getWorldPosition(new THREE.Vector3());
+        : (bind?.worldPosition.clone() ?? new THREE.Vector3());
       const tail = seg?.tail
         ? toVec3(seg.tail)
         : head.clone().addScaledVector(frame.forward, 0.05 * charExtent);
@@ -393,7 +463,7 @@ export function extractRigDescriptor(
         chain: inferBoneChain(b.name, seg?.chain ?? ''),
         head,
         tail,
-        restQuat: b.quaternion ? b.quaternion.clone() : new THREE.Quaternion(),
+        restQuat: bind?.quaternion.clone() ?? new THREE.Quaternion(),
       });
     }
   } else if (rigOrSkeleton.joints) {
@@ -1852,6 +1922,19 @@ export function auditClipDeformation(
 
   const savedPos = skeleton.bones.map((b) => b.position.clone());
   const savedQuat = skeleton.bones.map((b) => b.quaternion.clone());
+  const savedScale = skeleton.bones.map((b) => b.scale.clone());
+  const bindTransforms = extractBindTransformsFromSkeleton(
+    skeleton,
+    skeleton.bones
+  );
+
+  // Compute canonical unscaled root inverse so parent XR scale/rotation/translation
+  // never skews rest-vs-deformed edge stretch ratios.
+  rigResult.rootGroup.updateWorldMatrix(true, true);
+  const invRootWorld = new THREE.Matrix4();
+  if (Math.abs(rigResult.rootGroup.matrixWorld.determinant()) > 1e-12) {
+    invRootWorld.copy(rigResult.rootGroup.matrixWorld).invert();
+  }
 
   try {
     interface AuditMeshData {
@@ -1940,6 +2023,7 @@ export function auditClipDeformation(
 
     const nB = skeleton.bones.length;
     const skinMats = Array.from({length: nB}, () => new THREE.Matrix4());
+    const localBoneMat = new THREE.Matrix4();
     let worstStretch = 0;
     let worstMinRatio = 999;
     let worstGt2 = 0;
@@ -1952,10 +2036,13 @@ export function auditClipDeformation(
       const t = (s / sampleCount) * clip.duration;
       for (let bi = 0; bi < nB; bi++) {
         const bone = skeleton.bones[bi];
+        const bind = bindTransforms?.get(bone.name);
         const pTrack = trackByKey.get(`${bone.name}.position`);
         if (pTrack) {
           const pv = evaluateTrackAtTime(pTrack, t);
           bone.position.set(pv[0], pv[1], pv[2]);
+        } else if (bind) {
+          bone.position.copy(bind.position);
         } else {
           bone.position.copy(savedPos[bi]);
         }
@@ -1963,16 +2050,24 @@ export function auditClipDeformation(
         if (qTrack) {
           const qv = evaluateTrackAtTime(qTrack, t);
           bone.quaternion.set(qv[0], qv[1], qv[2], qv[3]).normalize();
+        } else if (bind) {
+          bone.quaternion.copy(bind.quaternion);
         } else {
           bone.quaternion.copy(savedQuat[bi]);
+        }
+        if (bind) {
+          bone.scale.copy(bind.scale);
+        } else {
+          bone.scale.set(1, 1, 1);
         }
       }
       rigResult.rootGroup.updateMatrixWorld(true);
       for (let bi = 0; bi < nB; bi++) {
-        skinMats[bi].multiplyMatrices(
-          skeleton.bones[bi].matrixWorld,
-          skeleton.boneInverses[bi]
+        localBoneMat.multiplyMatrices(
+          invRootWorld,
+          skeleton.bones[bi].matrixWorld
         );
+        skinMats[bi].multiplyMatrices(localBoneMat, skeleton.boneInverses[bi]);
       }
 
       let frameGt2 = 0;
@@ -2067,6 +2162,7 @@ export function auditClipDeformation(
     for (let bi = 0; bi < skeleton.bones.length; bi++) {
       skeleton.bones[bi].position.copy(savedPos[bi]);
       skeleton.bones[bi].quaternion.copy(savedQuat[bi]);
+      skeleton.bones[bi].scale.copy(savedScale[bi]);
     }
     rigResult.rootGroup.updateMatrixWorld(true);
   }

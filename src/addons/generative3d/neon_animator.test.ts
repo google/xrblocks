@@ -1016,4 +1016,118 @@ describe('AutoRigPipeline & rigSession.generateMotion async lifecycle', () => {
     hSession.update(0.1);
     hSession.dispose();
   });
+
+  it('derives immutable bind rest poses and XR-scale-invariant LBS audits while Fly/Walk is actively playing under a transformed parent', async () => {
+    const dragon = createSyntheticDragonRig();
+    const {views, predictions} = buildOrthoViewsAndPredictions(
+      dragon.root,
+      dragon.joints
+    );
+
+    const pipeline = new AutoRigPipeline({
+      callNeonModel: async () => JSON.stringify(SAMPLE_ROAR_KEYFRAME_PLAN),
+    });
+
+    const session = await pipeline.rig(null, dragon.root, {
+      views,
+      predictionsByView: predictions,
+      topology: DRAGON_TOPOLOGY,
+    });
+
+    // 1. Capture unscaled bind-pose baseline descriptor, clip, and LBS audit.
+    const bindDesc = extractRigDescriptor(session.rig);
+    const bindMotion = await session.generateMotion(
+      'dramatic dragon roar baseline',
+      {autoPlay: false}
+    );
+    expect(bindMotion.ok).toBe(true);
+    if (!bindMotion.ok) throw new Error('Expected bindMotion ok');
+    const bindAudit = auditClipDeformation(session.rig, bindMotion.clip);
+    expect(bindAudit.meshAudited).toBe(true);
+
+    // 2. Mount rig under a scaled (2.2x), rotated, translated XR parent AND
+    //    advance Fly mid-wingbeat so every bone is far from bind pose.
+    const xrParent = new THREE.Group();
+    xrParent.position.set(1.25, -0.45, -1.8);
+    xrParent.rotation.set(0.15, 1.05, -0.2);
+    xrParent.scale.setScalar(2.2);
+    xrParent.add(session.rig.rootGroup);
+    // Intentionally omit xrParent.updateMatrixWorld(true) to test ancestor update.
+
+    session.playClip('Fly', 0);
+    session.update(0.37); // mid-wingbeat pose
+
+    // Sanity check that Fly actually moved the live bones away from bind pose.
+    const rootMoved =
+      session.rig.rootBone.position.distanceTo(bindDesc.rootRestPos) > 1e-4 ||
+      session.rig.bones.some((b) => {
+        const bd = bindDesc.boneMap.get(b.name)!;
+        return b.quaternion.angleTo(bd.restQuat) > 0.05;
+      });
+    expect(rootMoved).toBe(true);
+
+    // 3. Descriptor extracted mid-stride under transformed XR parent must match
+    //    immutable bind pose identically.
+    const liveDesc = extractRigDescriptor(session.rig);
+    expect(liveDesc.rootRestPos.distanceTo(bindDesc.rootRestPos)).toBeLessThan(
+      1e-6
+    );
+    for (const b of bindDesc.bones) {
+      const lb = liveDesc.boneMap.get(b.name)!;
+      expect(lb.restQuat.angleTo(b.restQuat)).toBeLessThan(1e-6);
+      expect(lb.head.distanceTo(b.head)).toBeLessThan(1e-6);
+    }
+
+    // 4. Generating a Neon motion mid-stride under transformed XR parent must
+    //    produce identical keyframe tracks & identical LBS maxEdgeStretch (no
+    //    compounding of live Fly pose and no 2.2x parent-scale inflation!).
+    const liveMotion = await session.generateMotion(
+      'dramatic dragon roar live',
+      {autoPlay: false}
+    );
+    expect(liveMotion.ok).toBe(true);
+    if (!liveMotion.ok) throw new Error('Expected liveMotion ok');
+    expect(liveMotion.clip.tracks.length).toBe(bindMotion.clip.tracks.length);
+    for (let ti = 0; ti < bindMotion.clip.tracks.length; ti++) {
+      const a = bindMotion.clip.tracks[ti].values;
+      const b = liveMotion.clip.tracks[ti].values;
+      expect(b.length).toBe(a.length);
+      for (let i = 0; i < a.length; i++) {
+        expect(Math.abs(b[i] - a[i])).toBeLessThan(1e-5);
+      }
+    }
+    expect(liveMotion.metrics.audit?.maxEdgeStretch).toBeCloseTo(
+      bindAudit.maxEdgeStretch!,
+      3
+    );
+    expect(liveMotion.metrics.audit?.p99EdgeStretch).toBeCloseTo(
+      bindAudit.p99EdgeStretch!,
+      3
+    );
+
+    // 5. Auditing a partial clip (missing tracks for some bones) while Fly is
+    //    posed mid-stride must evaluate missing bones at bind pose (not live Fly
+    //    pose) and still restore the live Fly pose afterward.
+    const partialClip = new THREE.AnimationClip('PartialHeadNod', 1.0, [
+      bindMotion.clip.tracks.find((t) => t.name === 'head.quaternion')!,
+    ]);
+    const savedFlyQuats = session.rig.bones.map((b) => b.quaternion.clone());
+    const partialLiveAudit = auditClipDeformation(session.rig, partialClip);
+    for (let i = 0; i < session.rig.bones.length; i++) {
+      expect(
+        session.rig.bones[i].quaternion.angleTo(savedFlyQuats[i])
+      ).toBeLessThan(1e-6);
+    }
+
+    // Compare against unparented bind-pose audit of the same partial clip.
+    xrParent.remove(session.rig.rootGroup);
+    session.resetToBindPose();
+    const partialBindAudit = auditClipDeformation(session.rig, partialClip);
+    expect(partialLiveAudit.maxEdgeStretch).toBeCloseTo(
+      partialBindAudit.maxEdgeStretch!,
+      3
+    );
+
+    session.dispose();
+  });
 });
