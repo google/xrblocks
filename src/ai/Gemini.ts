@@ -1,8 +1,13 @@
 import * as GoogleGenAITypes from '@google/genai';
 import {GEMINI_DEFAULT_IMAGE_MODEL, GeminiOptions} from './AIOptions';
-import {GeminiResponse} from './AITypes';
+import type {GeminiResponse, GeminiUsageMetadata} from './AITypes';
 import {BaseAIModel} from './BaseAIModel';
 import {isRunningInGeminiCanvas} from '../utils/EnvironmentUtils';
+
+export type {GeminiResponse, GeminiUsageMetadata};
+
+/** Discrete reasoning effort level for Gemini models that support thinking. */
+export type GeminiThinkingLevel = 'minimal' | 'low' | 'medium' | 'high';
 
 type InteractionContent = GoogleGenAITypes.Interactions.Content;
 type InteractionUserStep = GoogleGenAITypes.Interactions.UserInputStep;
@@ -159,7 +164,7 @@ export interface GeminiImageGenerateOptions {
    */
   background?: 'auto' | 'opaque' | 'transparent';
   /** Reasoning effort for models that support thinking (e.g. Nano Banana 3). */
-  thinkingLevel?: 'minimal' | 'medium' | 'high';
+  thinkingLevel?: GeminiThinkingLevel;
   /** Optional AbortSignal to cancel the underlying HTTP request. */
   signal?: AbortSignal;
 }
@@ -175,6 +180,18 @@ export interface GeminiQueryInput {
   config?: GoogleGenAITypes.LiveConnectConfig;
   data?: GoogleGenAITypes.LiveSendRealtimeInputParameters;
   useExponentialBackoff?: boolean;
+  /** Optional per-call model override (defaults to `options.model`). */
+  model?: string;
+  /** Optional MIME type for structured text output (e.g. `'application/json'`). */
+  responseMimeType?: string;
+  /** Optional discrete reasoning effort for thinking-capable models. */
+  thinkingLevel?: GeminiThinkingLevel;
+  /** Optional sampling temperature override. */
+  temperature?: number;
+  /** Optional max output token cap. */
+  maxOutputTokens?: number;
+  /** Optional AbortSignal to cancel the underlying HTTP request. */
+  signal?: AbortSignal;
 }
 
 export class Gemini extends BaseAIModel {
@@ -467,18 +484,67 @@ export class Gemini extends BaseAIModel {
 
     const params: InteractionParams = {
       ...this.options.config,
-      model: this.options.model,
+      model:
+        'model' in input && input.model !== undefined
+          ? input.model
+          : this.options.model,
       input: interactionInput,
       // Stateless by design: never link interactions into server-side history.
       store: false,
     };
-    const interaction = await this.ai!.interactions.create(params);
+    if ('responseMimeType' in input && input.responseMimeType !== undefined) {
+      params.response_format = [
+        {
+          type: 'text',
+          mime_type: input.responseMimeType,
+        },
+      ];
+    }
+    const thinkingLevel =
+      'thinkingLevel' in input ? input.thinkingLevel : undefined;
+    const temperature = 'temperature' in input ? input.temperature : undefined;
+    const maxOutputTokens =
+      'maxOutputTokens' in input ? input.maxOutputTokens : undefined;
+    if (
+      thinkingLevel !== undefined ||
+      temperature !== undefined ||
+      maxOutputTokens !== undefined
+    ) {
+      const generationConfig: GoogleGenAITypes.Interactions.GenerationConfig = {
+        ...params.generation_config,
+      };
+      if (thinkingLevel !== undefined) {
+        generationConfig.thinking_level = thinkingLevel;
+      }
+      if (temperature !== undefined) {
+        generationConfig.temperature = temperature;
+      }
+      if (maxOutputTokens !== undefined) {
+        generationConfig.max_output_tokens = maxOutputTokens;
+      }
+      params.generation_config = generationConfig;
+    }
+
+    const signal = 'signal' in input ? input.signal : undefined;
+    const interaction = signal
+      ? await this.ai!.interactions.create(params, {signal})
+      : await this.ai!.interactions.create(params);
 
     const toolCall = findFunctionCallStep(interaction);
     if (toolCall && toolCall.name) {
       return {toolCall: {name: toolCall.name, args: toolCall.arguments}};
     }
-    return {text: interaction.output_text || null};
+    const usage: GeminiUsageMetadata | undefined = interaction.usage
+      ? {
+          promptTokenCount: interaction.usage.total_input_tokens,
+          candidatesTokenCount: interaction.usage.total_output_tokens,
+          thoughtsTokenCount: interaction.usage.total_thought_tokens,
+          totalTokenCount: interaction.usage.total_tokens,
+        }
+      : undefined;
+    return usage
+      ? {text: interaction.output_text || null, usage}
+      : {text: interaction.output_text || null};
   }
 
   // Try to query multiple times with exponential backoff.
@@ -487,12 +553,19 @@ export class Gemini extends BaseAIModel {
     input: GeminiQueryInput | {prompt: string}
   ): Promise<GeminiResponse | null> {
     const delays = [1000, 2000, 4000, 8000, 16000];
+    const signal = 'signal' in input ? input.signal : undefined;
     let attempt = 0;
     let lastError: unknown | null = null;
     while (attempt < delays.length) {
+      if (signal?.aborted) {
+        throw new DOMException('Gemini query was cancelled.', 'AbortError');
+      }
       try {
         return await this.queryOnce(input);
       } catch (error: unknown) {
+        if (signal?.aborted) {
+          throw error;
+        }
         console.warn(`Attempt ${attempt + 1} failed:`, error);
         lastError = error;
         await new Promise((resolve) => setTimeout(resolve, delays[attempt]));

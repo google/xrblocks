@@ -436,4 +436,52 @@ describe('Gemini queries through AI', () => {
     expect(await ai.generate([])).toBeUndefined();
     expect(createInteraction).not.toHaveBeenCalled();
   });
+
+  it('forwards per-call model, responseMimeType, generation options, signal, and usage on query()', async () => {
+    const controller = new AbortController();
+    createInteraction.mockResolvedValue({
+      output_text: '{"ok":true}',
+      steps: [],
+      usage: {
+        total_input_tokens: 42,
+        total_output_tokens: 12,
+        total_thought_tokens: 18,
+        total_tokens: 72,
+      },
+    });
+    expect(
+      await ai.query({
+        type: 'multiPart',
+        parts: [{text: 'Return JSON'}],
+        model: 'gemini-4-neon',
+        responseMimeType: 'application/json',
+        thinkingLevel: 'low',
+        temperature: 0.2,
+        maxOutputTokens: 2048,
+        signal: controller.signal,
+        useExponentialBackoff: false,
+      })
+    ).toEqual({
+      text: '{"ok":true}',
+      usage: {
+        promptTokenCount: 42,
+        candidatesTokenCount: 12,
+        thoughtsTokenCount: 18,
+        totalTokenCount: 72,
+      },
+    });
+    expect(createInteraction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: 'gemini-4-neon',
+        store: false,
+        response_format: [{type: 'text', mime_type: 'application/json'}],
+        generation_config: {
+          thinking_level: 'low',
+          temperature: 0.2,
+          max_output_tokens: 2048,
+        },
+      }),
+      {signal: controller.signal}
+    );
+  });
 });
