@@ -12,6 +12,7 @@ import {
   DRAGON_TOPOLOGY,
   HUMANOID_TOPOLOGY,
   assignHumanoidBlobsToJoints,
+  auditClipGroundContact,
   autoSkinMesh,
   buildMeshBVH,
   buildOrthoCamerasFromGenerative3D,
@@ -20,6 +21,7 @@ import {
   captureCalibratedViews,
   computePerspectiveCameraMatrices,
   createXRaySkeletonOverlay,
+  enforceClipGroundContact,
   extractColorBlobsFromRgba,
   extractTrianglesFromThreeObject,
   isPointInsideBVH,
@@ -749,5 +751,144 @@ describe('generative3d auto-rigging', () => {
       createSpy.mockRestore();
       result.dispose();
     }
+  });
+
+  it('enforces zero ground-plane foot clipping on Humanoid and Dragon clips, preserves Fly hover & exact loop closure, and is invariant to 2.2x XR parent scale', () => {
+    // 1. Humanoid Walk / Idle / Wave — strict planted ground contact.
+    const humanoid = createSyntheticHumanoidMesh();
+    const humanoidSkel: RigSkeletonData = {
+      topology_type: 'humanoid',
+      joints: Object.fromEntries(
+        HUMANOID_TOPOLOGY.joints.map((j) => [
+          j.name,
+          {pos: humanoid.joints[j.name], parent: j.parent, chain: j.chain},
+        ])
+      ),
+    };
+    const humanoidRig = autoSkinMesh(humanoid.root, humanoidSkel);
+    const humanoidAnims = buildProceduralAnimationClips(humanoidRig);
+
+    for (const clip of humanoidAnims.clips) {
+      const audit = auditClipGroundContact(humanoidRig, clip);
+      expect(audit.minHeight).toBeGreaterThanOrEqual(audit.restGroundY - 1e-4);
+      expect(audit.maxPenetration).toBeLessThanOrEqual(1e-4);
+      // Planted clips sit flush on restGroundY (neither clipping nor floating).
+      expect(audit.maxHoverClearance).toBeLessThanOrEqual(1e-4);
+
+      // Exact frame 0 === frame N loop closure preserved on root position track.
+      const rootPos = clip.tracks.find((t) => t.name === 'hips.position')!;
+      const last = (rootPos.times.length - 1) * 3;
+      expect(Math.abs(rootPos.values[last] - rootPos.values[0])).toBeLessThan(
+        1e-6
+      );
+      expect(
+        Math.abs(rootPos.values[last + 1] - rootPos.values[1])
+      ).toBeLessThan(1e-6);
+      expect(
+        Math.abs(rootPos.values[last + 2] - rootPos.values[2])
+      ).toBeLessThan(1e-6);
+    }
+
+    // 2. Winged Dragon Walk / Idle (planted) & Fly (airborne clamp).
+    const dragon = createSyntheticDragonMesh();
+    const dragonSkel: RigSkeletonData = {
+      topology_type: 'dragon_quadruped',
+      coordinate_system: {
+        coord_space: 'gltf_y_up',
+        up_axis: [0, 1, 0],
+        forward_axis: [0, 0, 1],
+        left_axis: [1, 0, 0],
+      },
+      chains: DRAGON_TOPOLOGY.chains,
+      symmetry_pairs: DRAGON_TOPOLOGY.symmetryPairs,
+      joints: Object.fromEntries(
+        DRAGON_TOPOLOGY.joints.map((j) => [
+          j.name,
+          {
+            pos: dragon.joints[j.name],
+            parent: j.parent,
+            chain: j.chain,
+            side: j.side,
+          },
+        ])
+      ),
+    };
+    const dragonRig = autoSkinMesh(dragon.root, dragonSkel, {
+      topologyMode: 'creature',
+    });
+    const dragonAnims = buildProceduralAnimationClips(dragonRig);
+
+    for (const name of ['Walk', 'Idle'] as const) {
+      const clip = dragonAnims.clipMap[name];
+      const audit = auditClipGroundContact(dragonRig, clip);
+      expect(audit.minHeight).toBeGreaterThanOrEqual(audit.restGroundY - 1e-4);
+      expect(audit.maxPenetration).toBeLessThanOrEqual(1e-4);
+      expect(audit.maxHoverClearance).toBeLessThanOrEqual(1e-4);
+    }
+
+    const flyClip = dragonAnims.clipMap.Fly;
+    const flyAudit = auditClipGroundContact(dragonRig, flyClip);
+    expect(flyAudit.minHeight).toBeGreaterThanOrEqual(
+      flyAudit.restGroundY - 1e-4
+    );
+    expect(flyAudit.maxPenetration).toBeLessThanOrEqual(1e-4);
+    // Fly uses 'clamp' mode so airborne hover clearance is preserved!
+    expect(flyAudit.maxHoverClearance).toBeGreaterThan(0.01);
+
+    // 3. Verify invariance under a 2.2x-scaled, rotated, translated XR parent
+    //    AND while live bones are posed mid-stride!
+    const rawWalkUnscaled = buildProceduralAnimationClips(dragonRig, {
+      enableGroundContact: false,
+    }).clipMap.Walk;
+    const rawWalkScaled = rawWalkUnscaled.clone();
+
+    const unscaledRes = enforceClipGroundContact(rawWalkUnscaled, dragonRig, {
+      mode: 'plant',
+    });
+
+    const xrParent = new THREE.Group();
+    xrParent.position.set(1.1, -0.35, -1.7);
+    xrParent.rotation.set(0.2, 0.85, -0.15);
+    xrParent.scale.setScalar(2.2);
+    xrParent.add(dragonRig.rootGroup);
+    // Intentionally pose bones away from bind pose and skip parent.updateMatrixWorld().
+    dragonRig.rootBone.position.y += 0.09;
+    dragonRig.bones[1].quaternion.setFromAxisAngle(
+      new THREE.Vector3(1, 0, 0),
+      0.4
+    );
+    const savedRootPos = dragonRig.rootBone.position.clone();
+    const savedBone1Quat = dragonRig.bones[1].quaternion.clone();
+
+    const scaledRes = enforceClipGroundContact(rawWalkScaled, dragonRig, {
+      mode: 'plant',
+    });
+    expect(scaledRes.restGroundY).toBeCloseTo(unscaledRes.restGroundY, 6);
+    expect(scaledRes.maxShiftApplied).toBeCloseTo(
+      unscaledRes.maxShiftApplied,
+      5
+    );
+    expect(scaledRes.maxPenetrationAfter).toBeLessThanOrEqual(1e-5);
+
+    // Live bones restored byte-for-byte after ground-contact pass.
+    expect(dragonRig.rootBone.position.distanceTo(savedRootPos)).toBeLessThan(
+      1e-7
+    );
+    expect(dragonRig.bones[1].quaternion.angleTo(savedBone1Quat)).toBeLessThan(
+      1e-7
+    );
+
+    const posA = rawWalkUnscaled.tracks.find(
+      (t) => t.name === 'hips.position'
+    )!.values;
+    const posB = rawWalkScaled.tracks.find(
+      (t) => t.name === 'hips.position'
+    )!.values;
+    for (let i = 0; i < posA.length; i++) {
+      expect(Math.abs(posA[i] - posB[i])).toBeLessThan(1e-5);
+    }
+
+    humanoidRig.dispose();
+    dragonRig.dispose();
   });
 });

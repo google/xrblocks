@@ -540,6 +540,56 @@ export interface ProceduralAnimationOptions {
   flyScale?: number;
   /** Target neutral arm hang angle (degrees) for humanoid A/T-pose relaxation. Defaults to `24`. */
   armRelaxDeg?: number;
+  /** Enforce bind-space LBS ground-plane contact (`'plant'` for grounded clips, `'clamp'` for `Fly`). Defaults to `true`. */
+  enableGroundContact?: boolean;
+}
+
+/** Ground-plane contact constraint mode for {@link enforceClipGroundContact}. */
+export type GroundContactMode = 'plant' | 'clamp' | 'none';
+
+export interface GroundContactOptions {
+  /**
+   * Contact constraint mode:
+   * - `'plant'`: shifts root along `frame.up` so the lowest vertex sits right on
+   *   `restGroundY` every frame (zero clipping and zero floating).
+   * - `'clamp'`: shifts root upward only when the lowest vertex dips below
+   *   `restGroundY` (preserves airborne lift while preventing floor clipping).
+   * - `'none'`: no-op.
+   * Defaults to `'plant'`.
+   */
+  mode?: GroundContactMode;
+  /** Optional explicit ground height along `frame.up` (defaults to immutable bind-pose minimum vertex height). */
+  groundY?: number;
+}
+
+export interface GroundContactResult {
+  clip: THREE.AnimationClip;
+  mode: GroundContactMode;
+  restGroundY: number;
+  minHeightBefore: number;
+  minHeightAfter: number;
+  maxPenetrationBefore: number;
+  maxPenetrationAfter: number;
+  maxShiftApplied: number;
+  framesAdjusted: number;
+}
+
+export interface GroundContactAudit {
+  restGroundY: number;
+  minHeight: number;
+  maxHeight: number;
+  maxPenetration: number;
+  maxHoverClearance: number;
+  worstTime: number;
+  samplesEvaluated: number;
+}
+
+/** Immutable local & canonical bind-space transform derived from `skeleton.boneInverses`. */
+export interface BindBoneTransform {
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+  scale: THREE.Vector3;
+  worldPosition: THREE.Vector3;
 }
 
 export interface AnimationClipBundle {

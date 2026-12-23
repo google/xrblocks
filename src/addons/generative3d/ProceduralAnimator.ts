@@ -8,12 +8,676 @@ import * as THREE from 'three';
 
 import type {
   AnimationClipBundle,
+  BindBoneTransform,
   BoneSegment,
   CharacterFrame,
+  GroundContactAudit,
+  GroundContactMode,
+  GroundContactOptions,
+  GroundContactResult,
   ProceduralAnimationOptions,
   RiggedMeshResult,
   XRaySkeletonOverlay,
 } from './RiggingTypes.js';
+
+/**
+ * Derives immutable local & canonical-world bind transforms directly from
+ * `skeleton.boneInverses` so animation sampling, descriptor extraction, and
+ * ground-contact solving never read live animated bone poses or parent XR
+ * transforms.
+ */
+export function extractBindTransformsFromSkeleton(
+  skeleton: THREE.Skeleton | null | undefined,
+  bones: readonly THREE.Bone[]
+): Map<string, BindBoneTransform> | null {
+  if (
+    !skeleton ||
+    !Array.isArray(skeleton.bones) ||
+    !Array.isArray(skeleton.boneInverses) ||
+    skeleton.bones.length === 0 ||
+    skeleton.boneInverses.length < skeleton.bones.length
+  ) {
+    return null;
+  }
+
+  const indexByBone = new Map<THREE.Bone, number>();
+  for (let i = 0; i < skeleton.bones.length; i++) {
+    indexByBone.set(skeleton.bones[i], i);
+  }
+
+  const bindWorlds = skeleton.boneInverses.map((inv) => inv.clone().invert());
+  const localMat = new THREE.Matrix4();
+  const result = new Map<string, BindBoneTransform>();
+
+  for (const bone of bones) {
+    const idx = indexByBone.get(bone);
+    if (idx === undefined) continue;
+    const bindWorld = bindWorlds[idx];
+    const parentBone =
+      bone.parent && (bone.parent as THREE.Bone).isBone
+        ? (bone.parent as THREE.Bone)
+        : null;
+    const parentIdx = parentBone ? indexByBone.get(parentBone) : undefined;
+    if (parentIdx !== undefined) {
+      localMat.multiplyMatrices(skeleton.boneInverses[parentIdx], bindWorld);
+    } else {
+      localMat.copy(bindWorld);
+    }
+
+    const position = new THREE.Vector3();
+    const quaternion = new THREE.Quaternion();
+    const scale = new THREE.Vector3();
+    localMat.decompose(position, quaternion, scale);
+    quaternion.normalize();
+
+    const worldPosition = new THREE.Vector3().setFromMatrixPosition(bindWorld);
+    result.set(bone.name, {position, quaternion, scale, worldPosition});
+  }
+
+  return result;
+}
+
+interface SkinHeightMeshData {
+  nV: number;
+  pos: Float32Array;
+  si: Uint16Array;
+  sw: Float32Array;
+}
+
+function extractSkinHeightMeshes(
+  rigResult: RiggedMeshResult
+): SkinHeightMeshData[] {
+  const skinnedMeshes =
+    rigResult.skinnedMeshes ??
+    (rigResult.skinnedMesh ? [rigResult.skinnedMesh] : []);
+  const out: SkinHeightMeshData[] = [];
+  for (const sm of skinnedMeshes) {
+    const geo = sm.geometry;
+    const posAttr = geo.getAttribute('position');
+    const siAttr = geo.getAttribute('skinIndex');
+    const swAttr = geo.getAttribute('skinWeight');
+    if (!posAttr || !siAttr || !swAttr || posAttr.count === 0) continue;
+    const nV = posAttr.count;
+    const pos = new Float32Array(nV * 3);
+    const si = new Uint16Array(nV * 4);
+    const sw = new Float32Array(nV * 4);
+    for (let i = 0; i < nV; i++) {
+      pos[i * 3] = posAttr.getX(i);
+      pos[i * 3 + 1] = posAttr.getY(i);
+      pos[i * 3 + 2] = posAttr.getZ(i);
+      si[i * 4] = siAttr.getX(i);
+      si[i * 4 + 1] = siAttr.getY(i);
+      si[i * 4 + 2] = siAttr.getZ(i);
+      si[i * 4 + 3] = siAttr.getW(i);
+      sw[i * 4] = swAttr.getX(i);
+      sw[i * 4 + 1] = swAttr.getY(i);
+      sw[i * 4 + 2] = swAttr.getZ(i);
+      sw[i * 4 + 3] = swAttr.getW(i);
+    }
+    out.push({nV, pos, si, sw});
+  }
+  return out;
+}
+
+function computeRestGroundHeight(
+  meshes: readonly SkinHeightMeshData[],
+  up: THREE.Vector3
+): number {
+  let minH = Infinity;
+  const ux = up.x;
+  const uy = up.y;
+  const uz = up.z;
+  for (const md of meshes) {
+    const {nV, pos} = md;
+    for (let i = 0; i < nV; i++) {
+      const o = i * 3;
+      const h = ux * pos[o] + uy * pos[o + 1] + uz * pos[o + 2];
+      if (h < minH) minH = h;
+    }
+  }
+  return Number.isFinite(minH) ? minH : 0;
+}
+
+function evaluateKeyframeTrackAtTime(
+  track: THREE.KeyframeTrack,
+  t: number
+): Float32Array {
+  const times = track.times;
+  const vals = track.values;
+  const stride = track.getValueSize();
+  const n = times.length;
+  if (n === 0) return new Float32Array(stride);
+  if (t <= times[0]) return new Float32Array(vals.subarray(0, stride));
+  if (t >= times[n - 1]) {
+    return new Float32Array(vals.subarray((n - 1) * stride, n * stride));
+  }
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (times[mid] <= t) lo = mid;
+    else hi = mid;
+  }
+  const alpha = (t - times[lo]) / Math.max(times[hi] - times[lo], 1e-8);
+  const out = new Float32Array(stride);
+  if (stride === 4) {
+    const qa = new THREE.Quaternion(
+      vals[lo * 4],
+      vals[lo * 4 + 1],
+      vals[lo * 4 + 2],
+      vals[lo * 4 + 3]
+    );
+    const qb = new THREE.Quaternion(
+      vals[hi * 4],
+      vals[hi * 4 + 1],
+      vals[hi * 4 + 2],
+      vals[hi * 4 + 3]
+    );
+    qa.slerp(qb, alpha);
+    out[0] = qa.x;
+    out[1] = qa.y;
+    out[2] = qa.z;
+    out[3] = qa.w;
+  } else {
+    for (let k = 0; k < stride; k++) {
+      out[k] =
+        vals[lo * stride + k] * (1 - alpha) + vals[hi * stride + k] * alpha;
+    }
+  }
+  return out;
+}
+
+function evaluateMinSkinnedHeight(
+  meshes: readonly SkinHeightMeshData[],
+  skeleton: THREE.Skeleton,
+  invRootWorld: THREE.Matrix4,
+  up: THREE.Vector3,
+  localBoneMat: THREE.Matrix4,
+  skinMat: THREE.Matrix4,
+  upRows: Float32Array
+): number {
+  const nB = skeleton.bones.length;
+  const ux = up.x;
+  const uy = up.y;
+  const uz = up.z;
+  for (let bi = 0; bi < nB; bi++) {
+    localBoneMat.multiplyMatrices(invRootWorld, skeleton.bones[bi].matrixWorld);
+    skinMat.multiplyMatrices(localBoneMat, skeleton.boneInverses[bi]);
+    const e = skinMat.elements;
+    const b4 = bi * 4;
+    // Project linear skinning matrix onto character `up` axis: up^T * skinMat.
+    upRows[b4 + 0] = ux * e[0] + uy * e[1] + uz * e[2];
+    upRows[b4 + 1] = ux * e[4] + uy * e[5] + uz * e[6];
+    upRows[b4 + 2] = ux * e[8] + uy * e[9] + uz * e[10];
+    upRows[b4 + 3] = ux * e[12] + uy * e[13] + uz * e[14];
+  }
+
+  let minH = Infinity;
+  for (const md of meshes) {
+    const {nV, pos, si, sw} = md;
+    for (let i = 0; i < nV; i++) {
+      const o3 = i * 3;
+      const o4 = i * 4;
+      const px = pos[o3];
+      const py = pos[o3 + 1];
+      const pz = pos[o3 + 2];
+      let h = 0;
+      for (let k = 0; k < 4; k++) {
+        const w = sw[o4 + k];
+        if (w <= 0) continue;
+        const b4 = si[o4 + k] * 4;
+        h +=
+          w *
+          (upRows[b4] * px +
+            upRows[b4 + 1] * py +
+            upRows[b4 + 2] * pz +
+            upRows[b4 + 3]);
+      }
+      if (h < minH) minH = h;
+    }
+  }
+  return minH;
+}
+
+/**
+ * Pure-TS post-sampling ground-plane contact solver for any
+ * `THREE.AnimationClip` on a {@link RiggedMeshResult}.
+ *
+ * Evaluates exact bind-space LBS lowest vertex height `minY(step)` across all
+ * sampled frames against the immutable bind-pose ground plane `restGroundY`
+ * (derived via `skeleton.boneInverses` and normalized against parent XR
+ * transforms):
+ * - `'plant'`: shifts `rootBone.position` along `frame.up` by
+ *   `(restGroundY - minY)` so grounded feet/paws sit flush on the floor with
+ *   zero clipping and zero floating.
+ * - `'clamp'`: shifts `rootBone.position` upward only when `minY < restGroundY`
+ *   (`Math.max(0, restGroundY - minY)`), preserving airborne hover/jump height
+ *   while guaranteeing strict zero floor penetration.
+ *
+ * Preserves exact `step 0 === step N` loop closure and leaves live animated
+ * bone poses completely untouched.
+ */
+export function enforceClipGroundContact(
+  clip: THREE.AnimationClip,
+  rigResult: RiggedMeshResult,
+  options: GroundContactOptions = {}
+): GroundContactResult {
+  const mode: GroundContactMode = options.mode ?? 'plant';
+  const skeleton = rigResult?.skeleton;
+  const meshes = rigResult ? extractSkinHeightMeshes(rigResult) : [];
+  const up = rigResult?.frame?.up
+    ? rigResult.frame.up.clone().normalize()
+    : new THREE.Vector3(0, 1, 0);
+
+  const restGroundY =
+    options.groundY !== undefined
+      ? options.groundY
+      : computeRestGroundHeight(meshes, up);
+
+  if (
+    mode === 'none' ||
+    !skeleton ||
+    skeleton.bones.length === 0 ||
+    meshes.length === 0
+  ) {
+    return {
+      clip,
+      mode,
+      restGroundY,
+      minHeightBefore: restGroundY,
+      minHeightAfter: restGroundY,
+      maxPenetrationBefore: 0,
+      maxPenetrationAfter: 0,
+      maxShiftApplied: 0,
+      framesAdjusted: 0,
+    };
+  }
+
+  const rootBone = rigResult.rootBone ?? skeleton.bones[0];
+  const rootName = rootBone.name;
+  const bindTransforms = extractBindTransformsFromSkeleton(
+    skeleton,
+    skeleton.bones
+  );
+  const bindRootPos =
+    bindTransforms?.get(rootName)?.position.clone() ??
+    rootBone.position.clone();
+
+  const trackByKey = new Map<string, THREE.KeyframeTrack>();
+  for (const tr of clip.tracks) {
+    trackByKey.set(tr.name, tr);
+  }
+
+  let rootPosTrack = trackByKey.get(`${rootName}.position`);
+  if (!rootPosTrack) {
+    const refTrack = clip.tracks.find((t) => t.times.length > 0);
+    if (!refTrack) {
+      return {
+        clip,
+        mode,
+        restGroundY,
+        minHeightBefore: restGroundY,
+        minHeightAfter: restGroundY,
+        maxPenetrationBefore: 0,
+        maxPenetrationAfter: 0,
+        maxShiftApplied: 0,
+        framesAdjusted: 0,
+      };
+    }
+    const nT = refTrack.times.length;
+    const vals = new Float32Array(nT * 3);
+    for (let i = 0; i < nT; i++) {
+      vals[i * 3] = bindRootPos.x;
+      vals[i * 3 + 1] = bindRootPos.y;
+      vals[i * 3 + 2] = bindRootPos.z;
+    }
+    rootPosTrack = new THREE.VectorKeyframeTrack(
+      `${rootName}.position`,
+      new Float32Array(refTrack.times),
+      vals
+    );
+    clip.tracks.unshift(rootPosTrack);
+    trackByKey.set(rootPosTrack.name, rootPosTrack);
+  }
+
+  const times = rootPosTrack.times;
+  const nTimes = times.length;
+  const rootVals = rootPosTrack.values;
+  if (nTimes === 0) {
+    return {
+      clip,
+      mode,
+      restGroundY,
+      minHeightBefore: restGroundY,
+      minHeightAfter: restGroundY,
+      maxPenetrationBefore: 0,
+      maxPenetrationAfter: 0,
+      maxShiftApplied: 0,
+      framesAdjusted: 0,
+    };
+  }
+
+  // Detect whether the incoming clip is an exact periodic loop so we preserve
+  // bit-identical step 0 === step N closure after vertical contact adjustment.
+  let isPeriodicLoop = nTimes >= 2;
+  if (isPeriodicLoop) {
+    const lastPosOff = (nTimes - 1) * 3;
+    const posDiff = Math.hypot(
+      rootVals[lastPosOff] - rootVals[0],
+      rootVals[lastPosOff + 1] - rootVals[1],
+      rootVals[lastPosOff + 2] - rootVals[2]
+    );
+    if (posDiff > 1e-4) {
+      isPeriodicLoop = false;
+    } else {
+      for (const tr of clip.tracks) {
+        if (tr.getValueSize() !== 4 || tr.times.length < 2) continue;
+        const v = tr.values;
+        const last = (tr.times.length - 1) * 4;
+        const dot =
+          v[0] * v[last] +
+          v[1] * v[last + 1] +
+          v[2] * v[last + 2] +
+          v[3] * v[last + 3];
+        if (Math.abs(dot) < 1 - 1e-4) {
+          isPeriodicLoop = false;
+          break;
+        }
+      }
+    }
+  }
+
+  const nB = skeleton.bones.length;
+  const savedPos = skeleton.bones.map((b) => b.position.clone());
+  const savedQuat = skeleton.bones.map((b) => b.quaternion.clone());
+  const savedScale = skeleton.bones.map((b) => b.scale.clone());
+
+  rigResult.rootGroup.updateWorldMatrix(true, true);
+  const invRootWorld = new THREE.Matrix4();
+  if (Math.abs(rigResult.rootGroup.matrixWorld.determinant()) > 1e-12) {
+    invRootWorld.copy(rigResult.rootGroup.matrixWorld).invert();
+  }
+
+  const localBoneMat = new THREE.Matrix4();
+  const skinMat = new THREE.Matrix4();
+  const upRows = new Float32Array(nB * 4);
+
+  let minHeightBefore = Infinity;
+  let minHeightAfter = Infinity;
+  let maxPenetrationBefore = 0;
+  let maxPenetrationAfter = 0;
+  let maxShiftApplied = 0;
+  let framesAdjusted = 0;
+
+  try {
+    for (let step = 0; step < nTimes; step++) {
+      const t = times[step];
+      for (let bi = 0; bi < nB; bi++) {
+        const bone = skeleton.bones[bi];
+        const bind = bindTransforms?.get(bone.name);
+        const pTrack = trackByKey.get(`${bone.name}.position`);
+        if (pTrack) {
+          if (
+            pTrack.times.length === nTimes &&
+            Math.abs(pTrack.times[step] - t) < 1e-6
+          ) {
+            const o3 = step * 3;
+            bone.position.set(
+              pTrack.values[o3],
+              pTrack.values[o3 + 1],
+              pTrack.values[o3 + 2]
+            );
+          } else {
+            const pv = evaluateKeyframeTrackAtTime(pTrack, t);
+            bone.position.set(pv[0], pv[1], pv[2]);
+          }
+        } else if (bind) {
+          bone.position.copy(bind.position);
+        } else {
+          bone.position.copy(savedPos[bi]);
+        }
+
+        const qTrack = trackByKey.get(`${bone.name}.quaternion`);
+        if (qTrack) {
+          if (
+            qTrack.times.length === nTimes &&
+            Math.abs(qTrack.times[step] - t) < 1e-6
+          ) {
+            const o4 = step * 4;
+            bone.quaternion
+              .set(
+                qTrack.values[o4],
+                qTrack.values[o4 + 1],
+                qTrack.values[o4 + 2],
+                qTrack.values[o4 + 3]
+              )
+              .normalize();
+          } else {
+            const qv = evaluateKeyframeTrackAtTime(qTrack, t);
+            bone.quaternion.set(qv[0], qv[1], qv[2], qv[3]).normalize();
+          }
+        } else if (bind) {
+          bone.quaternion.copy(bind.quaternion);
+        } else {
+          bone.quaternion.copy(savedQuat[bi]);
+        }
+
+        if (bind) {
+          bone.scale.copy(bind.scale);
+        } else {
+          bone.scale.set(1, 1, 1);
+        }
+      }
+
+      rigResult.rootGroup.updateMatrixWorld(true);
+      const minY = evaluateMinSkinnedHeight(
+        meshes,
+        skeleton,
+        invRootWorld,
+        up,
+        localBoneMat,
+        skinMat,
+        upRows
+      );
+
+      const penBefore = Math.max(0, restGroundY - minY);
+      if (minY < minHeightBefore) minHeightBefore = minY;
+      if (penBefore > maxPenetrationBefore) maxPenetrationBefore = penBefore;
+
+      const shift =
+        mode === 'plant' ? restGroundY - minY : Math.max(0, restGroundY - minY);
+      if (Math.abs(shift) > 1e-7) {
+        const o3 = step * 3;
+        rootVals[o3 + 0] += up.x * shift;
+        rootVals[o3 + 1] += up.y * shift;
+        rootVals[o3 + 2] += up.z * shift;
+        framesAdjusted++;
+        if (Math.abs(shift) > maxShiftApplied) {
+          maxShiftApplied = Math.abs(shift);
+        }
+      }
+
+      const postY = minY + shift;
+      const penAfter = Math.max(0, restGroundY - postY);
+      if (postY < minHeightAfter) minHeightAfter = postY;
+      if (penAfter > maxPenetrationAfter) maxPenetrationAfter = penAfter;
+    }
+
+    if (isPeriodicLoop && nTimes >= 2) {
+      const lastOff = (nTimes - 1) * 3;
+      rootVals[lastOff + 0] = rootVals[0];
+      rootVals[lastOff + 1] = rootVals[1];
+      rootVals[lastOff + 2] = rootVals[2];
+    }
+  } finally {
+    for (let bi = 0; bi < nB; bi++) {
+      skeleton.bones[bi].position.copy(savedPos[bi]);
+      skeleton.bones[bi].quaternion.copy(savedQuat[bi]);
+      skeleton.bones[bi].scale.copy(savedScale[bi]);
+    }
+    rigResult.rootGroup.updateMatrixWorld(true);
+  }
+
+  return {
+    clip,
+    mode,
+    restGroundY,
+    minHeightBefore: Number.isFinite(minHeightBefore)
+      ? minHeightBefore
+      : restGroundY,
+    minHeightAfter: Number.isFinite(minHeightAfter)
+      ? minHeightAfter
+      : restGroundY,
+    maxPenetrationBefore,
+    maxPenetrationAfter,
+    maxShiftApplied,
+    framesAdjusted,
+  };
+}
+
+/**
+ * Evaluates bind-space LBS lowest vertex heights across a `THREE.AnimationClip`
+ * without mutating the clip or live skeleton poses.
+ */
+export function auditClipGroundContact(
+  rigResult: RiggedMeshResult,
+  clip: THREE.AnimationClip,
+  options: {sampleCount?: number; groundY?: number} = {}
+): GroundContactAudit {
+  const skeleton = rigResult.skeleton;
+  const meshes = extractSkinHeightMeshes(rigResult);
+  const up = rigResult.frame.up.clone().normalize();
+  const restGroundY =
+    options.groundY !== undefined
+      ? options.groundY
+      : computeRestGroundHeight(meshes, up);
+
+  if (!skeleton || skeleton.bones.length === 0 || meshes.length === 0) {
+    return {
+      restGroundY,
+      minHeight: restGroundY,
+      maxHeight: restGroundY,
+      maxPenetration: 0,
+      maxHoverClearance: 0,
+      worstTime: 0,
+      samplesEvaluated: 0,
+    };
+  }
+
+  const bindTransforms = extractBindTransformsFromSkeleton(
+    skeleton,
+    skeleton.bones
+  );
+  const trackByKey = new Map<string, THREE.KeyframeTrack>();
+  for (const tr of clip.tracks) trackByKey.set(tr.name, tr);
+
+  const sampleTimes: number[] = [];
+  const sampleCount = options.sampleCount;
+  if (typeof sampleCount === 'number' && sampleCount > 0) {
+    for (let i = 0; i <= sampleCount; i++) {
+      sampleTimes.push((i / sampleCount) * clip.duration);
+    }
+  } else {
+    const refTrack =
+      trackByKey.get(`${rigResult.rootBone.name}.position`) ?? clip.tracks[0];
+    if (refTrack && refTrack.times.length > 0) {
+      for (let i = 0; i < refTrack.times.length; i++) {
+        sampleTimes.push(refTrack.times[i]);
+      }
+    } else {
+      sampleTimes.push(0);
+    }
+  }
+
+  const nB = skeleton.bones.length;
+  const savedPos = skeleton.bones.map((b) => b.position.clone());
+  const savedQuat = skeleton.bones.map((b) => b.quaternion.clone());
+  const savedScale = skeleton.bones.map((b) => b.scale.clone());
+
+  rigResult.rootGroup.updateWorldMatrix(true, true);
+  const invRootWorld = new THREE.Matrix4();
+  if (Math.abs(rigResult.rootGroup.matrixWorld.determinant()) > 1e-12) {
+    invRootWorld.copy(rigResult.rootGroup.matrixWorld).invert();
+  }
+
+  const localBoneMat = new THREE.Matrix4();
+  const skinMat = new THREE.Matrix4();
+  const upRows = new Float32Array(nB * 4);
+
+  let minHeight = Infinity;
+  let maxHeight = -Infinity;
+  let maxPenetration = 0;
+  let maxHoverClearance = 0;
+  let worstTime = 0;
+
+  try {
+    for (const t of sampleTimes) {
+      for (let bi = 0; bi < nB; bi++) {
+        const bone = skeleton.bones[bi];
+        const bind = bindTransforms?.get(bone.name);
+        const pTrack = trackByKey.get(`${bone.name}.position`);
+        if (pTrack) {
+          const pv = evaluateKeyframeTrackAtTime(pTrack, t);
+          bone.position.set(pv[0], pv[1], pv[2]);
+        } else if (bind) {
+          bone.position.copy(bind.position);
+        } else {
+          bone.position.copy(savedPos[bi]);
+        }
+        const qTrack = trackByKey.get(`${bone.name}.quaternion`);
+        if (qTrack) {
+          const qv = evaluateKeyframeTrackAtTime(qTrack, t);
+          bone.quaternion.set(qv[0], qv[1], qv[2], qv[3]).normalize();
+        } else if (bind) {
+          bone.quaternion.copy(bind.quaternion);
+        } else {
+          bone.quaternion.copy(savedQuat[bi]);
+        }
+        if (bind) {
+          bone.scale.copy(bind.scale);
+        } else {
+          bone.scale.set(1, 1, 1);
+        }
+      }
+      rigResult.rootGroup.updateMatrixWorld(true);
+      const minY = evaluateMinSkinnedHeight(
+        meshes,
+        skeleton,
+        invRootWorld,
+        up,
+        localBoneMat,
+        skinMat,
+        upRows
+      );
+      if (minY < minHeight) {
+        minHeight = minY;
+        worstTime = t;
+      }
+      if (minY > maxHeight) maxHeight = minY;
+      const pen = Math.max(0, restGroundY - minY);
+      if (pen > maxPenetration) maxPenetration = pen;
+      const clear = Math.max(0, minY - restGroundY);
+      if (clear > maxHoverClearance) maxHoverClearance = clear;
+    }
+  } finally {
+    for (let bi = 0; bi < nB; bi++) {
+      skeleton.bones[bi].position.copy(savedPos[bi]);
+      skeleton.bones[bi].quaternion.copy(savedQuat[bi]);
+      skeleton.bones[bi].scale.copy(savedScale[bi]);
+    }
+    rigResult.rootGroup.updateMatrixWorld(true);
+  }
+
+  return {
+    restGroundY,
+    minHeight: Number.isFinite(minHeight) ? minHeight : restGroundY,
+    maxHeight: Number.isFinite(maxHeight) ? maxHeight : restGroundY,
+    maxPenetration,
+    maxHoverClearance,
+    worstTime,
+    samplesEvaluated: sampleTimes.length,
+  };
+}
 
 function deg(d: number): number {
   return (d * Math.PI) / 180;
@@ -129,8 +793,14 @@ export function buildHumanoidAnimationClips(
   const {up, left, right, forward} = frame;
 
   const boneNames = bones.map((b) => b.name);
+  const bindTransforms = extractBindTransformsFromSkeleton(
+    rigResult.skeleton,
+    bones
+  );
   const hipsRestPos =
-    boneMap.get('hips')?.position.clone() ?? new THREE.Vector3();
+    bindTransforms?.get('hips')?.position.clone() ??
+    boneMap.get('hips')?.position.clone() ??
+    new THREE.Vector3();
 
   const targetHang = deg(armRelaxDeg);
   const armRelaxL = Math.max(
@@ -344,6 +1014,12 @@ export function buildHumanoidAnimationClips(
     }
   );
 
+  if (options.enableGroundContact !== false) {
+    enforceClipGroundContact(walkClip, rigResult, {mode: 'plant'});
+    enforceClipGroundContact(idleClip, rigResult, {mode: 'plant'});
+    enforceClipGroundContact(waveClip, rigResult, {mode: 'plant'});
+  }
+
   return {
     clips: [walkClip, idleClip, waveClip],
     clipMap: {Walk: walkClip, Idle: idleClip, Wave: waveClip},
@@ -416,7 +1092,14 @@ export function buildCreatureAnimationClips(
   const boneNames = bones.map((b) => b.name);
   const segMap = new Map(boneSegments.map((s) => [s.name, s]));
   const rootName = rootBone?.name ?? boneNames[0];
-  const rootRestPos = rootBone?.position.clone() ?? new THREE.Vector3();
+  const bindTransforms = extractBindTransformsFromSkeleton(
+    rigResult.skeleton,
+    bones
+  );
+  const rootRestPos =
+    bindTransforms?.get(rootName)?.position.clone() ??
+    rootBone?.position.clone() ??
+    new THREE.Vector3();
 
   const trunk = chains.trunk ?? [];
   const neck = chains.neck ?? [];
@@ -765,6 +1448,14 @@ export function buildCreatureAnimationClips(
       return {rots, rootDelta};
     }
   );
+
+  if (options.enableGroundContact !== false) {
+    if (flyClip) {
+      enforceClipGroundContact(flyClip, rigResult, {mode: 'clamp'});
+    }
+    enforceClipGroundContact(walkClip, rigResult, {mode: 'plant'});
+    enforceClipGroundContact(idleClip, rigResult, {mode: 'plant'});
+  }
 
   const clips: THREE.AnimationClip[] = flyClip
     ? [flyClip, walkClip, idleClip]

@@ -49,6 +49,7 @@ export type {
   BVHClosestPoint,
   BVHJointReport,
   BVHNode,
+  BindBoneTransform,
   BoneSegment,
   CalibratedCaptureOptions,
   CalibratedCaptureResult,
@@ -56,6 +57,10 @@ export type {
   CapturedCalibratedView,
   CharacterFrame,
   CreatureChainRole,
+  GroundContactAudit,
+  GroundContactMode,
+  GroundContactOptions,
+  GroundContactResult,
   JointSide,
   JointTriangulationResult,
   JointVisibility,
@@ -170,9 +175,12 @@ export {
   type ParsedSkeletonData,
 } from './AutoSkinner.js';
 export {
+  auditClipGroundContact,
   buildCreatureAnimationClips,
   buildHumanoidAnimationClips,
   buildProceduralAnimationClips,
   createXRaySkeletonOverlay,
+  enforceClipGroundContact,
+  extractBindTransformsFromSkeleton,
 } from './ProceduralAnimator.js';
 export {AutoRigPipeline, autoRigGeneratedMesh} from './AutoRigPipeline.js';
