@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import * as xb from 'xrblocks';
 
+const BUTTON_COLORS = {
+  locked: {base: '#ca6673', hover: '#d87a86', active: '#b2505d'},
+  unlocked: {base: '#4796e3', hover: '#5fa8ee', active: '#367ec7'},
+};
+
 /**
  * Demonstrates first-person pointer lock navigation and spatial UI interaction.
  *
@@ -20,9 +25,12 @@ class MainScript extends xb.Script {
   updateStatus = () => {
     const canvas = xb.core.renderer?.domElement;
     const isLocked = Boolean(canvas && document.pointerLockElement === canvas);
+    const colors = isLocked ? BUTTON_COLORS.locked : BUTTON_COLORS.unlocked;
     this.statusText.text = `Pointer Status: ${isLocked ? 'LOCKED' : 'UNLOCKED'}`;
     this.button.label = isLocked ? 'Unlock Pointer' : 'Lock Pointer';
-    this.button.style.backgroundColor = isLocked ? '#ca6673' : '#4796e3';
+    this.button.style.backgroundColor = colors.base;
+    this.button.style[':hover'] = {backgroundColor: colors.hover};
+    this.button.style[':active'] = {backgroundColor: colors.active};
   };
 
   createUI() {
@@ -70,7 +78,6 @@ class MainScript extends xb.Script {
         width: 360,
         height: 120,
         borderRadius: 20,
-        backgroundColor: '#4796e3',
         justifyContent: 'center',
         alignItems: 'center',
         color: 'white',
@@ -85,7 +92,7 @@ class MainScript extends xb.Script {
     document.removeEventListener('pointerlockchange', this.updateStatus);
     const canvas = xb.core.renderer?.domElement;
     if (canvas && document.pointerLockElement === canvas) {
-      document.exitPointerLock();
+      document.exitPointerLock?.();
     }
   }
 }
