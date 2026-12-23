@@ -1,18 +1,25 @@
 import * as THREE from 'three';
 import * as xb from 'xrblocks';
 
+/**
+ * Demonstrates first-person pointer lock navigation and spatial UI interaction.
+ *
+ * This template requires the desktop simulator (`options.formFactor = 'desktop'`)
+ * and starts in `SimulatorMode.POINTER_LOCK`.
+ */
 class MainScript extends xb.Script {
-  async init() {
+  init() {
     this.add(new THREE.HemisphereLight(0xffffff, 0x666666, 3));
 
     this.createUI();
 
     document.addEventListener('pointerlockchange', this.updateStatus);
+    this.updateStatus();
   }
 
   updateStatus = () => {
-    const isLocked =
-      document.pointerLockElement === xb.core.renderer.domElement;
+    const canvas = xb.core.renderer?.domElement;
+    const isLocked = Boolean(canvas && document.pointerLockElement === canvas);
     this.statusText.text = `Pointer Status: ${isLocked ? 'LOCKED' : 'UNLOCKED'}`;
     this.button.label = isLocked ? 'Unlock Pointer' : 'Lock Pointer';
     this.button.style.backgroundColor = isLocked ? '#ca6673' : '#4796e3';
@@ -49,11 +56,14 @@ class MainScript extends xb.Script {
     this.button = new xb.UIButton({
       label: 'Lock Pointer',
       onClick: () => {
-        const canvas = xb.core.renderer.domElement;
+        const canvas = xb.core.renderer?.domElement;
+        if (!canvas) return;
         if (document.pointerLockElement !== canvas) {
-          canvas.requestPointerLock();
+          Promise.resolve(canvas.requestPointerLock?.()).catch((error) => {
+            console.warn('Pointer lock request failed:', error);
+          });
         } else {
-          document.exitPointerLock();
+          document.exitPointerLock?.();
         }
       },
       style: {
@@ -73,16 +83,17 @@ class MainScript extends xb.Script {
   dispose() {
     super.dispose();
     document.removeEventListener('pointerlockchange', this.updateStatus);
+    const canvas = xb.core.renderer?.domElement;
+    if (canvas && document.pointerLockElement === canvas) {
+      document.exitPointerLock();
+    }
   }
 }
 
-document.addEventListener('DOMContentLoaded', () => {
-  const options = new xb.Options();
-  options.setAppTitle('Pointer Lock Demo');
+const options = new xb.Options();
+options.formFactor = 'desktop';
+options.setAppTitle('Pointer Lock');
+options.simulator.defaultMode = xb.SimulatorMode.POINTER_LOCK;
 
-  // Configure simulator to start in Pointer Lock mode
-  options.simulator.defaultMode = xb.SimulatorMode.POINTER_LOCK;
-
-  xb.add(new MainScript());
-  xb.init(options);
-});
+xb.add(new MainScript());
+await xb.init(options);
