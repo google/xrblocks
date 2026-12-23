@@ -215,4 +215,116 @@ describe('generative3d', () => {
       vi.stubGlobal('Worker', originalWorker);
     }
   });
+
+  it('preserves high aspect ratios (e.g. 6:1 elongated horizontal shape) with adaptive vertical voxel resolution while keeping near-cubic meshes unchanged', () => {
+    const createElongatedStrips = (
+      widthRatio: number,
+      lengthRatio: number,
+      tileSize = 256
+    ) => {
+      const w = tileSize * 4;
+      const h = tileSize;
+      const albedo = new Uint8ClampedArray(w * h * 4);
+      const depth = new Uint8ClampedArray(w * h * 4);
+      const normal = new Uint8ClampedArray(w * h * 4);
+      // Fill depth/normal backgrounds opaque black / neutral flat.
+      for (let i = 0; i < w * h; i++) {
+        depth[i * 4 + 3] = 255;
+        normal[i * 4] = 128;
+        normal[i * 4 + 1] = 128;
+        normal[i * 4 + 2] = 255;
+        normal[i * 4 + 3] = 255;
+      }
+      const cols: Array<{col: number; aspect: number}> = [
+        {col: 0, aspect: widthRatio}, // Front (X / Y)
+        {col: 1, aspect: lengthRatio}, // Right (Z / Y)
+        {col: 2, aspect: widthRatio}, // Back (X / Y)
+        {col: 3, aspect: lengthRatio}, // Left (Z / Y)
+      ];
+      for (const {col, aspect} of cols) {
+        const maxSpan = Math.round(tileSize * 0.88);
+        const boxW =
+          aspect >= 1 ? maxSpan : Math.max(8, Math.round(maxSpan * aspect));
+        const boxH =
+          aspect >= 1 ? Math.max(8, Math.round(maxSpan / aspect)) : maxSpan;
+        const x0 = col * tileSize + Math.floor((tileSize - boxW) * 0.5);
+        const y0 = Math.floor((tileSize - boxH) * 0.5);
+        for (let y = y0; y < y0 + boxH; y++) {
+          for (let x = x0; x < x0 + boxW; x++) {
+            const idx = (y * w + x) * 4;
+            albedo[idx] = 62;
+            albedo[idx + 1] = 126;
+            albedo[idx + 2] = 68;
+            albedo[idx + 3] = 255;
+            depth[idx] = 220;
+            depth[idx + 1] = 220;
+            depth[idx + 2] = 220;
+            depth[idx + 3] = 255;
+            normal[idx] = 128;
+            normal[idx + 1] = 128;
+            normal[idx + 2] = 255;
+            normal[idx + 3] = 255;
+          }
+        }
+      }
+      return {
+        albedo: {data: albedo, width: w, height: h},
+        depth: {data: depth, width: w, height: h},
+        normal: {data: normal, width: w, height: h},
+      };
+    };
+
+    const gatorStrips = createElongatedStrips(1.4, 6.0, 256);
+    const gator = reconstructMultiViewMesh(
+      // Pass via reconstructMultiViewStrips-compatible strips path:
+      (() => {
+        const w = gatorStrips.albedo.width;
+        const h = gatorStrips.albedo.height;
+        const sheet = new Uint8ClampedArray(w * h * 3 * 4);
+        sheet.set(gatorStrips.albedo.data, 0);
+        sheet.set(gatorStrips.depth.data, w * h * 4);
+        sheet.set(gatorStrips.normal.data, w * h * 8);
+        return {data: sheet, width: w, height: h * 3};
+      })(),
+      {
+        voxelResolution: 92,
+        textureSize: 256,
+        atlasTileSize: 128,
+        targetSize: 0.42,
+      }
+    );
+
+    const size = gator.geometry.boundingBox!.getSize(new THREE.Vector3());
+    const lengthToHeight = size.z / Math.max(size.y, 1e-6);
+    const widthToHeight = size.x / Math.max(size.y, 1e-6);
+    expect(Math.max(size.x, size.y, size.z)).toBeCloseTo(0.42, 2);
+    // Must preserve ~6:1 aspect ratio instead of being squished to 3:1!
+    expect(lengthToHeight).toBeGreaterThan(5.4);
+    expect(lengthToHeight).toBeLessThan(6.6);
+    expect(widthToHeight).toBeGreaterThan(1.15);
+    expect(widthToHeight).toBeLessThan(1.65);
+
+    // Adaptive voxel budget keeps vertical axis crisp (>= 28 voxels) while
+    // bounding total voxel count within 1.15 * (92 + 4)^3.
+    const [nx, ny, nz] = gator.stats.voxelGrid;
+    expect(ny).toBeGreaterThanOrEqual(28);
+    expect(nx * ny * nz).toBeLessThanOrEqual(Math.round(1.15 * 96 * 96 * 96));
+    gator.dispose();
+
+    // Near-cubic 1:1:1 sphere stays unchanged at targetRes (no spurious boost).
+    const sphereSheet = createSyntheticMultiViewSheet({
+      shape: 'sphere',
+      tileSize: 96,
+    });
+    const sphere = reconstructMultiViewMesh(sphereSheet, {
+      voxelResolution: 40,
+      workingSize: 80,
+      textureSize: 96,
+      atlasTileSize: 128,
+      bakeTextures: false,
+    });
+    const [sx, sy, sz] = sphere.stats.voxelGrid;
+    expect(Math.max(sx, sy, sz)).toBeLessThanOrEqual(45);
+    sphere.dispose();
+  });
 });

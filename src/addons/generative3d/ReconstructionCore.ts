@@ -281,7 +281,33 @@ export function reconstructBuffersFromSliced(
     24,
     128
   );
-  const voxelSize = maxExtent / (targetRes - 4);
+  // Adapt isotropic voxel resolution upward on elongated/flat shapes so thin
+  // axes retain crisp geometry while keeping total voxel count bounded by
+  // ~1.15 * (targetRes + 4)^3 (near-cubic objects stay unchanged at targetRes).
+  const volRatio =
+    (2 * halfX * (2 * halfY) * (2 * halfZ)) /
+    Math.max(1e-6, maxExtent * maxExtent * maxExtent);
+  let effectiveRes = targetRes;
+  if (volRatio < 0.85) {
+    const maxBoostRes = Math.min(200, Math.round(targetRes * 2.2));
+    const rawBoost = Math.round(
+      targetRes / Math.cbrt(Math.max(volRatio, 0.05))
+    );
+    effectiveRes = clamp(rawBoost, targetRes, maxBoostRes);
+    const maxVoxelBudget = Math.round(
+      1.15 * (targetRes + 4) * (targetRes + 4) * (targetRes + 4)
+    );
+    while (effectiveRes > targetRes) {
+      const vs = maxExtent / (effectiveRes - 4);
+      const p = 2.5 * vs;
+      const tx = Math.max(12, Math.ceil((2 * (halfX + p)) / vs) + 1);
+      const ty = Math.max(12, Math.ceil((2 * (halfY + p)) / vs) + 1);
+      const tz = Math.max(12, Math.ceil((2 * (halfZ + p)) / vs) + 1);
+      if (tx * ty * tz <= maxVoxelBudget) break;
+      effectiveRes--;
+    }
+  }
+  const voxelSize = maxExtent / (effectiveRes - 4);
   const pad = 2.5 * voxelSize;
 
   const nx = Math.max(12, Math.ceil((2 * (halfX + pad)) / voxelSize) + 1);

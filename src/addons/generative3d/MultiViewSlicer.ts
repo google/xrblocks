@@ -672,7 +672,7 @@ function alignViewTriples(
   triples: RawTileTriple[],
   options: SliceMultiViewOptions
 ): SlicedMultiViewSheet {
-  const workingSize = options.workingSize ?? DEFAULT_WORKING_SIZE;
+  const baseWorkingSize = options.workingSize ?? DEFAULT_WORKING_SIZE;
   const depthThreshold = options.depthThreshold ?? DEFAULT_DEPTH_THRESHOLD;
   const colorTolerance = options.colorTolerance ?? DEFAULT_COLOR_TOLERANCE;
   const dilationRadius = options.dilationRadius ?? DEFAULT_DILATION_RADIUS;
@@ -781,8 +781,8 @@ function alignViewTriples(
       }
       const depthFrac = depthCount / totalPixels;
       const colorFrac = colorCount / totalPixels;
-      const useDepth = depthFrac > 0.02 && depthFrac < 0.92;
-      const useColor = colorFrac > 0.02 && colorFrac < 0.92;
+      const useDepth = depthFrac > 0.005 && depthFrac < 0.92;
+      const useColor = colorFrac > 0.005 && colorFrac < 0.92;
 
       const combined = new Uint8Array(totalPixels);
       if (useDepth && useColor) {
@@ -920,10 +920,22 @@ function alignViewTriples(
       ? (rightW + leftW) * 0.5
       : (rightW ?? leftW ?? 1);
 
-  const halfX = clamp(avgX * 0.5, 0.12, 1.5);
+  const halfX = clamp(avgX * 0.5, 0.12, 4.0);
   const halfY = 0.5;
-  const halfZ = clamp(avgZ * 0.5, 0.12, 1.5);
+  const halfZ = clamp(avgZ * 0.5, 0.12, 4.0);
   const orthoHalfSpan = Math.max(halfX, halfY, halfZ) * 1.1;
+
+  // Scale up the canonical square working grid on elongated shapes (e.g.
+  // 5:1–6:1 alligators or swords) so thin axes retain >= ~48 silhouette/depth
+  // pixels instead of collapsing to < 25px inside a fixed 160px grid.
+  const workingSize =
+    options.workingSize === undefined && orthoHalfSpan > 0.85
+      ? clamp(
+          Math.round(baseWorkingSize * (orthoHalfSpan / 0.85)),
+          baseWorkingSize,
+          Math.min(320, Math.max(baseWorkingSize, minTileDim))
+        )
+      : baseWorkingSize;
 
   const views: AlignedOrthographicView[] = rawColumns.map((col) => {
     const viewHalfWidth = Math.abs(col.basis.rightDir[0]) > 0.5 ? halfX : halfZ;
