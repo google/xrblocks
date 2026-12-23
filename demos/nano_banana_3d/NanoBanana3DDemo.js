@@ -6,6 +6,7 @@ import {
   createSyntheticMultiViewSheet,
   disposeReconstructionWorker,
   rgbaBufferToDataUrl,
+  selectNeonRepresentation,
 } from 'xrblocks/addons/generative3d/index.js';
 
 const PRESET_PROMPTS = [
@@ -14,6 +15,20 @@ const PRESET_PROMPTS = [
   'a chunky carved wooden treasure chest with riveted brass bands and a padlock',
   'a cute chunky sculpted golden cartoon lion figurine sitting upright with a chestnut mane',
   'a retro enamel camping lantern with brass handle',
+];
+
+const CREATURE_MOTION_PROMPTS = [
+  'dramatic dragon roar rearing up with spread wings',
+  'stealthy quadruped prowl stalking low',
+  'playful bouncy bow with wagging tail',
+  'powerful flying wingbeat soaring forward',
+];
+
+const HUMANOID_MOTION_PROMPTS = [
+  'enthusiastic jumping celebration dance',
+  'friendly waving greeting with a head tilt',
+  'heroic martial arts ready stance',
+  'sneaky tiptoeing stealth walk',
 ];
 
 const OFFLINE_SHAPES = [
@@ -26,6 +41,7 @@ const BUTTON_STYLES = {
   speak: {bg: '#2563eb', hover: '#3b82f6'},
   edit: {bg: '#7c3aed', hover: '#8b5cf6'},
   rig: {bg: '#059669', hover: '#10b981'},
+  motion: {bg: '#0284c7', hover: '#0ea5e9'},
   active: {bg: '#dc2626', hover: '#ef4444'},
 };
 
@@ -64,6 +80,10 @@ export class NanoBanana3DDemo extends xb.Script {
   rigClipIndex = 0;
   rigPlaying = true;
   xrayVisible = false;
+  motionPrompt = '';
+  motionPresetIndex = 0;
+  motionBusy = false;
+  motionController = null;
   activeController = null;
   busy = false;
   disposed = false;
@@ -252,6 +272,54 @@ export class NanoBanana3DDemo extends xb.Script {
       children: [this.clipButton, this.playPauseButton, this.xrayButton],
     });
 
+    this.motionInput = new xb.UITextInput({
+      ariaLabel: 'Motion prompt for Gemini 4 Neon animation',
+      placeholder: 'Motion prompt (e.g. "dramatic roar", "playful bow")',
+      maxLength: 160,
+      style: {minHeight: 42, fontSize: 15, flexGrow: 1},
+      onInput: (value) => {
+        this.motionPrompt = value;
+      },
+      onSubmit: (value) => {
+        this.motionPrompt = value;
+        void this.generateNeonMotion(value);
+      },
+    });
+    this.motionPresetButton = new xb.UIButton({
+      label: 'Idea',
+      icon: 'auto_awesome',
+      style: {flexGrow: 0},
+      onClick: () => this.cycleMotionPreset(),
+    });
+    this.motionButton = new xb.UIButton({
+      label: 'Animate',
+      icon: 'movie',
+      style: {
+        flexGrow: 1,
+        backgroundColor: BUTTON_STYLES.motion.bg,
+        color: '#ffffff',
+        ':hover': {backgroundColor: BUTTON_STYLES.motion.hover},
+      },
+      onClick: () => this.onMotionButtonClick(),
+    });
+    this.motionControlsPanel = new xb.UIPanel({
+      appearance: 'raised',
+      style: {
+        display: 'none',
+        width: '100%',
+        flexDirection: 'column',
+        gap: 8,
+        padding: 10,
+      },
+      children: [
+        this.motionInput,
+        new xb.UIPanel({
+          style: rowStyle,
+          children: [this.motionPresetButton, this.motionButton],
+        }),
+      ],
+    });
+
     this.sheetImage = new xb.UIImage({
       src: this.placeholderTexture,
       ariaLabel: 'Nano Banana 3 four-angle texture, depth, and normal sheet',
@@ -280,7 +348,7 @@ export class NanoBanana3DDemo extends xb.Script {
           style: {fontSize: 22, fontWeight: 'bold', lineHeight: 1.25},
         }),
         new xb.UIText({
-          text: 'Voice-driven 4-angle 3D generation, editing & auto-rigging',
+          text: 'Voice-driven 4-angle 3D generation, editing, rigging & Neon motion',
           style: {fontSize: 15, opacity: 0.78},
         }),
         new xb.UIPanel({
@@ -293,6 +361,7 @@ export class NanoBanana3DDemo extends xb.Script {
           children: [this.speakButton, this.editButton, this.rigButton],
         }),
         this.rigControlsRow,
+        this.motionControlsPanel,
         new xb.UIPanel({
           style: rowStyle,
           children: [this.sampleButton, this.sheetButton, this.clearButton],
@@ -450,6 +519,156 @@ export class NanoBanana3DDemo extends xb.Script {
       !this.canRigCurrent()
     );
     this.sampleButton.disabled = false;
+    this.resetMotionControls();
+  }
+
+  getMotionPresets() {
+    return this.rigSession?.rig.topologyMode === 'humanoid'
+      ? HUMANOID_MOTION_PROMPTS
+      : CREATURE_MOTION_PROMPTS;
+  }
+
+  resetMotionControls() {
+    if (!this.motionButton) return;
+    if (this.motionBusy) {
+      setButtonStyle(
+        this.motionButton,
+        'Cancel',
+        'close',
+        BUTTON_STYLES.active
+      );
+      this.motionPresetButton.disabled = true;
+      this.motionInput.disabled = true;
+    } else {
+      setButtonStyle(
+        this.motionButton,
+        'Animate',
+        'movie',
+        BUTTON_STYLES.motion,
+        !this.rigSession || this.busy || !this.hasKey
+      );
+      this.motionPresetButton.disabled = !this.rigSession || this.busy;
+      this.motionInput.disabled = !this.rigSession || this.busy;
+    }
+  }
+
+  cycleMotionPreset() {
+    if (!this.rigSession || this.motionBusy || this.busy) return;
+    const presets = this.getMotionPresets();
+    const nextPrompt = presets[this.motionPresetIndex++ % presets.length];
+    this.motionPrompt = nextPrompt;
+    this.motionInput.value = nextPrompt;
+  }
+
+  onMotionButtonClick() {
+    if (this.disposed || this.busy) return;
+    if (this.motionBusy) {
+      this.abortMotionRequest(true);
+      return;
+    }
+    if (!this.rigSession) return;
+    let prompt = (this.motionPrompt || this.motionInput.value || '').trim();
+    if (!prompt) {
+      this.cycleMotionPreset();
+      prompt = this.motionPrompt.trim();
+    }
+    if (prompt) {
+      void this.generateNeonMotion(prompt);
+    }
+  }
+
+  abortMotionRequest(notifyStatus = false) {
+    if (!this.motionController && !this.motionBusy) return;
+    this.motionController?.abort();
+    this.motionController = null;
+    this.motionBusy = false;
+    this.resetMotionControls();
+    if (notifyStatus && !this.disposed) {
+      this.setStatus(
+        'Neon motion cancelled. Procedural animation continues playing.',
+        1
+      );
+    }
+  }
+
+  async generateNeonMotion(rawPrompt) {
+    if (this.disposed || this.busy || !this.rigSession) return;
+    if (!this.hasKey) {
+      this.setStatus('Enter a Gemini API key to generate Neon motions.', 1);
+      return;
+    }
+    const prompt = String(rawPrompt ?? '').trim();
+    if (!prompt) return;
+
+    this.abortMotionRequest(false);
+    const targetSession = this.rigSession;
+    const controller = new AbortController();
+    this.motionController = controller;
+    this.motionBusy = true;
+    this.resetMotionControls();
+
+    const routedRep = selectNeonRepresentation(prompt, 'auto');
+    this.setStatus(
+      `Synthesizing "${prompt}" via Gemini 4 Neon (${routedRep})...\nCurrent animation keeps playing while Neon runs.`,
+      0.55
+    );
+
+    try {
+      const result = await targetSession.generateMotion(prompt, {
+        representation: 'auto',
+        autoDampOnStretch: true,
+        fadeSeconds: 0.35,
+        signal: controller.signal,
+      });
+      if (
+        this.disposed ||
+        controller.signal.aborted ||
+        this.rigSession !== targetSession
+      ) {
+        return;
+      }
+      if (!result.ok) {
+        this.setStatus(`Neon motion failed: ${result.error}`, 1);
+        return;
+      }
+
+      const clipName = result.clip.name;
+      if (!this.rigClipNames.includes(clipName)) {
+        const bindIdx = this.rigClipNames.indexOf('Bind');
+        if (bindIdx >= 0) {
+          this.rigClipNames.splice(bindIdx, 0, clipName);
+        } else {
+          this.rigClipNames.push(clipName);
+        }
+      }
+      this.rigClipIndex = this.rigClipNames.indexOf(clipName);
+      this.clipButton.label = `Clip: ${clipName}`;
+      this.rigPlaying = true;
+      this.playPauseButton.label = 'Pause';
+      this.playPauseButton.icon = 'pause';
+
+      const sec = (result.metrics.latencyMs / 1000).toFixed(1);
+      const loopErr = result.metrics.audit?.finalLoopQuatErrorDeg ?? 0;
+      this.setStatus(
+        `Neon (${result.representation}): "${clipName}" · ${sec}s · loop ${loopErr}°\nTap Clip to switch animations or enter another motion prompt.`,
+        1
+      );
+    } catch (error) {
+      if (this.disposed || error?.name === 'AbortError') return;
+      console.error('[nano_banana_3d][neon]', error);
+      this.setStatus(
+        error instanceof Error && error.message
+          ? `Neon motion error: ${error.message}`
+          : 'Neon motion failed. Check your Gemini API key and connection.',
+        1
+      );
+    } finally {
+      if (this.motionController === controller) {
+        this.motionController = null;
+        this.motionBusy = false;
+        this.resetMotionControls();
+      }
+    }
   }
 
   onVoiceButtonClick(intent) {
@@ -556,6 +775,7 @@ export class NanoBanana3DDemo extends xb.Script {
 
   async runJob(initialStatus, task, onDone) {
     if (this.disposed || this.busy) return;
+    this.abortMotionRequest(false);
     this.busy = true;
     const controller = new AbortController();
     this.activeController = controller;
@@ -563,6 +783,7 @@ export class NanoBanana3DDemo extends xb.Script {
     this.editButton.disabled = true;
     this.rigButton.disabled = true;
     this.sampleButton.disabled = true;
+    this.resetMotionControls();
     this.setStatus(initialStatus, 0.08, 0.36);
 
     try {
@@ -687,6 +908,14 @@ export class NanoBanana3DDemo extends xb.Script {
     this.playPauseButton.icon = 'pause';
     this.xrayButton.label = 'X-Ray';
     this.rigControlsRow.style.display = 'flex';
+    this.motionPresetIndex = 0;
+    this.motionPrompt = '';
+    this.motionInput.value = '';
+    this.motionInput.placeholder =
+      rigSession.rig.topologyMode === 'humanoid'
+        ? 'Motion prompt (e.g. "celebration dance", "wave hello")'
+        : 'Motion prompt (e.g. "dramatic roar", "playful bow")';
+    this.motionControlsPanel.style.display = 'flex';
     this.resetButtons();
 
     const bones = rigSession.rig.bones.length;
@@ -694,7 +923,7 @@ export class NanoBanana3DDemo extends xb.Script {
     const topo =
       rigSession.skeletonData.topology_type ?? rigSession.rig.topologyMode;
     this.setStatus(
-      `Rigged (${topo}) · ${bones} bones · skin ${skinMs} ms\nSwitch clips, toggle X-Ray skeleton, or grab to inspect.`,
+      `Rigged (${topo}) · ${bones} bones · skin ${skinMs} ms\nSwitch clips, toggle X-Ray, or type a Neon motion prompt.`,
       1
     );
   }
@@ -743,6 +972,7 @@ export class NanoBanana3DDemo extends xb.Script {
   }
 
   disposeRigSession() {
+    this.abortMotionRequest(false);
     if (this.rigSession) {
       this.rigSession.dispose();
       this.rigSession = null;
@@ -751,8 +981,12 @@ export class NanoBanana3DDemo extends xb.Script {
     this.rigClipIndex = 0;
     this.rigPlaying = true;
     this.xrayVisible = false;
+    this.motionPrompt = '';
     if (this.rigControlsRow) {
       this.rigControlsRow.style.display = 'none';
+    }
+    if (this.motionControlsPanel) {
+      this.motionControlsPanel.style.display = 'none';
     }
   }
 

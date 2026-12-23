@@ -15,6 +15,10 @@ Generates, iteratively edits, and **auto-rigs & animates** watertight, UV-baked 
    - **2D→3D skeleton estimation & BVH refinement**: Discovers creature topology dynamically (or uses canonical `HUMANOID_TOPOLOGY`, `DRAGON_TOPOLOGY`, `QUADRUPED_TOPOLOGY` presets), regresses 2D keypoints across views via `gemini-4-neon` (or optional Nano Banana 3 X-ray overlay + RGBA color-blob CV via `NanoBananaSkeletonOverlay`), triangulates with pairwise parallax consensus + Huber LM + automatic L/R swap & symmetry checks, and snaps every joint inside the mesh volume using a pure-TS AABB BVH.
    - **Pure-TS geodesic-Laplacian auto-skinning (`autoSkinMesh`)**: Welds UV-split seam vertices so seams never tear, computes capsule-radius Voronoi seeds + CSR surface-graph Dijkstra geodesic distances + harmonic Laplacian diffusion, locks humanoid heads/glasses rigidly onto `head`, isolates creature wings and legs by semantic chain, normalizes top-4 WebGL/glTF skin weights, and automatically adapts `THREE.ObjectSpaceNormalMap` materials for skeletal deformation.
    - **Procedural animation clips & X-Ray overlay**: Generates seamless looping `THREE.AnimationClip`s (`Walk`, `Idle`, `Wave` for humanoids; `Fly`, `Walk`, `Idle` for winged/quadruped creatures) driven by `THREE.AnimationMixer`, plus a toggleable live 3D X-Ray skeleton overlay.
+5. **Prompt-Driven Gemini 4 Neon Animations (`NeonAnimator`, `generateNeonAnimation`, `rigged.generateMotion`)**:
+   - Synthesizes arbitrary looping `THREE.AnimationClip`s from natural-language motion prompts (e.g., _"dramatic dragon roar rearing up with spread wings"_, _"stealthy quadruped prowl"_, _"playful bouncy bow"_, _"jumping celebration dance"_) conditioned on the live rig descriptor and up to 2 cached reference views.
+   - **Automatic representation routing (`representation: 'auto'`)**: Routes asymmetric, staged, or theatrical actions to **Sparse Keyframes + cyclic Shoemake SQUAD** (`'keyframes'`), and routes continuous cyclic locomotion/flight/ambient loops to **Parametric Harmonic & Traveling Waves** (`'harmonic'`, ~3× smaller output, exact $C^\infty$ periodicity).
+   - **Anatomical & LBS safety guardrails**: Drops unknown bones, enforces per-chain physiological limits and cumulative serial-chain bend budgets, preserves exact `phase=0 === phase=1` loop closure with zero quaternion hemisphere flips, and supports pure-TS LBS edge-stretch auditing (`auditClipDeformation`) with optional `autoDampOnStretch`.
 
 ## Usage
 
@@ -50,6 +54,15 @@ const rigged = await rigger.rig(xb.ai, edited.mesh, {
 rigged.playClip();
 viewer.setContent(rigged.rig.rootGroup);
 // Inside your Script.update(): rigged.update(dt);
+
+// Generate a custom looping animation from a text prompt with Gemini 4 Neon:
+const motion = await rigged.generateMotion(
+  'dramatic dragon roar rearing up with spread wings',
+  {representation: 'auto', autoDampOnStretch: true}
+);
+if (motion.ok) {
+  console.log(motion.clip.name, motion.representation, motion.metrics.audit);
+}
 ```
 
 ## Demo

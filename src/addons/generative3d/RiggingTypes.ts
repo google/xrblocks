@@ -1,4 +1,5 @@
 import type * as THREE from 'three';
+import type {AI} from 'xrblocks';
 
 import type {
   Generated3DObjectResult,
@@ -684,6 +685,8 @@ export interface AutoRigOptions {
 export interface AutoRigDeps {
   /** Custom multimodal JSON generator (bypasses network calls in unit tests). */
   generateJson?: VisionJsonGenerator;
+  /** Custom Neon motion model caller (bypasses network calls in unit tests). */
+  callNeonModel?: NeonModelCaller;
   /** Custom data-URL image decoder (defaults to browser 2D canvas `decodeImageDataUrl`). */
   decodeImage?: (dataUrl: string, signal?: AbortSignal) => Promise<RgbaBuffer>;
   /** Custom `fetch` implementation. */
@@ -696,15 +699,323 @@ export interface AutoRigResult {
   animations: AnimationClipBundle;
   mixer: THREE.AnimationMixer;
   xrayOverlay: XRaySkeletonOverlay | null;
+  /** Up to 2 representative reference views cached from rigging for prompt-driven motion synthesis. */
+  referenceImages: NormalizedReferenceImage[];
   /** Plays a named clip (defaults to `animations.defaultClipName`) with optional crossfade. */
   playClip(
     clipName?: string,
     fadeSeconds?: number
   ): THREE.AnimationAction | null;
+  /**
+   * Synthesizes a new looping `THREE.AnimationClip` from a natural-language
+   * motion prompt via Gemini 4 Neon, registers it on this session, and
+   * smoothly cross-fades into it without interrupting playback while pending.
+   */
+  generateMotion(
+    actionPrompt: string,
+    options?: GenerateMotionOptions
+  ): Promise<NeonAnimationResult>;
   /** Stops active clips and resets bones to bind pose. */
   resetToBindPose(): void;
   /** Advances the `AnimationMixer` and synchronizes `xrayOverlay` if active. */
   update(deltaSeconds: number): void;
   /** Releases all rigged meshes, materials, mixer bindings, and X-ray overlay resources. */
   dispose(): void;
+}
+
+// ============================================================================
+// Prompt-Driven Gemini 4 Neon Animation Types
+// ============================================================================
+
+/** Concrete JSON animation representation compiled by {@link NeonAnimator}. */
+export type NeonAnimationRepresentation = 'keyframes' | 'harmonic';
+
+/** Representation selector accepting `'auto'` prompt-aware routing. */
+export type NeonRepresentationChoice = 'auto' | NeonAnimationRepresentation;
+
+/** Flexible reference view input accepted by {@link generateNeonAnimation}. */
+export type NeonReferenceImageInput =
+  | string
+  | {
+      label?: string;
+      name?: string;
+      base64?: string | null;
+      imageBase64?: string | null;
+      mimeType?: string;
+      imageMimeType?: string;
+      dataUrl?: string;
+    };
+
+/** Normalized inline reference image payload. */
+export interface NormalizedReferenceImage {
+  label: string;
+  mimeType: string;
+  base64: string;
+}
+
+/** Normalized per-bone geometry & semantic metadata extracted from a rig. */
+export interface RigBoneDescriptor {
+  name: string;
+  parent: string | null;
+  chain: string;
+  chainIndex: number;
+  chainLength: number;
+  head: THREE.Vector3;
+  tail: THREE.Vector3;
+  restQuat: THREE.Quaternion;
+  restPosNorm: Vec3;
+  restDir: Vec3;
+  lengthNorm: number;
+}
+
+/** High-level morphological summary included in Neon motion prompts. */
+export interface RigPostureSummary {
+  topologyMode: string;
+  isQuadruped: boolean;
+  hasWings: boolean;
+  hasTail: boolean;
+  numBones: number;
+  wingRestElevDeg: {l: number | null; r: number | null} | null;
+}
+
+/** Unified, self-contained rig descriptor extracted from a live rig or skeleton data. */
+export interface RigDescriptor {
+  rootBoneName: string;
+  rootRestPos: THREE.Vector3;
+  frame: Pick<CharacterFrame, 'up' | 'left' | 'right' | 'forward'>;
+  charExtent: number;
+  charHeight: number;
+  bones: RigBoneDescriptor[];
+  boneMap: Map<string, RigBoneDescriptor>;
+  normalizedNameLookup: Map<string, string>;
+  chains: Record<string, string[]>;
+  postureSummary: RigPostureSummary;
+}
+
+/** Per-axis physiological rotation bounds in degrees (`[minDeg, maxDeg]`). */
+export interface NeonAxisLimits {
+  pitch: [number, number];
+  yaw: [number, number];
+  roll: [number, number];
+}
+
+export interface NeonClampedSample {
+  label: string;
+  raw: number;
+  clamped: number;
+}
+
+/** Sanitization & guardrail telemetry captured while compiling a Neon plan. */
+export interface NeonSanitizeStats {
+  unknownBonesDropped: string[];
+  unknownChainsDropped?: string[];
+  clampCount: number;
+  cumulativeChainClamps: number;
+  maxPreClampAngleDeg: number;
+  clampedSamples: NeonClampedSample[];
+  rawKeyframeCount?: number;
+  sanitizedKeyframeCount?: number;
+  rawLoopQuatErrorDeg: number;
+  rawLoopPosErrorFrac: number;
+}
+
+export interface NeonKeyframePose {
+  phase: number;
+  label: string;
+  root_offset: Vec3;
+  bones: Record<string, Vec3>;
+}
+
+export interface SanitizedKeyframePlan {
+  representation: 'keyframes';
+  clip_name: string;
+  duration_sec: number;
+  description: string;
+  keyframes: NeonKeyframePose[];
+}
+
+export interface NeonHarmonicChannel {
+  base: number;
+  amp: number;
+  freq: number;
+  phase: number;
+  amp2: number;
+  phase2: number;
+  lag_per_bone: number;
+  amp_growth: number;
+}
+
+export interface NeonAxisChannels {
+  pitch: NeonHarmonicChannel | null;
+  yaw: NeonHarmonicChannel | null;
+  roll: NeonHarmonicChannel | null;
+}
+
+export interface SanitizedHarmonicPlan {
+  representation: 'harmonic';
+  clip_name: string;
+  duration_sec: number;
+  description: string;
+  root: {
+    left: NeonHarmonicChannel | null;
+    up: NeonHarmonicChannel | null;
+    forward: NeonHarmonicChannel | null;
+  };
+  chains: Record<string, NeonAxisChannels>;
+  bones: Record<string, NeonAxisChannels>;
+}
+
+export type SanitizedNeonPlan = SanitizedKeyframePlan | SanitizedHarmonicPlan;
+
+/** Online track loop-continuity & LBS mesh edge-stretch deformation audit. */
+export interface ClipDeformationAudit {
+  clipName: string;
+  durationSec: number;
+  trackCount: number;
+  finalLoopQuatErrorDeg: number;
+  finalLoopPosError: number;
+  quatHemisphereFlips: number;
+  maxBoneAngleDeg: number;
+  meshAudited: boolean;
+  maxEdgeStretch: number | null;
+  p99EdgeStretch: number | null;
+  minEdgeRatio: number | null;
+  maxEdgesGt2x: number | null;
+  maxEdgesGt2_5x: number | null;
+  worstFrame: number | null;
+  worstEdgeBones: {
+    u: Array<[string, number]>;
+    v: Array<[string, number]>;
+  } | null;
+  auditMs: number;
+}
+
+export interface NeonUsageMetadata {
+  promptTokenCount?: number;
+  candidatesTokenCount?: number;
+  thoughtsTokenCount?: number;
+  totalTokenCount?: number;
+}
+
+/** Custom model caller callback for dependency injection and offline testing. */
+export type NeonModelCaller = (request: {
+  prompt: string;
+  images: NormalizedReferenceImage[];
+  model: string;
+  thinkingBudget: number;
+  temperature: number;
+  signal?: AbortSignal;
+}) => Promise<string | {text: string; usageMetadata?: NeonUsageMetadata}>;
+
+export interface NeonCompileOptions {
+  /** Override representation inference (`'keyframes'` vs `'harmonic'`). */
+  representation?: NeonAnimationRepresentation;
+  /** Output clip sample rate in frames per second. Defaults to `30`. */
+  fps?: number;
+  /** Optional override for the compiled `THREE.AnimationClip.name`. */
+  clipName?: string | null;
+  /** Enforce per-bone physiological clamps and cumulative chain bend budgets. Defaults to `true`. */
+  enableClamp?: boolean;
+  /** Automatically scale back amplitudes if LBS edge stretch exceeds `maxAllowedStretch`. Defaults to `false`. */
+  autoDampOnStretch?: boolean;
+  /** Maximum permitted LBS edge stretch ratio when `autoDampOnStretch` is enabled. Defaults to `2.4`. */
+  maxAllowedStretch?: number;
+  /** Number of evenly spaced frames evaluated during {@link auditClipDeformation}. Defaults to `12`. */
+  sampleCount?: number;
+}
+
+export interface CompiledNeonAnimation {
+  clip: THREE.AnimationClip;
+  representation: NeonAnimationRepresentation;
+  descriptor: RigDescriptor;
+  sanitizedPlan: SanitizedNeonPlan;
+  sanitizeStats: NeonSanitizeStats;
+  dampingApplied: number;
+  audit: ClipDeformationAudit;
+}
+
+export interface NeonAnimationMetrics {
+  model: string;
+  thinkingBudget: number;
+  numRefImages: number;
+  latencyMs: number;
+  retriesUsed: number;
+  parseSuccess: boolean;
+  promptTokens: number | null;
+  outputTokens: number | null;
+  thoughtTokens: number | null;
+  totalTokens: number | null;
+  rawTextChars: number;
+  unknownBonesDropped?: string[];
+  clampCount?: number;
+  cumulativeChainClamps?: number;
+  maxPreClampAngleDeg?: number;
+  clampedSamples?: NeonClampedSample[];
+  rawLoopQuatErrorDeg?: number;
+  rawLoopPosErrorFrac?: number;
+  dampingApplied?: number;
+  audit?: ClipDeformationAudit;
+}
+
+export interface NeonAnimationOptions
+  extends Omit<NeonCompileOptions, 'representation'> {
+  /** XR Blocks AI instance used to resolve credentials or call `ai.query()`. */
+  ai?: AI | null;
+  /** Explicit Gemini API key (passed strictly via `x-goog-api-key` header; never logged or returned). */
+  apiKey?: string | null;
+  /** Representation selector (`'auto'`, `'keyframes'`, or `'harmonic'`). Defaults to `'auto'`. */
+  representation?: NeonRepresentationChoice;
+  /** Gemini model name. Defaults to `'gemini-4-neon'`. */
+  model?: string;
+  /** Bounded thinking token budget. Defaults to `512`. */
+  thinkingBudget?: number;
+  /** Sampling temperature. Defaults to `0.25`. */
+  temperature?: number;
+  /** Optional 1–2 character reference views for silhouette/wing awareness. */
+  referenceImages?: readonly NeonReferenceImageInput[];
+  /** Gemini REST endpoint base URL override. */
+  apiEndpoint?: string;
+  /** Custom `fetch` implementation for testing or proxying. */
+  fetchImpl?: typeof fetch;
+  /** Custom model caller callback for dependency injection / zero-network tests. */
+  callModel?: NeonModelCaller;
+  /** Per-attempt timeout in milliseconds. Defaults to `90000`. */
+  timeoutMs?: number;
+  /** Max retries on transient HTTP 429/5xx or network failures. Defaults to `3`. */
+  maxRetries?: number;
+  /** Base exponential backoff delay in milliseconds. Defaults to `4000`. */
+  retryBaseDelayMs?: number;
+  /** Optional cancellation signal. */
+  signal?: AbortSignal;
+}
+
+export type NeonAnimationResult =
+  | {
+      ok: true;
+      clip: THREE.AnimationClip;
+      representation: NeonAnimationRepresentation;
+      actionPrompt: string;
+      rawPlan: Record<string, unknown>;
+      sanitizedPlan: SanitizedNeonPlan;
+      dampingApplied: number;
+      metrics: NeonAnimationMetrics;
+    }
+  | {
+      ok: false;
+      error: string;
+      rawTextPreview?: string;
+      rawPlan?: Record<string, unknown>;
+      representation: NeonAnimationRepresentation;
+      actionPrompt: string;
+      metrics: NeonAnimationMetrics;
+    };
+
+export interface GenerateMotionOptions
+  extends Omit<NeonAnimationOptions, 'ai'> {
+  /** Automatically pass up to 2 cached rig reference views when `referenceImages` is omitted. Defaults to `true`. */
+  includeReferenceImages?: boolean;
+  /** Cross-fade duration (seconds) when smoothly transitioning into the generated clip. Defaults to `0.35`. */
+  fadeSeconds?: number;
+  /** Automatically register and play the generated clip on the rig session. Defaults to `true`. */
+  autoPlay?: boolean;
 }

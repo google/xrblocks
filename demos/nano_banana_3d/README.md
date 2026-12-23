@@ -11,7 +11,8 @@ Voice-driven 3D object generation, iterative editing, and **online client-side a
 3. **Off-main-thread Web Worker meshing & UV baking**: `xrblocks/addons/generative3d` runs volumetric visual-hull + depth/normal fusion, Surface Nets extraction, small-island pruning, and 1024×1024 2×2 UV atlas baking (`map` + `ObjectSpaceNormalMap`) inside a zero-dependency Web Worker.
 4. **Iterative voice editing**: Tap **Edit** on any generated object to modify its colors, materials, or accessories by voice (e.g., _"turn it emerald green with gold wings and add a tiny golden crown"_) while locking pose and scale across all four views.
 5. **Online Auto-Rigging & Animation**: Tap **Auto-Rig** on any generated character or creature to run 100% client-side multi-view calibration, Gemini topology discovery + 2D keypoint regression, Huber-LM 3D triangulation + pure-TS BVH interior snapping, geodesic-Laplacian UV-seam-preserving skinning (`THREE.SkinnedMesh`), and live procedural animations (**Clip** switcher for `Walk`/`Idle`/`Wave` or `Fly`/`Walk`/`Idle`, **Play/Pause**, and **X-Ray** skeleton overlay).
-6. The reconstructed (or rigged & animated) 3D mesh mounts on `xb.ModelViewer` so you can grab, move, rotate, and scale it.
+6. **Prompt-Driven Gemini 4 Neon Motions**: Once rigged, type any natural-language motion prompt (or tap **Idea** to cycle curated creature/humanoid motions) and tap **Animate** to synthesize a custom seamless looping `THREE.AnimationClip` via `gemini-4-neon` while the current animation keeps playing smoothly, then cross-fade directly into the new clip.
+7. The reconstructed (or rigged & animated) 3D mesh mounts on `xb.ModelViewer` so you can grab, move, rotate, and scale it.
 
 ## Running locally
 
