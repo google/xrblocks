@@ -14,6 +14,11 @@ import type {
 import {Reticle} from '../interaction/reticle/Reticle.js';
 
 import {ControllerRayVisual} from './components/ControllerRayVisual';
+import {
+  applyStylizedHandAppearance,
+  type HandMeshMaterialFactory,
+  type HandMeshVisualHandle,
+} from './components/HandMeshVisual';
 import type {
   Controller,
   ControllerEvent,
@@ -92,6 +97,9 @@ export class Input {
     this.gazeController.reticle ? [this.gazeController.reticle] : []
   );
   private reticleConfigurer?: (reticle: Reticle) => void;
+  private handMaterialFactory?: HandMeshMaterialFactory;
+  private readonly handMeshVisualHandles = new Set<HandMeshVisualHandle>();
+  private readonly handModelCleanups: Array<() => void> = [];
   private readonly raySourceInputs: RaySourceInput[] = [];
   private readonly raySourceSlots = new Map<Controller, RaySourceInput>();
   private readonly directTouchInputs: DirectTouchInput[] = [];
@@ -177,30 +185,116 @@ export class Input {
           this.activeControllers.add(hand);
         }
 
-        if (options.hands.visualization) {
-          if (options.hands.visualizeJoints) {
-            console.log('Visualize hand joints.');
-            const handModelFactory = new XRHandModelFactory();
-            for (let i = 0; i < NUM_CONTROLLER_SLOTS; ++i) {
-              const handModel = handModelFactory.createHandModel(
-                this.controllerHands[i],
-                'boxes'
+        if (options.hands.visualization && options.hands.visualizeMeshes) {
+          console.log('Visualize hand meshes.');
+          const meshOptions = options.hands.mesh;
+          const useStylizedMesh = meshOptions.style === 'outline';
+          let handVisualsDisposed = false;
+          const handVisualByModel = new Map<
+            THREE.Object3D,
+            HandMeshVisualHandle
+          >();
+          const handSpaceByModel = new Map<THREE.Object3D, THREE.XRHandSpace>();
+          const connectedSpaces = new Set<THREE.XRHandSpace>();
+          const handModelFactory = new XRHandModelFactory(
+            null,
+            (object: THREE.Object3D) => {
+              const handModel = object.parent;
+              const expectedSpace = handModel
+                ? handSpaceByModel.get(handModel)
+                : undefined;
+              if (
+                handVisualsDisposed ||
+                !handModel ||
+                !expectedSpace ||
+                handModel.parent !== expectedSpace ||
+                !connectedSpaces.has(expectedSpace)
+              ) {
+                object.removeFromParent();
+                return;
+              }
+              for (const child of [...handModel.children]) {
+                if (child !== object) {
+                  child.removeFromParent();
+                }
+              }
+              if (!useStylizedMesh) return;
+              const existing = handVisualByModel.get(handModel);
+              if (existing) {
+                existing.dispose();
+                this.handMeshVisualHandles.delete(existing);
+              }
+              const handle = applyStylizedHandAppearance(
+                object,
+                meshOptions,
+                this.handMaterialFactory
               );
-              handModel.xb = {...handModel.xb, pointerEvents: 'none'};
-              this.controllerHands[i].add(handModel);
+              if (handle) {
+                handVisualByModel.set(handModel, handle);
+                this.handMeshVisualHandles.add(handle);
+              }
+            }
+          );
+          if (meshOptions.profilePath) {
+            handModelFactory.setPath(meshOptions.profilePath);
+          }
+
+          this.handModelCleanups.push(() => {
+            handVisualsDisposed = true;
+          });
+
+          // Attach stylized mesh visuals to native XR hand spaces and desktop
+          // simulator placeholder spaces. SimulatorHands already renders a raw
+          // glTF mesh in simulatorScene, so style: 'default' only attaches to
+          // native XR hand spaces to avoid a duplicate shadowed mesh on desktop.
+          const visualHandSpaces: THREE.XRHandSpace[] = [
+            ...this.controllerHands,
+          ];
+          if (useStylizedMesh) {
+            for (const placeholder of this.placeholderHands) {
+              this.activeControllers.add(placeholder);
+              visualHandSpaces.push(placeholder);
             }
           }
-          if (options.hands.visualizeMeshes) {
-            console.log('Visualize hand meshes.');
-            const handModelFactory = new XRHandModelFactory();
-            for (let i = 0; i < NUM_CONTROLLER_SLOTS; ++i) {
-              const handModel = handModelFactory.createHandModel(
-                this.controllerHands[i],
-                'mesh'
-              );
-              handModel.xb = {...handModel.xb, pointerEvents: 'none'};
-              this.controllerHands[i].add(handModel);
-            }
+          for (const handSpace of visualHandSpaces) {
+            // Register before createHandModel so connectedSpaces is updated
+            // before XRHandMeshModel runs synchronous _assetCache onLoad hits.
+            const onConnected = (event: {data?: XRInputSource}) => {
+              if (event.data?.hand) {
+                connectedSpaces.add(handSpace);
+              }
+            };
+            handSpace.addEventListener('connected', onConnected);
+
+            const handModel = handModelFactory.createHandModel(
+              handSpace,
+              'mesh'
+            );
+            handModel.xb = {...handModel.xb, pointerEvents: 'none'};
+            handSpaceByModel.set(handModel, handSpace);
+            handSpace.add(handModel);
+
+            const onDisconnected = () => {
+              connectedSpaces.delete(handSpace);
+              const handle = handVisualByModel.get(handModel);
+              if (handle) {
+                handle.dispose();
+                this.handMeshVisualHandles.delete(handle);
+                handVisualByModel.delete(handModel);
+              }
+            };
+            handSpace.addEventListener('disconnected', onDisconnected);
+            this.handModelCleanups.push(() => {
+              handSpace.removeEventListener('connected', onConnected);
+              handSpace.removeEventListener('disconnected', onDisconnected);
+              onDisconnected();
+              (
+                handModel as THREE.Object3D & {motionController?: unknown}
+              ).motionController = null;
+              handModel.clear();
+              handModel.removeFromParent();
+              handSpaceByModel.delete(handModel);
+            });
           }
         }
       }
@@ -296,6 +390,15 @@ export class Input {
         configured.add(controller.reticle);
       }
     }
+  }
+
+  /**
+   * Sets a material factory for stylized hand meshes (such as WebGPU TSL
+   * `NodeMaterial`s). Must be registered before `Input.init()` creates hand
+   * models, or before hand spaces connect.
+   */
+  setHandMaterialFactory(factory: HandMeshMaterialFactory) {
+    this.handMaterialFactory = factory;
   }
 
   /**
@@ -964,6 +1067,14 @@ export class Input {
         controller.reticle = undefined;
       }
     }
+    for (const cleanup of this.handModelCleanups.splice(0)) {
+      cleanup();
+    }
+    for (const handle of this.handMeshVisualHandles) {
+      handle.dispose();
+    }
+    this.handMeshVisualHandles.clear();
+    this.handMaterialFactory = undefined;
     for (const reticle of this.ownedReticles) reticle.dispose();
     this.ownedReticles.clear();
     this.reticles.clear();
