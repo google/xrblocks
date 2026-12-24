@@ -152,7 +152,7 @@ export class WebGPUHandFeatherMaskPass implements HandFeatherMaskPassBackend {
 
   private createDilateQuad(
     inputTexture: THREE.Texture,
-    stepUniform: ReturnType<typeof uniform<THREE.Vector2>>
+    stepUniform: ReturnType<typeof uniform<'vec2'>>
   ): QuadMesh {
     const material = new NodeMaterial();
     material.fragmentNode = Fn(() => {
@@ -177,21 +177,24 @@ export class WebGPUHandFeatherMaskPass implements HandFeatherMaskPassBackend {
 
   private createBlurQuad(
     inputTexture: THREE.Texture,
-    stepUniform: ReturnType<typeof uniform<THREE.Vector2>>
+    stepUniform: ReturnType<typeof uniform<'vec2'>>
   ): QuadMesh {
     const material = new NodeMaterial();
     material.fragmentNode = Fn(() => {
       const baseUv = uv();
-      let sum = float(0.0);
-      for (let i = 0; i < FEATHER_BLUR_OFFSETS.length; i++) {
-        const tapOffset = FEATHER_BLUR_OFFSETS[i];
-        const weight = FEATHER_BLUR_WEIGHTS[i];
+      const sampleTap = (index: number) => {
         const tapUv = clamp(
-          baseUv.add(stepUniform.mul(float(tapOffset))),
+          baseUv.add(stepUniform.mul(float(FEATHER_BLUR_OFFSETS[index]))),
           vec2(0.0),
           vec2(1.0)
         );
-        sum = sum.add(tslTexture(inputTexture, tapUv).r.mul(float(weight)));
+        return tslTexture(inputTexture, tapUv).r.mul(
+          float(FEATHER_BLUR_WEIGHTS[index])
+        );
+      };
+      let sum = sampleTap(0);
+      for (let i = 1; i < FEATHER_BLUR_OFFSETS.length; i++) {
+        sum = sum.add(sampleTap(i));
       }
       return vec4(sum, float(0.0), float(0.0), float(1.0));
     })();
