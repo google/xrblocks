@@ -7,7 +7,7 @@ import {DeepPartial, DeepReadonly} from '../utils/Types';
 export type HandMeshStyle = 'outline' | 'default';
 
 /** Framebuffer compositing strategy for stylized hand meshes. */
-export type HandMeshCompositeMode = 'overVirtual' | 'always';
+export type HandMeshCompositeMode = 'overVirtual' | 'feathered' | 'always';
 
 /** Configuration for stylized tracked hand mesh rendering. */
 export class HandMeshVisualizationOptions {
@@ -37,13 +37,30 @@ export class HandMeshVisualizationOptions {
   fillOpacity = 0.25;
   /**
    * Framebuffer compositing mode.
-   * - `'overVirtual'`: renders only over virtual pixels using hardware `source-atop` blending.
-   *   In the desktop simulator, this requires `options.simulator.renderToRenderTexture = true`
-   *   (the default); when `renderToRenderTexture` is `false`, direct compositing draws the
-   *   opaque simulator room first (writing alpha `1.0`), so `'overVirtual'` behaves like `'always'`.
+   * - `'overVirtual'`: renders only over virtual pixels using hardware `source-atop` blending
+   *   (zero off-screen passes). In the desktop simulator, this requires
+   *   `options.simulator.renderToRenderTexture = true` (the default); when
+   *   `renderToRenderTexture` is `false`, direct compositing draws the opaque
+   *   simulator room first (writing alpha `1.0`), so `'overVirtual'` behaves like `'always'`.
+   * - `'feathered'`: renders a low-resolution off-screen virtual-content mask using
+   *   `scene.overrideMaterial`, dilates and blurs it, and smoothly fades stylized hands
+   *   around virtual objects and UI panels (works in XR and desktop regardless of
+   *   `renderToRenderTexture`).
    * - `'always'`: renders with standard alpha blending over both virtual content and passthrough.
    */
   compositeMode: HandMeshCompositeMode = 'overVirtual';
+  /**
+   * Screen-space feather falloff radius around virtual content as a fraction of
+   * viewport height when `compositeMode` is `'feathered'` (`0.06` = 6% of height;
+   * `0` disables dilation and blur).
+   */
+  featherRadius = 0.06;
+  /**
+   * Resolution scale of the low-resolution off-screen mask relative to one eye's
+   * drawing buffer when `compositeMode` is `'feathered'` (clamped to a maximum
+   * dimension of `256` px per eye).
+   */
+  featherMaskScale = 0.25;
   /** Smoothly fades infill and outline near the open wrist cuff. */
   wristFade = true;
   /** Distance in meters from the wrist edge over which the wrist fade ramps from 0 to 1. */

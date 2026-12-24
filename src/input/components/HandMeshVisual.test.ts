@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {describe, expect, it} from 'vitest';
 
 import {HandMeshVisualizationOptions} from '../HandsOptions';
+import type {HandFeatherMaskState} from './HandFeatherMaskPass';
 import {applyStylizedHandAppearance} from './HandMeshVisual';
 
 function createTestSkinnedHand(): {
@@ -149,6 +150,84 @@ describe('HandMeshVisual', () => {
     expect(outlineMat.premultipliedAlpha).toBe(false);
 
     handle.dispose();
+    originalMaterial.dispose();
+  });
+
+  it('uses NormalBlending, distinct cache keys, and per-eye mask binding when compositeMode is feathered', () => {
+    const {root, originalMaterial} = createTestSkinnedHand();
+    const leftTexture = new THREE.DataTexture(
+      new Uint8Array([255, 0, 0, 255]),
+      1,
+      1
+    );
+    const rightTexture = new THREE.DataTexture(
+      new Uint8Array([128, 0, 0, 255]),
+      1,
+      1
+    );
+    const leftCamera = new THREE.PerspectiveCamera();
+    const rightCamera = new THREE.PerspectiveCamera();
+    const featherState: HandFeatherMaskState = {
+      active: true,
+      isStereo: true,
+      leftTexture,
+      rightTexture,
+      leftCamera,
+      rightCamera,
+    };
+    const options = new HandMeshVisualizationOptions({
+      compositeMode: 'feathered',
+    });
+    const handle = applyStylizedHandAppearance(
+      root,
+      options,
+      undefined,
+      featherState
+    )!;
+
+    const depthMesh = handle.depthMeshes[0];
+    const infillMesh = handle.infillMeshes[0];
+    const outlineMesh = handle.outlineMeshes[0];
+    const depthMat = depthMesh.material as THREE.MeshBasicMaterial;
+    const infillMat = infillMesh.material as THREE.MeshBasicMaterial;
+    const outlineMat = outlineMesh.material as THREE.MeshBasicMaterial;
+
+    expect(infillMat.blending).toBe(THREE.NormalBlending);
+    expect(infillMat.premultipliedAlpha).toBe(false);
+    expect(outlineMat.blending).toBe(THREE.NormalBlending);
+    expect(outlineMat.premultipliedAlpha).toBe(false);
+    expect(depthMat.customProgramCacheKey()).toContain('feathered');
+    expect(infillMat.customProgramCacheKey()).toContain('feathered');
+    expect(outlineMat.customProgramCacheKey()).toContain('feathered');
+
+    const uniforms = outlineMat.userData.xbHandFeatherUniforms as {
+      tFeatherMask: {value: THREE.Texture | null};
+      uFeatherActive: {value: number};
+    };
+    outlineMesh.onBeforeRender(
+      {} as THREE.WebGLRenderer,
+      new THREE.Scene(),
+      rightCamera,
+      outlineMesh.geometry,
+      outlineMat,
+      null as never
+    );
+    expect(uniforms.tFeatherMask.value).toBe(rightTexture);
+    expect(uniforms.uFeatherActive.value).toBe(1);
+
+    outlineMesh.onBeforeRender(
+      {} as THREE.WebGLRenderer,
+      new THREE.Scene(),
+      leftCamera,
+      outlineMesh.geometry,
+      outlineMat,
+      null as never
+    );
+    expect(uniforms.tFeatherMask.value).toBe(leftTexture);
+
+    handle.dispose();
+    leftTexture.dispose();
+    rightTexture.dispose();
     originalMaterial.dispose();
   });
 });

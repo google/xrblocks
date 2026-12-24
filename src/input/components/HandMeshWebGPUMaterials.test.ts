@@ -3,6 +3,7 @@ import {MeshBasicNodeMaterial} from 'three/webgpu';
 import {describe, expect, it} from 'vitest';
 
 import {HandMeshVisualizationOptions} from '../HandsOptions';
+import type {HandFeatherMaskState} from './HandFeatherMaskPass';
 import {applyStylizedHandAppearance} from './HandMeshVisual';
 import {createWebGPUHandMeshMaterials} from './HandMeshWebGPUMaterials';
 
@@ -153,5 +154,51 @@ describe('HandMeshWebGPUMaterials', () => {
     handle.dispose();
     expect(disposedCount).toBe(3);
     originalMaterial.dispose();
+  });
+
+  it('builds feathered TSL mask and opacity nodes with NormalBlending when compositeMode is feathered', () => {
+    const leftTexture = new THREE.DataTexture(
+      new Uint8Array([255, 0, 0, 255]),
+      1,
+      1
+    );
+    const rightTexture = new THREE.DataTexture(
+      new Uint8Array([255, 0, 0, 255]),
+      1,
+      1
+    );
+    const featherState: HandFeatherMaskState = {
+      active: true,
+      isStereo: false,
+      leftTexture,
+      rightTexture,
+      leftCamera: null,
+      rightCamera: null,
+    };
+    const options = new HandMeshVisualizationOptions({
+      compositeMode: 'feathered',
+      wristFade: false,
+    });
+    const materials = createWebGPUHandMeshMaterials(options, featherState);
+
+    const depth = materials.depth as MeshBasicNodeMaterial;
+    const infill = materials.infill as MeshBasicNodeMaterial;
+    const outline = materials.outline as MeshBasicNodeMaterial;
+
+    expect(depth.maskNode).toBeTruthy();
+    expect(infill.maskNode).toBeTruthy();
+    expect(infill.opacityNode).toBeTruthy();
+    expect(outline.maskNode).toBeTruthy();
+    expect(outline.opacityNode).toBeTruthy();
+    expect(infill.blending).toBe(THREE.NormalBlending);
+    expect(infill.premultipliedAlpha).toBe(false);
+    expect(outline.blending).toBe(THREE.NormalBlending);
+    expect(outline.premultipliedAlpha).toBe(false);
+
+    depth.dispose();
+    infill.dispose();
+    outline.dispose();
+    leftTexture.dispose();
+    rightTexture.dispose();
   });
 });
