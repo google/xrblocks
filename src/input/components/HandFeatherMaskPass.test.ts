@@ -9,6 +9,7 @@ import {
   HandFeatherMaskPass,
   prepareSceneForFeatherMask,
   restoreSceneAfterFeatherMask,
+  updateCenterEyeCamera,
   type HiddenSceneState,
 } from './HandFeatherMaskPass';
 import {WebGPUHandFeatherMaskPass} from './WebGPUHandFeatherMaskPass';
@@ -26,6 +27,25 @@ interface MockRenderRecord {
   visibleMeshNames: string[];
 }
 
+function createStereoEyeCameras() {
+  const leftCamera = new THREE.PerspectiveCamera(90, 1, 0.1, 100);
+  leftCamera.position.set(-0.032, 1.6, 0);
+  leftCamera.updateMatrixWorld(true);
+  leftCamera.matrixWorldInverse.copy(leftCamera.matrixWorld).invert();
+  (leftCamera as THREE.PerspectiveCamera & {viewport: THREE.Vector4}).viewport =
+    new THREE.Vector4(0, 0, 1600, 1600);
+
+  const rightCamera = new THREE.PerspectiveCamera(90, 1, 0.1, 100);
+  rightCamera.position.set(0.032, 1.6, 0);
+  rightCamera.updateMatrixWorld(true);
+  rightCamera.matrixWorldInverse.copy(rightCamera.matrixWorld).invert();
+  (
+    rightCamera as THREE.PerspectiveCamera & {viewport: THREE.Vector4}
+  ).viewport = new THREE.Vector4(1600, 0, 1600, 1600);
+
+  return {leftCamera, rightCamera};
+}
+
 function createMockRenderer(isWebGPU: boolean, stereo = false) {
   const originalTarget = new THREE.WebGLRenderTarget(1280, 720);
   let currentTarget: THREE.RenderTarget | null = originalTarget;
@@ -36,13 +56,7 @@ function createMockRenderer(isWebGPU: boolean, stereo = false) {
   const materialsUsed = new Set<THREE.Material>();
   const records: MockRenderRecord[] = [];
 
-  const leftCamera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
-  const rightCamera = new THREE.PerspectiveCamera(60, 1, 0.1, 100);
-  (leftCamera as THREE.PerspectiveCamera & {viewport: THREE.Vector4}).viewport =
-    new THREE.Vector4(0, 0, 1600, 1600);
-  (
-    rightCamera as THREE.PerspectiveCamera & {viewport: THREE.Vector4}
-  ).viewport = new THREE.Vector4(1600, 0, 1600, 1600);
+  const {leftCamera, rightCamera} = createStereoEyeCameras();
   const xrArrayCamera = new THREE.ArrayCamera([leftCamera, rightCamera]);
 
   const renderer = {
@@ -159,6 +173,75 @@ describe('HandFeatherMaskPass helpers', () => {
     expect(disabled.hasFeather).toBe(false);
   });
 
+  it('computes a symmetric center-eye camera whose union frustum encloses parallel, asymmetric, and canted stereo eyes', () => {
+    const center = new THREE.PerspectiveCamera();
+
+    // Case 1: Symmetric parallel stereo cameras (90 deg FOV, IPD = 64 mm).
+    const {leftCamera, rightCamera} = createStereoEyeCameras();
+    updateCenterEyeCamera(center, leftCamera, rightCamera);
+
+    expect(center.position.x).toBeCloseTo(0, 5);
+    expect(center.position.y).toBeCloseTo(1.6, 5);
+    // zOffset = ipd / (rightTan - leftTan) = 0.064 / (1 - (-1)) = 0.032 m behind eyes.
+    expect(center.position.z).toBeCloseTo(0.032, 5);
+
+    const clipFromWorld = new THREE.Matrix4().multiplyMatrices(
+      center.projectionMatrix,
+      center.matrixWorldInverse
+    );
+    // Points near the far-left edge of the left eye and far-right edge of the
+    // right eye must both project inside [-1, 1] NDC of the center eye.
+    const leftEdgeWorld = new THREE.Vector3(-0.032 - 0.99, 1.6, -1.0);
+    const rightEdgeWorld = new THREE.Vector3(0.032 + 0.99, 1.6, -1.0);
+    const projLeft = leftEdgeWorld.clone().applyMatrix4(clipFromWorld);
+    const projRight = rightEdgeWorld.clone().applyMatrix4(clipFromWorld);
+    expect(projLeft.x).toBeGreaterThanOrEqual(-1.0);
+    expect(projLeft.x).toBeLessThan(0);
+    expect(projRight.x).toBeLessThanOrEqual(1.0);
+    expect(projRight.x).toBeGreaterThan(0);
+    expect(projLeft.x).toBeCloseTo(-projRight.x, 5);
+
+    // Case 2: Canted + asymmetric stereo eyes (typical XR headset optics).
+    const cantedLeft = new THREE.PerspectiveCamera();
+    cantedLeft.near = 0.1;
+    cantedLeft.far = 50;
+    cantedLeft.position.set(-0.032, 1.6, 0);
+    cantedLeft.rotation.y = THREE.MathUtils.degToRad(8);
+    cantedLeft.updateMatrixWorld(true);
+    cantedLeft.matrixWorldInverse.copy(cantedLeft.matrixWorld).invert();
+    cantedLeft.projectionMatrix.makePerspective(
+      -0.125,
+      0.095,
+      0.1,
+      -0.1,
+      0.1,
+      50
+    );
+
+    const cantedRight = new THREE.PerspectiveCamera();
+    cantedRight.near = 0.1;
+    cantedRight.far = 50;
+    cantedRight.position.set(0.032, 1.6, 0);
+    cantedRight.rotation.y = THREE.MathUtils.degToRad(-8);
+    cantedRight.updateMatrixWorld(true);
+    cantedRight.matrixWorldInverse.copy(cantedRight.matrixWorld).invert();
+    cantedRight.projectionMatrix.makePerspective(
+      -0.095,
+      0.125,
+      0.1,
+      -0.1,
+      0.1,
+      50
+    );
+
+    updateCenterEyeCamera(center, cantedLeft, cantedRight);
+    expect(center.position.x).toBeCloseTo(0, 5);
+    expect(center.position.y).toBeCloseTo(1.6, 5);
+    expect(center.position.z).toBeGreaterThan(0);
+    // Midpoint orientation between +8 deg and -8 deg is identity (0 deg yaw).
+    expect(center.quaternion.angleTo(new THREE.Quaternion())).toBeCloseTo(0, 5);
+  });
+
   it('hides excluded objects and invisible materials without hiding visible child meshes', () => {
     const scene = new THREE.Scene();
 
@@ -267,6 +350,8 @@ describe.each([
     scene.add(panel, hand, arFadeSphere);
 
     const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 100);
+    camera.position.set(0, 1.5, 0.5);
+    camera.updateMatrixWorld(true);
     const pass = new PassCtor(
       new HandMeshVisualizationOptions({compositeMode: 'feathered'})
     );
@@ -275,9 +360,13 @@ describe.each([
       pass.render(mock.renderer as never, scene, camera, true);
 
       expect(pass.state.active).toBe(true);
-      expect(pass.state.isStereo).toBe(false);
-      expect(pass.state.leftCamera).toBe(camera);
-      expect(pass.state.rightCamera).toBeNull();
+      const expectedClipFromWorld = new THREE.Matrix4().multiplyMatrices(
+        camera.projectionMatrix,
+        camera.matrixWorldInverse
+      );
+      expect(pass.state.clipFromWorld.elements).toEqual(
+        expectedClipFromWorld.elements
+      );
 
       // Exactly 1 scene render pass in mono using flat overrideMaterial.
       expect(mock.records).toHaveLength(1);
@@ -321,7 +410,7 @@ describe.each([
     }
   });
 
-  it('renders separate left and right eye masks during stereo WebXR presentation', () => {
+  it('renders only a single center-eye occupancy pass in stereo WebXR so both eyes share identical feathering', () => {
     const mock = createMockRenderer(isWebGPU, true);
     const scene = new THREE.Scene();
     scene.add(
@@ -336,17 +425,23 @@ describe.each([
       pass.render(mock.renderer as never, scene, fallbackCamera, true);
 
       expect(pass.state.active).toBe(true);
-      expect(pass.state.isStereo).toBe(true);
-      expect(pass.state.leftCamera).toBe(mock.leftCamera);
-      expect(pass.state.rightCamera).toBe(mock.rightCamera);
-      expect(pass.state.leftTexture).not.toBe(pass.state.rightTexture);
-      expect(mock.records).toHaveLength(2);
-      expect(mock.records[0].camera).toBe(mock.leftCamera);
-      expect(mock.records[1].camera).toBe(mock.rightCamera);
+      // Only ONE scene occupancy pass runs in stereo XR using the center eye.
+      expect(mock.records).toHaveLength(1);
+      const maskCam = mock.records[0].camera as THREE.PerspectiveCamera;
+      expect(maskCam).not.toBe(mock.leftCamera);
+      expect(maskCam).not.toBe(mock.rightCamera);
+      expect(maskCam.position.x).toBeCloseTo(0, 5);
+      expect(maskCam.position.y).toBeCloseTo(1.6, 5);
+      expect(maskCam.position.z).toBeCloseTo(0.032, 5);
       expect(mock.records[0].cameraMatrixWorldAutoUpdate).toBe(false);
-      expect(mock.records[1].cameraMatrixWorldAutoUpdate).toBe(false);
-      expect(mock.leftCamera.matrixWorldAutoUpdate).toBe(true);
-      expect(mock.rightCamera.matrixWorldAutoUpdate).toBe(true);
+
+      const expectedClipFromWorld = new THREE.Matrix4().multiplyMatrices(
+        maskCam.projectionMatrix,
+        maskCam.matrixWorldInverse
+      );
+      expect(pass.state.clipFromWorld.elements).toEqual(
+        expectedClipFromWorld.elements
+      );
       expect(mock.renderer.xr.enabled).toBe(true);
     } finally {
       pass.dispose();

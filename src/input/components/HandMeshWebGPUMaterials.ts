@@ -7,15 +7,10 @@
 import * as THREE from 'three';
 import {
   attribute,
-  builtin,
-  cameraIndex,
   cameraPosition,
-  cameraProjectionMatrix,
-  cameraViewMatrix,
   clamp,
   dot,
   float,
-  Fn,
   length,
   max,
   modelNormalMatrix,
@@ -49,38 +44,31 @@ function createFeatherMaskNode(
   const uFeatherActive = uniform(0).onObjectUpdate(() =>
     featherMaskState.active ? 1 : 0
   );
-  const clipPos = cameraProjectionMatrix
-    .mul(cameraViewMatrix)
+  const uFeatherClipFromWorld = uniform(
+    featherMaskState.clipFromWorld
+  ).onRenderUpdate(() => featherMaskState.clipFromWorld);
+
+  // Project the view-independent skinned world position into the single
+  // mono/center-eye mask so both stereo eyes see identical hand feathering.
+  const clipPos = uFeatherClipFromWorld
     .mul(vec4(worldPosNode, 1.0))
     .toVarying('vFeatherClipPos');
   const ndc = clipPos.xy.div(max(clipPos.w, float(1e-5)));
   // RenderTarget textures in TSL follow WebGPU top-down UV convention;
   // TextureNode._flipYUniform handles WebGLBackend automatically.
-  const featherUv = clamp(
-    vec2(ndc.x.mul(0.5).add(0.5), float(0.5).sub(ndc.y.mul(0.5))),
-    vec2(0.0),
-    vec2(1.0)
+  const rawUv = vec2(ndc.x.mul(0.5).add(0.5), float(0.5).sub(ndc.y.mul(0.5)));
+  const inBounds = clipPos.w
+    .greaterThan(1e-5)
+    .and(rawUv.x.greaterThanEqual(0.0))
+    .and(rawUv.x.lessThanEqual(1.0))
+    .and(rawUv.y.greaterThanEqual(0.0))
+    .and(rawUv.y.lessThanEqual(1.0));
+  const clampedUv = clamp(rawUv, vec2(0.0), vec2(1.0));
+  const rawMask = select(
+    inBounds,
+    tslTexture(featherMaskState.texture, clampedUv).r,
+    float(0.0)
   );
-  const rawMask = Fn((builder) => {
-    const arrayCam = builder.camera as
-      | (THREE.ArrayCamera & {
-          cameras?: THREE.Camera[];
-          isMultiViewCamera?: boolean;
-        })
-      | undefined;
-    const leftSample = tslTexture(featherMaskState.leftTexture, featherUv).r;
-    if (arrayCam?.isArrayCamera && (arrayCam.cameras?.length ?? 0) > 1) {
-      const rightSample = tslTexture(
-        featherMaskState.rightTexture,
-        featherUv
-      ).r;
-      const viewIndex = arrayCam.isMultiViewCamera
-        ? builtin('gl_ViewID_OVR')
-        : cameraIndex;
-      return select(viewIndex.equal(0), leftSample, rightSample);
-    }
-    return leftSample;
-  })();
 
   return select(
     uFeatherActive.greaterThan(0.5),
@@ -219,10 +207,12 @@ export function createWebGPUHandMeshMaterials(
   const outlineWrist = hasWristFade
     ? attribute('aWristFade', 'float').toVarying('vWristFade')
     : undefined;
+  // Use the un-pushed skinned worldPos so the feather sample is view-independent
+  // and identical for left and right eyes (and matches Pass 1 & Pass 2).
   const outlineFeather = activeFeatherState
     ? createFeatherMaskNode(
         activeFeatherState,
-        pushedWorldPos as unknown as typeof positionWorld
+        worldPos as unknown as typeof positionWorld
       )
     : undefined;
   if (outlineWrist && outlineFeather) {

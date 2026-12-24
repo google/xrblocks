@@ -60,6 +60,7 @@ export function createCompositeBlendParams(
 interface FeatherUniformRefs {
   tFeatherMask: {value: THREE.Texture | null};
   uFeatherActive: {value: number};
+  uFeatherMaskClipFromWorld: {value: THREE.Matrix4};
 }
 
 function attachFeatherMaskUniforms(
@@ -67,35 +68,42 @@ function attachFeatherMaskUniforms(
   featherMaskState: HandFeatherMaskState
 ): FeatherUniformRefs {
   const refs: FeatherUniformRefs = {
-    tFeatherMask: {value: featherMaskState.leftTexture},
+    tFeatherMask: {value: featherMaskState.texture},
     uFeatherActive: {value: featherMaskState.active ? 1 : 0},
+    uFeatherMaskClipFromWorld: {value: featherMaskState.clipFromWorld},
   };
   material.userData.xbHandFeatherUniforms = refs;
   return refs;
 }
 
-function syncFeatherMaskUniformsForCamera(
+function syncFeatherMaskUniforms(
   material: THREE.Material,
-  featherMaskState: HandFeatherMaskState,
-  camera: THREE.Camera
+  featherMaskState: HandFeatherMaskState
 ): void {
   const refs = material.userData.xbHandFeatherUniforms as
     | FeatherUniformRefs
     | undefined;
   if (!refs) return;
-  const useRight =
-    featherMaskState.isStereo &&
-    featherMaskState.rightCamera !== null &&
-    camera === featherMaskState.rightCamera;
-  refs.tFeatherMask.value = useRight
-    ? featherMaskState.rightTexture
-    : featherMaskState.leftTexture;
+  refs.tFeatherMask.value = featherMaskState.texture;
   refs.uFeatherActive.value = featherMaskState.active ? 1 : 0;
 }
 
+const FEATHER_PROJECT_WORLD_GLSL = [
+  'vec4 xbFeatherWorldPos = vec4( transformed, 1.0 );',
+  '#ifdef USE_BATCHING',
+  '  xbFeatherWorldPos = batchingMatrix * xbFeatherWorldPos;',
+  '#endif',
+  '#ifdef USE_INSTANCING',
+  '  xbFeatherWorldPos = instanceMatrix * xbFeatherWorldPos;',
+  '#endif',
+  'xbFeatherWorldPos = modelMatrix * xbFeatherWorldPos;',
+  'vFeatherClipPos = uFeatherMaskClipFromWorld * xbFeatherWorldPos;',
+];
+
 const FEATHER_SAMPLE_GLSL = [
-  'vec2 xbFeatherUv = clamp( ( vFeatherClipPos.xy / max( vFeatherClipPos.w, 1e-5 ) ) * 0.5 + 0.5, 0.0, 1.0 );',
-  'float xbRawFeather = texture2D( tFeatherMask, xbFeatherUv ).r;',
+  'vec2 xbFeatherUv = ( vFeatherClipPos.xy / max( vFeatherClipPos.w, 1e-5 ) ) * 0.5 + 0.5;',
+  'bool xbFeatherInBounds = vFeatherClipPos.w > 1e-5 && xbFeatherUv.x >= 0.0 && xbFeatherUv.x <= 1.0 && xbFeatherUv.y >= 0.0 && xbFeatherUv.y <= 1.0;',
+  'float xbRawFeather = xbFeatherInBounds ? texture2D( tFeatherMask, xbFeatherUv ).r : 0.0;',
   'float xbFeatherMask = uFeatherActive > 0.5 ? smoothstep( 0.01, 0.99, xbRawFeather ) : 1.0;',
   'if ( xbFeatherMask < 0.004 ) discard;',
 ];
@@ -125,7 +133,12 @@ function patchDepthMaterial(
     if (featherUniforms) {
       shader.uniforms.tFeatherMask = featherUniforms.tFeatherMask;
       shader.uniforms.uFeatherActive = featherUniforms.uFeatherActive;
-      vertCommon.push('varying vec4 vFeatherClipPos;');
+      shader.uniforms.uFeatherMaskClipFromWorld =
+        featherUniforms.uFeatherMaskClipFromWorld;
+      vertCommon.push(
+        'uniform mat4 uFeatherMaskClipFromWorld;',
+        'varying vec4 vFeatherClipPos;'
+      );
       fragCommon.push(
         'uniform sampler2D tFeatherMask;',
         'uniform float uFeatherActive;',
@@ -147,9 +160,7 @@ function patchDepthMaterial(
     if (useFeather) {
       shader.vertexShader = shader.vertexShader.replace(
         '#include <project_vertex>',
-        ['#include <project_vertex>', 'vFeatherClipPos = gl_Position;'].join(
-          '\n'
-        )
+        ['#include <project_vertex>', ...FEATHER_PROJECT_WORLD_GLSL].join('\n')
       );
     }
     shader.fragmentShader = shader.fragmentShader
@@ -189,7 +200,12 @@ function patchInfillMaterial(
     if (featherUniforms) {
       shader.uniforms.tFeatherMask = featherUniforms.tFeatherMask;
       shader.uniforms.uFeatherActive = featherUniforms.uFeatherActive;
-      vertCommon.push('varying vec4 vFeatherClipPos;');
+      shader.uniforms.uFeatherMaskClipFromWorld =
+        featherUniforms.uFeatherMaskClipFromWorld;
+      vertCommon.push(
+        'uniform mat4 uFeatherMaskClipFromWorld;',
+        'varying vec4 vFeatherClipPos;'
+      );
       fragCommon.push(
         'uniform sampler2D tFeatherMask;',
         'uniform float uFeatherActive;',
@@ -212,9 +228,7 @@ function patchInfillMaterial(
     if (useFeather) {
       shader.vertexShader = shader.vertexShader.replace(
         '#include <project_vertex>',
-        ['#include <project_vertex>', 'vFeatherClipPos = gl_Position;'].join(
-          '\n'
-        )
+        ['#include <project_vertex>', ...FEATHER_PROJECT_WORLD_GLSL].join('\n')
       );
     }
     shader.fragmentShader = shader.fragmentShader
@@ -264,7 +278,12 @@ function patchOutlineExtrusion(
     if (featherUniforms) {
       shader.uniforms.tFeatherMask = featherUniforms.tFeatherMask;
       shader.uniforms.uFeatherActive = featherUniforms.uFeatherActive;
-      commonAdditions.push('varying vec4 vFeatherClipPos;');
+      shader.uniforms.uFeatherMaskClipFromWorld =
+        featherUniforms.uFeatherMaskClipFromWorld;
+      commonAdditions.push(
+        'uniform mat4 uFeatherMaskClipFromWorld;',
+        'varying vec4 vFeatherClipPos;'
+      );
     }
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', commonAdditions.join('\n'))
@@ -300,7 +319,9 @@ function patchOutlineExtrusion(
           'float xbViewDist = max( -mvPosition.z, 0.01 );',
           'mvPosition.xyz *= ( xbViewDist + uOutlineDepthBias ) / xbViewDist;',
           'gl_Position = projectionMatrix * mvPosition;',
-          ...(useFeather ? ['vFeatherClipPos = gl_Position;'] : []),
+          // Project the view-independent skinned world position into the single
+          // center-eye mask so both stereo eyes sample identical feather opacity.
+          ...(useFeather ? FEATHER_PROJECT_WORLD_GLSL : []),
         ].join('\n')
       );
 
@@ -413,8 +434,8 @@ function configureHandPassMesh(
   mesh.xb = {...mesh.xb, pointerEvents: 'none'};
   excludeFromHandFeatherMask(mesh);
   if (featherMaskState) {
-    mesh.onBeforeRender = (_renderer, _scene, camera, _geometry, material) => {
-      syncFeatherMaskUniformsForCamera(material, featherMaskState, camera);
+    mesh.onBeforeRender = (_renderer, _scene, _camera, _geometry, material) => {
+      syncFeatherMaskUniforms(material, featherMaskState);
     };
   }
 }

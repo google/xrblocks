@@ -50,18 +50,20 @@ function createMaskTargetOptions(): THREE.RenderTargetOptions {
 }
 
 /**
- * WebGPU low-resolution off-screen mask pass for feathered hands using
- * `scene.overrideMaterial`, separable dilation, and separable Gaussian blur.
+ * WebGPU low-resolution off-screen mask pass for feathered hands. Renders the
+ * virtual scene once per frame from a single camera (hypothetical center eye
+ * in stereo WebXR) using `scene.overrideMaterial`, then applies separable
+ * dilation and Gaussian blur.
  */
 export class WebGPUHandFeatherMaskPass implements HandFeatherMaskPassBackend {
   readonly state: HandFeatherMaskState;
 
   private readonly overrideMaterial: NodeMaterial;
+  private readonly centerEyeCamera = new THREE.PerspectiveCamera();
   private readonly rawTarget: THREE.RenderTarget;
   private readonly pingTarget: THREE.RenderTarget;
   private readonly pongTarget: THREE.RenderTarget;
-  private readonly leftTarget: THREE.RenderTarget;
-  private readonly rightTarget: THREE.RenderTarget;
+  private readonly outputTarget: THREE.RenderTarget;
 
   private readonly dilateHQuad: QuadMesh;
   private readonly dilateVQuad: QuadMesh;
@@ -84,12 +86,14 @@ export class WebGPUHandFeatherMaskPass implements HandFeatherMaskPassBackend {
   private lastRawHeight = 0;
   private lastBlurWidth = 0;
   private lastBlurHeight = 0;
-  private rightTargetSized = false;
   private disposed = false;
 
   constructor(
     private readonly options: DeepReadonly<HandMeshVisualizationOptions>
   ) {
+    this.centerEyeCamera.matrixAutoUpdate = false;
+    this.centerEyeCamera.matrixWorldAutoUpdate = false;
+
     this.overrideMaterial = new NodeMaterial();
     this.overrideMaterial.fragmentNode = Fn(() => vec4(1.0, 1.0, 1.0, 1.0))();
     this.overrideMaterial.side = THREE.DoubleSide;
@@ -105,8 +109,7 @@ export class WebGPUHandFeatherMaskPass implements HandFeatherMaskPassBackend {
     this.rawTarget = new THREE.RenderTarget(1, 1, targetOpts);
     this.pingTarget = new THREE.RenderTarget(1, 1, targetOpts);
     this.pongTarget = new THREE.RenderTarget(1, 1, targetOpts);
-    this.leftTarget = new THREE.RenderTarget(1, 1, targetOpts);
-    this.rightTarget = new THREE.RenderTarget(1, 1, targetOpts);
+    this.outputTarget = new THREE.RenderTarget(1, 1, targetOpts);
 
     this.dilateHQuad = this.createDilateQuad(
       this.rawTarget.texture,
@@ -128,11 +131,8 @@ export class WebGPUHandFeatherMaskPass implements HandFeatherMaskPassBackend {
 
     this.state = {
       active: false,
-      isStereo: false,
-      leftTexture: this.leftTarget.texture,
-      rightTexture: this.rightTarget.texture,
-      leftCamera: null,
-      rightCamera: null,
+      texture: this.outputTarget.texture,
+      clipFromWorld: new THREE.Matrix4(),
     };
   }
 
@@ -203,10 +203,7 @@ export class WebGPUHandFeatherMaskPass implements HandFeatherMaskPassBackend {
     return new QuadMesh(material);
   }
 
-  private ensureTargetSizes(
-    dims: FeatherMaskDimensions,
-    isStereo: boolean
-  ): void {
+  private ensureTargetSizes(dims: FeatherMaskDimensions): void {
     if (
       this.lastRawWidth !== dims.rawWidth ||
       this.lastRawHeight !== dims.rawHeight
@@ -216,21 +213,15 @@ export class WebGPUHandFeatherMaskPass implements HandFeatherMaskPassBackend {
       this.rawTarget.setSize(dims.rawWidth, dims.rawHeight);
     }
 
-    const blurChanged =
+    if (
       this.lastBlurWidth !== dims.blurWidth ||
-      this.lastBlurHeight !== dims.blurHeight;
-    if (blurChanged) {
+      this.lastBlurHeight !== dims.blurHeight
+    ) {
       this.lastBlurWidth = dims.blurWidth;
       this.lastBlurHeight = dims.blurHeight;
       this.pingTarget.setSize(dims.blurWidth, dims.blurHeight);
       this.pongTarget.setSize(dims.blurWidth, dims.blurHeight);
-      this.leftTarget.setSize(dims.blurWidth, dims.blurHeight);
-      this.rightTargetSized = false;
-    }
-
-    if (isStereo && !this.rightTargetSized) {
-      this.rightTarget.setSize(dims.blurWidth, dims.blurHeight);
-      this.rightTargetSized = true;
+      this.outputTarget.setSize(dims.blurWidth, dims.blurHeight);
     }
   }
 
@@ -246,7 +237,12 @@ export class WebGPUHandFeatherMaskPass implements HandFeatherMaskPassBackend {
     }
 
     const webgpuRenderer = renderer as WebGPURenderer;
-    const viewInfo = getActiveFeatherMaskViewInfo(renderer, camera);
+    const viewInfo = getActiveFeatherMaskViewInfo(
+      renderer,
+      camera,
+      this.centerEyeCamera
+    );
+    const maskCamera = viewInfo.camera;
     const dims = computeFeatherMaskDimensions(
       viewInfo.viewWidth,
       viewInfo.viewHeight,
@@ -257,7 +253,7 @@ export class WebGPUHandFeatherMaskPass implements HandFeatherMaskPassBackend {
       viewInfo.viewHeight,
       this.options.featherRadius
     );
-    this.ensureTargetSizes(dims, viewInfo.isStereo);
+    this.ensureTargetSizes(dims);
 
     this.dilateHStep.value.set(steps.dilateStepX, 0);
     this.dilateVStep.value.set(0, steps.dilateStepY);
@@ -300,53 +296,53 @@ export class WebGPUHandFeatherMaskPass implements HandFeatherMaskPassBackend {
       }
       scene.fog = null;
 
-      for (let eye = 0; eye < viewInfo.cameras.length; eye++) {
-        const eyeCamera = viewInfo.cameras[eye];
-        const outputTarget = eye === 0 ? this.leftTarget : this.rightTarget;
+      // Pass 1: Low-resolution virtual occupancy mask using overrideMaterial.
+      webgpuRenderer.autoClear = true;
+      webgpuRenderer.autoClearColor = true;
+      webgpuRenderer.autoClearDepth = false;
+      webgpuRenderer.autoClearStencil = false;
+      webgpuRenderer.setRenderTarget(this.rawTarget);
 
-        // Pass 1: Low-resolution virtual occupancy mask using overrideMaterial.
-        // Preserve WebXRManager's precomputed eye matrixWorld (which includes
-        // any camera parent rig transform) while xr.enabled is temporarily off.
-        webgpuRenderer.autoClear = true;
-        webgpuRenderer.autoClearColor = true;
-        webgpuRenderer.autoClearDepth = false;
-        webgpuRenderer.autoClearStencil = false;
-        webgpuRenderer.setRenderTarget(this.rawTarget);
-        const prevCameraAutoUpdate = eyeCamera.matrixWorldAutoUpdate;
-        if (renderer.xr?.isPresenting) {
-          eyeCamera.matrixWorldAutoUpdate = false;
-        }
-        try {
-          webgpuRenderer.render(scene, eyeCamera);
-        } finally {
-          eyeCamera.matrixWorldAutoUpdate = prevCameraAutoUpdate;
-        }
-
-        // Fullscreen passes overwrite every pixel with NoBlending.
-        webgpuRenderer.autoClear = false;
-        if (steps.hasFeather) {
-          webgpuRenderer.setRenderTarget(this.pingTarget);
-          this.dilateHQuad.render(webgpuRenderer);
-
-          webgpuRenderer.setRenderTarget(this.pongTarget);
-          this.dilateVQuad.render(webgpuRenderer);
-
-          webgpuRenderer.setRenderTarget(this.pingTarget);
-          this.blurHQuad.render(webgpuRenderer);
-
-          webgpuRenderer.setRenderTarget(outputTarget);
-          this.blurVQuad.render(webgpuRenderer);
-        } else {
-          webgpuRenderer.setRenderTarget(outputTarget);
-          this.copyQuad.render(webgpuRenderer);
-        }
+      if (
+        !viewInfo.preserveCameraMatrixWorld &&
+        maskCamera.parent === null &&
+        maskCamera.matrixWorldAutoUpdate
+      ) {
+        maskCamera.updateMatrixWorld();
+      }
+      const prevCameraAutoUpdate = maskCamera.matrixWorldAutoUpdate;
+      if (viewInfo.preserveCameraMatrixWorld) {
+        maskCamera.matrixWorldAutoUpdate = false;
+      }
+      try {
+        webgpuRenderer.render(scene, maskCamera);
+      } finally {
+        maskCamera.matrixWorldAutoUpdate = prevCameraAutoUpdate;
       }
 
-      this.state.isStereo = viewInfo.isStereo;
-      this.state.leftCamera = viewInfo.cameras[0] ?? null;
-      this.state.rightCamera = viewInfo.isStereo
-        ? (viewInfo.cameras[1] ?? null)
-        : null;
+      // Fullscreen passes overwrite every pixel with NoBlending.
+      webgpuRenderer.autoClear = false;
+      if (steps.hasFeather) {
+        webgpuRenderer.setRenderTarget(this.pingTarget);
+        this.dilateHQuad.render(webgpuRenderer);
+
+        webgpuRenderer.setRenderTarget(this.pongTarget);
+        this.dilateVQuad.render(webgpuRenderer);
+
+        webgpuRenderer.setRenderTarget(this.pingTarget);
+        this.blurHQuad.render(webgpuRenderer);
+
+        webgpuRenderer.setRenderTarget(this.outputTarget);
+        this.blurVQuad.render(webgpuRenderer);
+      } else {
+        webgpuRenderer.setRenderTarget(this.outputTarget);
+        this.copyQuad.render(webgpuRenderer);
+      }
+
+      this.state.clipFromWorld.multiplyMatrices(
+        maskCamera.projectionMatrix,
+        maskCamera.matrixWorldInverse
+      );
       this.state.active = true;
     } finally {
       scene.overrideMaterial = prevOverrideMaterial;
@@ -376,8 +372,6 @@ export class WebGPUHandFeatherMaskPass implements HandFeatherMaskPassBackend {
     if (this.disposed) return;
     this.disposed = true;
     this.state.active = false;
-    this.state.leftCamera = null;
-    this.state.rightCamera = null;
 
     const quads = [
       this.dilateHQuad,
@@ -391,8 +385,7 @@ export class WebGPUHandFeatherMaskPass implements HandFeatherMaskPassBackend {
       this.rawTarget,
       this.pingTarget,
       this.pongTarget,
-      this.leftTarget,
-      this.rightTarget,
+      this.outputTarget,
       ...quads.map((quad) => quad.material as THREE.Material),
     ];
     let firstError: unknown;

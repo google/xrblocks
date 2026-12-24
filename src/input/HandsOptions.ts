@@ -56,9 +56,10 @@ export class HandMeshVisualizationOptions {
    */
   featherRadius = 0.06;
   /**
-   * Resolution scale of the low-resolution off-screen mask relative to one eye's
+   * Resolution scale of the low-resolution off-screen mask relative to one view's
    * drawing buffer when `compositeMode` is `'feathered'` (clamped to a maximum
-   * dimension of `256` px per eye).
+   * dimension of `256` px; rendered once per frame from a hypothetical center eye
+   * in stereo WebXR so both eyes see identical feathering).
    */
   featherMaskScale = 0.25;
   /** Smoothly fades infill and outline near the open wrist cuff. */

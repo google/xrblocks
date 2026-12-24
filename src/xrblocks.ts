@@ -64,6 +64,7 @@ export {
   excludeFromHandFeatherMask,
   HAND_FEATHER_MASK_EXCLUDE_KEY,
   HandFeatherMaskPass,
+  updateCenterEyeCamera,
   type HandFeatherMaskPassBackend,
   type HandFeatherMaskState,
 } from './input/components/HandFeatherMaskPass';

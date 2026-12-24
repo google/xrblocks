@@ -157,23 +157,15 @@ describe('HandMeshWebGPUMaterials', () => {
   });
 
   it('builds feathered TSL mask and opacity nodes with NormalBlending when compositeMode is feathered', () => {
-    const leftTexture = new THREE.DataTexture(
-      new Uint8Array([255, 0, 0, 255]),
-      1,
-      1
-    );
-    const rightTexture = new THREE.DataTexture(
+    const maskTexture = new THREE.DataTexture(
       new Uint8Array([255, 0, 0, 255]),
       1,
       1
     );
     const featherState: HandFeatherMaskState = {
       active: true,
-      isStereo: false,
-      leftTexture,
-      rightTexture,
-      leftCamera: null,
-      rightCamera: null,
+      texture: maskTexture,
+      clipFromWorld: new THREE.Matrix4(),
     };
     const options = new HandMeshVisualizationOptions({
       compositeMode: 'feathered',
@@ -198,7 +190,6 @@ describe('HandMeshWebGPUMaterials', () => {
     depth.dispose();
     infill.dispose();
     outline.dispose();
-    leftTexture.dispose();
-    rightTexture.dispose();
+    maskTexture.dispose();
   });
 });

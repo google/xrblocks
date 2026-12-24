@@ -14,10 +14,12 @@ export const HAND_FEATHER_MASK_EXCLUDE_KEY =
 
 /** Minimum raw/blur render target dimension in pixels. */
 const MIN_MASK_DIM = 16;
-/** Maximum raw mask dimension per eye to cap off-screen cost on high-DPI headsets. */
+/** Maximum raw mask dimension to cap off-screen cost on high-DPI headsets. */
 const MAX_RAW_MASK_DIM = 256;
 /** Minimum non-zero opacity for a material to count as visible virtual content. */
 const MIN_VISIBLE_OPACITY = 0.001;
+/** Fallback finite far plane distance when eye cameras use an infinite far plane. */
+const FALLBACK_INFINITE_FAR = 1000;
 
 /** Number of symmetric dilation steps per side (`2 * N + 1` taps total). */
 export const FEATHER_DILATE_RADIUS_TAPS = 5;
@@ -38,22 +40,21 @@ export const FEATHER_BLUR_WEIGHTS: readonly number[] = (() => {
 })();
 
 /**
- * Live feathered hand mask state shared between the off-screen mask pass and
- * stylized hand materials.
+ * Live feathered hand mask state shared between the single off-screen mask
+ * pass and stylized hand materials.
+ *
+ * In stereo WebXR, a single hypothetical center-eye camera renders the mask
+ * once per frame, and both eyes sample the same texture by projecting each
+ * hand vertex through `clipFromWorld` so the hand visual is identical in both
+ * eyes without binocular rivalry.
  */
 export interface HandFeatherMaskState {
-  /** Whether the mask textures contain a fresh render for the current frame. */
+  /** Whether the mask texture contains a fresh render for the current frame. */
   active: boolean;
-  /** Whether two stereo eye masks were rendered for the current frame. */
-  isStereo: boolean;
-  /** Mono or left-eye blurred feathered mask texture. */
-  readonly leftTexture: THREE.Texture;
-  /** Right-eye blurred feathered mask texture (stereo only; 1x1 dummy in mono). */
-  readonly rightTexture: THREE.Texture;
-  /** Eye 0 camera matched in WebGL `onBeforeRender` for stereo selection. */
-  leftCamera: THREE.Camera | null;
-  /** Eye 1 camera matched in WebGL `onBeforeRender` for stereo selection. */
-  rightCamera: THREE.Camera | null;
+  /** Blurred feathered occupancy mask texture rendered from the mono or center eye. */
+  readonly texture: THREE.Texture;
+  /** Clip-from-world matrix (`projectionMatrix * matrixWorldInverse`) of the mask camera. */
+  readonly clipFromWorld: THREE.Matrix4;
 }
 
 /** Backend interface implemented by WebGL and WebGPU feather mask passes. */
@@ -90,7 +91,7 @@ export function excludeFromHandFeatherMask(object: THREE.Object3D): void {
 
 /**
  * Computes low-resolution raw mask and half-scale blur buffer dimensions for
- * one eye view while preserving aspect ratio and capping maximum size.
+ * one view while preserving aspect ratio and capping maximum size.
  */
 export function computeFeatherMaskDimensions(
   viewWidth: number,
@@ -158,6 +159,184 @@ export function computeFeatherPassSteps(
     blurStepX: blurStepY * aspectInv,
     blurStepY,
   };
+}
+
+const scratchPosL = new THREE.Vector3();
+const scratchPosR = new THREE.Vector3();
+const scratchQuatL = new THREE.Quaternion();
+const scratchQuatR = new THREE.Quaternion();
+const scratchScaleL = new THREE.Vector3();
+const scratchScaleR = new THREE.Vector3();
+const scratchCenterPos = new THREE.Vector3();
+const scratchCenterQuat = new THREE.Quaternion();
+const scratchCenterQuatInv = new THREE.Quaternion();
+const scratchCenterScale = new THREE.Vector3();
+const scratchRelQuat = new THREE.Quaternion();
+const scratchEyeOffset = new THREE.Vector3();
+const scratchApexOffset = new THREE.Vector3();
+const scratchInvProj = new THREE.Matrix4();
+const scratchCorner = new THREE.Vector3();
+
+const NDC_CORNERS: ReadonlyArray<readonly [number, number]> = [
+  [-1, -1],
+  [1, -1],
+  [-1, 1],
+  [1, 1],
+];
+
+/**
+ * Computes a hypothetical center-eye `PerspectiveCamera` whose pose is centered
+ * between `leftCamera` and `rightCamera` (supporting parallel, asymmetric-FOV,
+ * and canted stereo displays) and whose frustum encloses both eye frustums.
+ *
+ * Rendering one occupancy mask from this center eye and sampling it via the
+ * center eye's `clipFromWorld` matrix ensures left and right eyes see the
+ * exact same hand feathering without binocular rivalry.
+ */
+export function updateCenterEyeCamera(
+  centerCamera: THREE.PerspectiveCamera,
+  leftCamera: THREE.PerspectiveCamera,
+  rightCamera: THREE.PerspectiveCamera
+): void {
+  leftCamera.matrixWorld.decompose(scratchPosL, scratchQuatL, scratchScaleL);
+  rightCamera.matrixWorld.decompose(scratchPosR, scratchQuatR, scratchScaleR);
+
+  scratchCenterPos.addVectors(scratchPosL, scratchPosR).multiplyScalar(0.5);
+  scratchCenterQuat.copy(scratchQuatL).slerp(scratchQuatR, 0.5).normalize();
+  scratchCenterScale
+    .addVectors(scratchScaleL, scratchScaleR)
+    .multiplyScalar(0.5);
+  const scaleX = Math.max(1e-5, Math.abs(scratchCenterScale.x));
+  const scaleZ = Math.max(1e-5, Math.abs(scratchCenterScale.z));
+
+  scratchCenterQuatInv.copy(scratchCenterQuat).invert();
+
+  let leftTan = Infinity;
+  let rightTan = -Infinity;
+  let bottomTan = Infinity;
+  let topTan = -Infinity;
+
+  const eyePairs: ReadonlyArray<
+    readonly [THREE.PerspectiveCamera, THREE.Quaternion]
+  > = [
+    [leftCamera, scratchQuatL],
+    [rightCamera, scratchQuatR],
+  ];
+
+  let validProjection = true;
+  for (const [eyeCam, eyeQuat] of eyePairs) {
+    if (Math.abs(eyeCam.projectionMatrix.determinant()) < 1e-12) {
+      validProjection = false;
+      break;
+    }
+    scratchInvProj.copy(eyeCam.projectionMatrix).invert();
+    scratchRelQuat.multiplyQuaternions(scratchCenterQuatInv, eyeQuat);
+
+    for (const [ndcX, ndcY] of NDC_CORNERS) {
+      // NDC z = 0.5 maps to a finite point strictly in front of the camera for
+      // WebGL [-1, 1], WebGPU [0, 1], reversed-Z, and infinite-far projections.
+      scratchCorner.set(ndcX, ndcY, 0.5).applyMatrix4(scratchInvProj);
+      scratchCorner.applyQuaternion(scratchRelQuat);
+      if (scratchCorner.z >= -1e-6) {
+        validProjection = false;
+        break;
+      }
+      const invNegZ = -1 / scratchCorner.z;
+      const tanX = scratchCorner.x * invNegZ;
+      const tanY = scratchCorner.y * invNegZ;
+      if (tanX < leftTan) leftTan = tanX;
+      if (tanX > rightTan) rightTan = tanX;
+      if (tanY < bottomTan) bottomTan = tanY;
+      if (tanY > topTan) topTan = tanY;
+    }
+    if (!validProjection) break;
+  }
+
+  centerCamera.matrixAutoUpdate = false;
+  centerCamera.matrixWorldAutoUpdate = false;
+  centerCamera.layers.mask = leftCamera.layers.mask | rightCamera.layers.mask;
+  centerCamera.coordinateSystem = leftCamera.coordinateSystem;
+
+  if (
+    !validProjection ||
+    !Number.isFinite(leftTan) ||
+    !Number.isFinite(rightTan) ||
+    !Number.isFinite(bottomTan) ||
+    !Number.isFinite(topTan) ||
+    rightTan <= leftTan + 1e-5 ||
+    topTan <= bottomTan + 1e-5
+  ) {
+    // Fallback to midpoint pose with left-eye projection if eye matrices are degenerate.
+    centerCamera.position.copy(scratchCenterPos);
+    centerCamera.quaternion.copy(scratchCenterQuat);
+    centerCamera.scale.copy(scratchCenterScale);
+    centerCamera.matrixWorld.compose(
+      scratchCenterPos,
+      scratchCenterQuat,
+      scratchCenterScale
+    );
+    centerCamera.matrix.copy(centerCamera.matrixWorld);
+    centerCamera.matrixWorldInverse.copy(centerCamera.matrixWorld).invert();
+    centerCamera.projectionMatrix.copy(leftCamera.projectionMatrix);
+    centerCamera.projectionMatrixInverse
+      .copy(centerCamera.projectionMatrix)
+      .invert();
+    centerCamera.near = leftCamera.near;
+    centerCamera.far = leftCamera.far;
+    return;
+  }
+
+  // Compute the inter-eye horizontal separation in the center-eye local frame
+  // and place the union frustum apex along +Z behind the eyes so 100% of both
+  // eye frustums lie inside the single mask texture.
+  scratchEyeOffset
+    .subVectors(scratchPosR, scratchPosL)
+    .applyQuaternion(scratchCenterQuatInv);
+  const ipdLocal = Math.abs(scratchEyeOffset.x) / scaleX;
+  const halfIpd = ipdLocal * 0.5;
+  const tanSpanX = rightTan - leftTan;
+  const zOffset = ipdLocal > 1e-6 ? ipdLocal / tanSpanX : 0;
+  const xOffset = ipdLocal > 1e-6 ? -halfIpd - zOffset * leftTan : 0;
+
+  scratchApexOffset
+    .set(xOffset * scaleX, 0, zOffset * scaleZ)
+    .applyQuaternion(scratchCenterQuat);
+  scratchCenterPos.add(scratchApexOffset);
+
+  centerCamera.position.copy(scratchCenterPos);
+  centerCamera.quaternion.copy(scratchCenterQuat);
+  centerCamera.scale.copy(scratchCenterScale);
+  centerCamera.matrixWorld.compose(
+    scratchCenterPos,
+    scratchCenterQuat,
+    scratchCenterScale
+  );
+  centerCamera.matrix.copy(centerCamera.matrixWorld);
+  centerCamera.matrixWorldInverse.copy(centerCamera.matrixWorld).invert();
+
+  const rawNear = Math.min(leftCamera.near, rightCamera.near);
+  const near = Number.isFinite(rawNear) && rawNear > 1e-4 ? rawNear : 0.01;
+  const rawFar = Math.max(leftCamera.far, rightCamera.far);
+  const far =
+    Number.isFinite(rawFar) && rawFar > near ? rawFar : FALLBACK_INFINITE_FAR;
+  const centerNear = near + zOffset;
+  const centerFar = far + zOffset;
+
+  centerCamera.near = centerNear;
+  centerCamera.far = centerFar;
+  centerCamera.projectionMatrix.makePerspective(
+    leftTan * centerNear,
+    rightTan * centerNear,
+    topTan * centerNear,
+    bottomTan * centerNear,
+    centerNear,
+    centerFar,
+    leftCamera.coordinateSystem,
+    leftCamera.reversedDepth
+  );
+  centerCamera.projectionMatrixInverse
+    .copy(centerCamera.projectionMatrix)
+    .invert();
 }
 
 function isMaterialInvisibleForMask(material: THREE.Material): boolean {
@@ -269,21 +448,23 @@ export function restoreSceneAfterFeatherMask(state: HiddenSceneState): void {
 }
 
 export interface ActiveMaskViewInfo {
-  cameras: THREE.Camera[];
-  isStereo: boolean;
+  camera: THREE.Camera;
   viewWidth: number;
   viewHeight: number;
+  preserveCameraMatrixWorld: boolean;
 }
 
 const scratchBufferSize = new THREE.Vector2();
 
 /**
- * Resolves the active eye camera(s) and single-eye drawing buffer dimensions
- * for either mono desktop/XR rendering or stereo WebXR rendering.
+ * Resolves the single mask camera (hypothetical center eye in stereo WebXR,
+ * single eye in mono WebXR, or the active camera on desktop) and view
+ * dimensions for one occupancy pass per frame.
  */
 export function getActiveFeatherMaskViewInfo(
   renderer: WebGLOrWebGPURenderer,
-  fallbackCamera: THREE.Camera
+  fallbackCamera: THREE.Camera,
+  centerEyeCamera: THREE.PerspectiveCamera
 ): ActiveMaskViewInfo {
   const currentTarget = renderer.getRenderTarget();
   if (currentTarget) {
@@ -310,28 +491,29 @@ export function getActiveFeatherMaskViewInfo(
       } else if (!currentTarget?.texture?.isArrayTexture) {
         viewWidth = Math.max(1, Math.floor(viewWidth / 2));
       }
+      updateCenterEyeCamera(centerEyeCamera, subCameras[0], subCameras[1]);
       return {
-        cameras: [subCameras[0], subCameras[1]],
-        isStereo: true,
+        camera: centerEyeCamera,
         viewWidth,
         viewHeight,
+        preserveCameraMatrixWorld: true,
       };
     }
     if (subCameras && subCameras.length === 1) {
       return {
-        cameras: [subCameras[0]],
-        isStereo: false,
+        camera: subCameras[0],
         viewWidth,
         viewHeight,
+        preserveCameraMatrixWorld: true,
       };
     }
   }
 
   return {
-    cameras: [fallbackCamera],
-    isStereo: false,
+    camera: fallbackCamera,
     viewWidth,
     viewHeight,
+    preserveCameraMatrixWorld: false,
   };
 }
 
@@ -395,18 +577,20 @@ function createMaskTargetOptions(): THREE.RenderTargetOptions {
 
 /**
  * WebGL low-resolution off-screen mask pass for feathered hands. Renders the
- * virtual scene with `scene.overrideMaterial`, then dilates and Gaussian-blurs
- * the mask so stylized hands fade smoothly around virtual objects and UI.
+ * virtual scene once per frame from a single camera (hypothetical center eye
+ * in stereo WebXR) using `scene.overrideMaterial`, then dilates and
+ * Gaussian-blurs the mask so both eyes see identical hand feathering around
+ * virtual objects and UI.
  */
 export class HandFeatherMaskPass implements HandFeatherMaskPassBackend {
   readonly state: HandFeatherMaskState;
 
   private readonly overrideMaterial: THREE.MeshBasicMaterial;
+  private readonly centerEyeCamera = new THREE.PerspectiveCamera();
   private readonly rawTarget: THREE.WebGLRenderTarget;
   private readonly pingTarget: THREE.WebGLRenderTarget;
   private readonly pongTarget: THREE.WebGLRenderTarget;
-  private readonly leftTarget: THREE.WebGLRenderTarget;
-  private readonly rightTarget: THREE.WebGLRenderTarget;
+  private readonly outputTarget: THREE.WebGLRenderTarget;
 
   private readonly dilateHQuad: FullScreenQuad;
   private readonly dilateVQuad: FullScreenQuad;
@@ -429,12 +613,14 @@ export class HandFeatherMaskPass implements HandFeatherMaskPassBackend {
   private lastRawHeight = 0;
   private lastBlurWidth = 0;
   private lastBlurHeight = 0;
-  private rightTargetSized = false;
   private disposed = false;
 
   constructor(
     private readonly options: DeepReadonly<HandMeshVisualizationOptions>
   ) {
+    this.centerEyeCamera.matrixAutoUpdate = false;
+    this.centerEyeCamera.matrixWorldAutoUpdate = false;
+
     this.overrideMaterial = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       side: THREE.DoubleSide,
@@ -449,8 +635,7 @@ export class HandFeatherMaskPass implements HandFeatherMaskPassBackend {
     this.rawTarget = new THREE.WebGLRenderTarget(1, 1, targetOpts);
     this.pingTarget = new THREE.WebGLRenderTarget(1, 1, targetOpts);
     this.pongTarget = new THREE.WebGLRenderTarget(1, 1, targetOpts);
-    this.leftTarget = new THREE.WebGLRenderTarget(1, 1, targetOpts);
-    this.rightTarget = new THREE.WebGLRenderTarget(1, 1, targetOpts);
+    this.outputTarget = new THREE.WebGLRenderTarget(1, 1, targetOpts);
 
     this.dilateHQuad = this.createFullscreenQuad(
       DILATE_FRAGMENT_SHADER,
@@ -479,11 +664,8 @@ export class HandFeatherMaskPass implements HandFeatherMaskPassBackend {
 
     this.state = {
       active: false,
-      isStereo: false,
-      leftTexture: this.leftTarget.texture,
-      rightTexture: this.rightTarget.texture,
-      leftCamera: null,
-      rightCamera: null,
+      texture: this.outputTarget.texture,
+      clipFromWorld: new THREE.Matrix4(),
     };
   }
 
@@ -510,10 +692,7 @@ export class HandFeatherMaskPass implements HandFeatherMaskPassBackend {
     return new FullScreenQuad(material);
   }
 
-  private ensureTargetSizes(
-    dims: FeatherMaskDimensions,
-    isStereo: boolean
-  ): void {
+  private ensureTargetSizes(dims: FeatherMaskDimensions): void {
     if (
       this.lastRawWidth !== dims.rawWidth ||
       this.lastRawHeight !== dims.rawHeight
@@ -523,21 +702,15 @@ export class HandFeatherMaskPass implements HandFeatherMaskPassBackend {
       this.rawTarget.setSize(dims.rawWidth, dims.rawHeight);
     }
 
-    const blurChanged =
+    if (
       this.lastBlurWidth !== dims.blurWidth ||
-      this.lastBlurHeight !== dims.blurHeight;
-    if (blurChanged) {
+      this.lastBlurHeight !== dims.blurHeight
+    ) {
       this.lastBlurWidth = dims.blurWidth;
       this.lastBlurHeight = dims.blurHeight;
       this.pingTarget.setSize(dims.blurWidth, dims.blurHeight);
       this.pongTarget.setSize(dims.blurWidth, dims.blurHeight);
-      this.leftTarget.setSize(dims.blurWidth, dims.blurHeight);
-      this.rightTargetSized = false;
-    }
-
-    if (isStereo && !this.rightTargetSized) {
-      this.rightTarget.setSize(dims.blurWidth, dims.blurHeight);
-      this.rightTargetSized = true;
+      this.outputTarget.setSize(dims.blurWidth, dims.blurHeight);
     }
   }
 
@@ -553,7 +726,12 @@ export class HandFeatherMaskPass implements HandFeatherMaskPassBackend {
     }
 
     const glRenderer = renderer as THREE.WebGLRenderer;
-    const viewInfo = getActiveFeatherMaskViewInfo(renderer, camera);
+    const viewInfo = getActiveFeatherMaskViewInfo(
+      renderer,
+      camera,
+      this.centerEyeCamera
+    );
+    const maskCamera = viewInfo.camera;
     const dims = computeFeatherMaskDimensions(
       viewInfo.viewWidth,
       viewInfo.viewHeight,
@@ -564,7 +742,7 @@ export class HandFeatherMaskPass implements HandFeatherMaskPassBackend {
       viewInfo.viewHeight,
       this.options.featherRadius
     );
-    this.ensureTargetSizes(dims, viewInfo.isStereo);
+    this.ensureTargetSizes(dims);
 
     this.dilateHStep.set(steps.dilateStepX, 0);
     this.dilateVStep.set(0, steps.dilateStepY);
@@ -604,53 +782,53 @@ export class HandFeatherMaskPass implements HandFeatherMaskPassBackend {
       scene.background = null;
       scene.fog = null;
 
-      for (let eye = 0; eye < viewInfo.cameras.length; eye++) {
-        const eyeCamera = viewInfo.cameras[eye];
-        const outputTarget = eye === 0 ? this.leftTarget : this.rightTarget;
+      // Pass 1: Low-resolution virtual occupancy mask using overrideMaterial.
+      glRenderer.autoClear = true;
+      glRenderer.autoClearColor = true;
+      glRenderer.autoClearDepth = false;
+      glRenderer.autoClearStencil = false;
+      glRenderer.setRenderTarget(this.rawTarget);
 
-        // Pass 1: Low-resolution virtual occupancy mask using overrideMaterial.
-        // Preserve WebXRManager's precomputed eye matrixWorld (which includes
-        // any camera parent rig transform) while xr.enabled is temporarily off.
-        glRenderer.autoClear = true;
-        glRenderer.autoClearColor = true;
-        glRenderer.autoClearDepth = false;
-        glRenderer.autoClearStencil = false;
-        glRenderer.setRenderTarget(this.rawTarget);
-        const prevCameraAutoUpdate = eyeCamera.matrixWorldAutoUpdate;
-        if (renderer.xr?.isPresenting) {
-          eyeCamera.matrixWorldAutoUpdate = false;
-        }
-        try {
-          glRenderer.render(scene, eyeCamera);
-        } finally {
-          eyeCamera.matrixWorldAutoUpdate = prevCameraAutoUpdate;
-        }
-
-        // Fullscreen passes overwrite every pixel with NoBlending.
-        glRenderer.autoClear = false;
-        if (steps.hasFeather) {
-          glRenderer.setRenderTarget(this.pingTarget);
-          this.dilateHQuad.render(glRenderer);
-
-          glRenderer.setRenderTarget(this.pongTarget);
-          this.dilateVQuad.render(glRenderer);
-
-          glRenderer.setRenderTarget(this.pingTarget);
-          this.blurHQuad.render(glRenderer);
-
-          glRenderer.setRenderTarget(outputTarget);
-          this.blurVQuad.render(glRenderer);
-        } else {
-          glRenderer.setRenderTarget(outputTarget);
-          this.copyQuad.render(glRenderer);
-        }
+      if (
+        !viewInfo.preserveCameraMatrixWorld &&
+        maskCamera.parent === null &&
+        maskCamera.matrixWorldAutoUpdate
+      ) {
+        maskCamera.updateMatrixWorld();
+      }
+      const prevCameraAutoUpdate = maskCamera.matrixWorldAutoUpdate;
+      if (viewInfo.preserveCameraMatrixWorld) {
+        maskCamera.matrixWorldAutoUpdate = false;
+      }
+      try {
+        glRenderer.render(scene, maskCamera);
+      } finally {
+        maskCamera.matrixWorldAutoUpdate = prevCameraAutoUpdate;
       }
 
-      this.state.isStereo = viewInfo.isStereo;
-      this.state.leftCamera = viewInfo.cameras[0] ?? null;
-      this.state.rightCamera = viewInfo.isStereo
-        ? (viewInfo.cameras[1] ?? null)
-        : null;
+      // Fullscreen passes overwrite every pixel with NoBlending.
+      glRenderer.autoClear = false;
+      if (steps.hasFeather) {
+        glRenderer.setRenderTarget(this.pingTarget);
+        this.dilateHQuad.render(glRenderer);
+
+        glRenderer.setRenderTarget(this.pongTarget);
+        this.dilateVQuad.render(glRenderer);
+
+        glRenderer.setRenderTarget(this.pingTarget);
+        this.blurHQuad.render(glRenderer);
+
+        glRenderer.setRenderTarget(this.outputTarget);
+        this.blurVQuad.render(glRenderer);
+      } else {
+        glRenderer.setRenderTarget(this.outputTarget);
+        this.copyQuad.render(glRenderer);
+      }
+
+      this.state.clipFromWorld.multiplyMatrices(
+        maskCamera.projectionMatrix,
+        maskCamera.matrixWorldInverse
+      );
       this.state.active = true;
     } finally {
       scene.overrideMaterial = prevOverrideMaterial;
@@ -677,8 +855,6 @@ export class HandFeatherMaskPass implements HandFeatherMaskPassBackend {
     if (this.disposed) return;
     this.disposed = true;
     this.state.active = false;
-    this.state.leftCamera = null;
-    this.state.rightCamera = null;
 
     const quads = [
       this.dilateHQuad,
@@ -692,8 +868,7 @@ export class HandFeatherMaskPass implements HandFeatherMaskPassBackend {
       this.rawTarget,
       this.pingTarget,
       this.pongTarget,
-      this.leftTarget,
-      this.rightTarget,
+      this.outputTarget,
       ...quads.flatMap((quad) => [quad.material as THREE.Material, quad]),
     ];
     let firstError: unknown;

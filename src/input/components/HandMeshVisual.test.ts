@@ -153,27 +153,18 @@ describe('HandMeshVisual', () => {
     originalMaterial.dispose();
   });
 
-  it('uses NormalBlending, distinct cache keys, and per-eye mask binding when compositeMode is feathered', () => {
+  it('uses NormalBlending, distinct cache keys, and shared center-eye mask uniforms when compositeMode is feathered', () => {
     const {root, originalMaterial} = createTestSkinnedHand();
-    const leftTexture = new THREE.DataTexture(
+    const maskTexture = new THREE.DataTexture(
       new Uint8Array([255, 0, 0, 255]),
       1,
       1
     );
-    const rightTexture = new THREE.DataTexture(
-      new Uint8Array([128, 0, 0, 255]),
-      1,
-      1
-    );
-    const leftCamera = new THREE.PerspectiveCamera();
-    const rightCamera = new THREE.PerspectiveCamera();
+    const clipFromWorld = new THREE.Matrix4().makeTranslation(0.1, 0.2, 0.3);
     const featherState: HandFeatherMaskState = {
       active: true,
-      isStereo: true,
-      leftTexture,
-      rightTexture,
-      leftCamera,
-      rightCamera,
+      texture: maskTexture,
+      clipFromWorld,
     };
     const options = new HandMeshVisualizationOptions({
       compositeMode: 'feathered',
@@ -203,17 +194,10 @@ describe('HandMeshVisual', () => {
     const uniforms = outlineMat.userData.xbHandFeatherUniforms as {
       tFeatherMask: {value: THREE.Texture | null};
       uFeatherActive: {value: number};
+      uFeatherMaskClipFromWorld: {value: THREE.Matrix4};
     };
-    outlineMesh.onBeforeRender(
-      {} as THREE.WebGLRenderer,
-      new THREE.Scene(),
-      rightCamera,
-      outlineMesh.geometry,
-      outlineMat,
-      null as never
-    );
-    expect(uniforms.tFeatherMask.value).toBe(rightTexture);
-    expect(uniforms.uFeatherActive.value).toBe(1);
+    const leftCamera = new THREE.PerspectiveCamera();
+    const rightCamera = new THREE.PerspectiveCamera();
 
     outlineMesh.onBeforeRender(
       {} as THREE.WebGLRenderer,
@@ -223,11 +207,24 @@ describe('HandMeshVisual', () => {
       outlineMat,
       null as never
     );
-    expect(uniforms.tFeatherMask.value).toBe(leftTexture);
+    expect(uniforms.tFeatherMask.value).toBe(maskTexture);
+    expect(uniforms.uFeatherMaskClipFromWorld.value).toBe(clipFromWorld);
+    expect(uniforms.uFeatherActive.value).toBe(1);
+
+    // Rendering from the right eye binds the exact same single mask & matrix.
+    outlineMesh.onBeforeRender(
+      {} as THREE.WebGLRenderer,
+      new THREE.Scene(),
+      rightCamera,
+      outlineMesh.geometry,
+      outlineMat,
+      null as never
+    );
+    expect(uniforms.tFeatherMask.value).toBe(maskTexture);
+    expect(uniforms.uFeatherMaskClipFromWorld.value).toBe(clipFromWorld);
 
     handle.dispose();
-    leftTexture.dispose();
-    rightTexture.dispose();
+    maskTexture.dispose();
     originalMaterial.dispose();
   });
 });
