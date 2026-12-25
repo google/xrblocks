@@ -9,6 +9,10 @@ import numpy as np
 
 def export_gnm_prediction(prediction, path: str | Path, *, frame: int = 0) -> None:
     """Write one batch entry from GMRModel.predict_from_rois as a face preset."""
+    variant = getattr(prediction, "gnm_shape_variant", None)
+    if variant is not None and variant != "head":
+        raise ValueError(f"Expected GNM shape variant 'head', got '{variant}'")
+
     batch_size = len(prediction.identity)
     if not 0 <= frame < batch_size:
         raise ValueError(f"Frame {frame} is outside the batch of {batch_size}")
@@ -35,7 +39,7 @@ def export_gnm_prediction(prediction, path: str | Path, *, frame: int = 0) -> No
         "name": path.name.removesuffix(".gnmhead.json"),
         "savedAt": datetime.now(timezone.utc).isoformat(),
         "model": {
-            "gnmVersion": "3.0",
+            "gnmVersion": getattr(prediction, "gnm_shape_version", "4.0"),
             "identityDim": len(identity),
             "expressionDim": len(expression),
         },

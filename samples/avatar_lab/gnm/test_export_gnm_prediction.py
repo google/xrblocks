@@ -25,6 +25,8 @@ class ExportPredictionTest(unittest.TestCase):
 
     def test_selected_frame_keeps_local_pose_only(self):
         prediction = self.prediction
+        prediction.gnm_shape_variant = "head"
+        prediction.gnm_shape_version = "4.0"
         prediction.identity[1, 15] = 0.5
         prediction.expression[1, 17] = -0.25
         prediction.rotations[1] = np.arange(1, 13).reshape(4, 3) / 100
@@ -34,6 +36,7 @@ class ExportPredictionTest(unittest.TestCase):
 
         preset = json.loads(self.path.read_text(encoding="utf-8"))
         self.assertEqual(preset["kind"], "gnm-face")
+        self.assertEqual(preset["model"]["gnmVersion"], prediction.gnm_shape_version)
         params = preset["params"]
         self.assertEqual(params["identity"], prediction.identity[1].tolist())
         self.assertEqual(params["expression"], prediction.expression[1].tolist())
@@ -42,6 +45,12 @@ class ExportPredictionTest(unittest.TestCase):
         )
         self.assertEqual(params["translation"], [0, 0, 0])
         np.testing.assert_array_equal(prediction.rotations, original)
+
+    def test_rejects_non_head_variant_even_with_matching_dimensions(self):
+        self.prediction.gnm_shape_variant = "openxr_head"
+        with self.assertRaisesRegex(ValueError, "openxr_head"):
+            export_gnm_prediction(self.prediction, self.path)
+        self.assertFalse(self.path.exists())
 
     def test_rejects_incompatible_or_nonfinite_data_before_writing(self):
         for field, values in [
