@@ -55,6 +55,8 @@ for (const mode of ['immersive-ar', 'immersive-vr'] as const) {
       `${process.env.E2E_BASE_URL}/${sample}/index.html?debug=1&localAssets=1`
     );
     await expect(page.locator('#gnm-loading')).toBeHidden({timeout: 30_000});
+    // Wide windows start with the panel collapsed to show the spatial cards.
+    await page.getByTitle('Expand panel').click();
     const tabs = page.locator('#gnm-tabs');
     await tabs.getByText('Pose', {exact: true}).click();
     // Gaze tracking would otherwise overwrite the imported eye rotations.
