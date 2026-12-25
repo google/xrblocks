@@ -480,6 +480,7 @@
       // listener registered here could miss the event entirely. Init directly.
       const options = new xb.Options();
       if (useWebGPU) options.enableWebGPU();
+      options.enableHandsVisualization();
       options.setAppTitle('Spatial UI');
       xb.add(new MainScript());
       xb.init(options);

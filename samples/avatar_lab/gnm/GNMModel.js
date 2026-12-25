@@ -11,6 +11,10 @@
  * float32 scale per component; coefficients fold the scale in at accumulation
  * time so dequantization is free.
  *
+ * Every stage is cached and runs again only when its input changed: the sums
+ * over the bases, the unposed face, and the vertices and normals of each
+ * separate piece of the mesh.
+ *
  * This file is dependency-free (typed arrays only) so it runs in Node for
  * verification as well as in the browser.
  */
@@ -20,6 +24,10 @@ const EPSILON = 1e-8;
 // Full re-accumulation after this many incremental slider updates bounds
 // float32 drift.
 const MAX_INCREMENTAL_UPDATES = 2000;
+// Basis components are summed in blocks of this many floats (32 vertices).
+const BLOCK_SIZE = 96;
+// Two stretches of vertices this close go to the GPU in one upload.
+const MAX_SPAN_GAP = 32;
 
 const DTYPE_CTORS = {
   float32: Float32Array,
@@ -125,6 +133,101 @@ export function axisAngleToMatrix(x, y, z, out, offset = 0) {
   out[offset + 8] = c + t * az * az;
 }
 
+/**
+ * One int8 PCA basis: `rowLength` values per component, one scale each.
+ *
+ * Most components shape only part of the head, and 81% of the expression basis
+ * is zeros. The basis therefore notes which blocks of each component hold
+ * anything, and sums skip the rest. What remains is added four components at a
+ * time, so the running sum is read and written a quarter as often.
+ */
+class LinearBasis {
+  constructor(values, scales, rowLength) {
+    this.scales = scales;
+    this.rowLength = rowLength;
+    this.numBlocks = Math.ceil(rowLength / BLOCK_SIZE);
+    this._rows = Array.from(scales, (_, k) =>
+      values.subarray(k * rowLength, (k + 1) * rowLength)
+    );
+    this._blocksInUse = this._rows.map((row) => this._findBlocksInUse(row));
+    this._factors = new Float64Array(scales.length);
+    this._active = new Uint16Array(scales.length);
+    this._selected = new Uint16Array(scales.length);
+  }
+
+  /** Returns a flag per block: 1 if the component has anything in it. */
+  _findBlocksInUse(row) {
+    const flags = new Uint8Array(this.numBlocks);
+    for (let b = 0; b < this.numBlocks; ++b) {
+      const end = Math.min((b + 1) * BLOCK_SIZE, this.rowLength);
+      let j = b * BLOCK_SIZE;
+      while (j < end && row[j] === 0) ++j;
+      flags[b] = j < end ? 1 : 0;
+    }
+    return flags;
+  }
+
+  /** Adds `amount` of component `k` to `sum`. */
+  add(sum, k, amount) {
+    const row = this._rows[k];
+    const inUse = this._blocksInUse[k];
+    const factor = amount * this.scales[k];
+    for (let b = 0; b < this.numBlocks; ++b) {
+      if (inUse[b] === 0) continue;
+      const end = Math.min((b + 1) * BLOCK_SIZE, this.rowLength);
+      for (let j = b * BLOCK_SIZE; j < end; ++j) sum[j] += row[j] * factor;
+    }
+  }
+
+  /** Sets `sum` to all components weighted by `coefficients`. */
+  accumulate(sum, coefficients) {
+    const rows = this._rows;
+    const factors = this._factors;
+    const active = this._active;
+    const selected = this._selected;
+    let numActive = 0;
+    for (let k = 0; k < coefficients.length; ++k) {
+      if (coefficients[k] === 0) continue;
+      factors[k] = coefficients[k] * this.scales[k];
+      active[numActive++] = k;
+    }
+
+    sum.fill(0);
+    for (let b = 0; b < this.numBlocks; ++b) {
+      const start = b * BLOCK_SIZE;
+      const end = Math.min(start + BLOCK_SIZE, this.rowLength);
+      let count = 0;
+      for (let i = 0; i < numActive; ++i) {
+        const k = active[i];
+        if (this._blocksInUse[k][b] !== 0) selected[count++] = k;
+      }
+      let i = 0;
+      for (; i + 3 < count; i += 4) {
+        const row0 = rows[selected[i]];
+        const row1 = rows[selected[i + 1]];
+        const row2 = rows[selected[i + 2]];
+        const row3 = rows[selected[i + 3]];
+        const factor0 = factors[selected[i]];
+        const factor1 = factors[selected[i + 1]];
+        const factor2 = factors[selected[i + 2]];
+        const factor3 = factors[selected[i + 3]];
+        for (let j = start; j < end; ++j) {
+          sum[j] +=
+            row0[j] * factor0 +
+            row1[j] * factor1 +
+            row2[j] * factor2 +
+            row3[j] * factor3;
+        }
+      }
+      for (; i < count; ++i) {
+        const row = rows[selected[i]];
+        const factor = factors[selected[i]];
+        for (let j = start; j < end; ++j) sum[j] += row[j] * factor;
+      }
+    }
+  }
+}
+
 export class GNMHeadModel {
   constructor(meta, sections) {
     this.meta = meta;
@@ -158,6 +261,16 @@ export class GNMHeadModel {
     this.uvTriangles = null;
     this.hasUvs = false;
     this.numRenderVertices = this.numVertices;
+    // The separate pieces of the mesh (built on first use), and what the
+    // arrays last passed to `updateMesh` hold.
+    this._pieces = null;
+    this._mesh = {
+      positions: null,
+      normals: null,
+      shapeVersion: -1,
+      rotations: new Float32Array(this.numJoints * 9),
+      translations: new Float32Array(this.numJoints * 3),
+    };
     this.attachUvs(sections);
     this.landmarkIndices = sections.landmark_indices;
     this.landmarkWeights = sections.landmark_weights;
@@ -170,17 +283,33 @@ export class GNMHeadModel {
     this.translation = new Float32Array(3);
 
     // Cached linear-basis sums (bind-pose displacements).
+    this._idBasis = new LinearBasis(
+      this.identityBasis,
+      this.identityScales,
+      v3
+    );
+    this._exprBasis = new LinearBasis(
+      this.expressionBasis,
+      this.expressionScales,
+      v3
+    );
     this._idSum = new Float32Array(v3);
     this._exprSum = new Float32Array(v3);
     this._incrementalUpdates = 0;
 
-    // Blend states (null when inactive).
+    // Blend states, created on first use and then reused.
     this._idBlend = null;
     this._exprBlend = null;
+
+    // Counts changes of identity or expression. The bind pose remembers the
+    // count it was computed for.
+    this._shapeVersion = 0;
+    this._bindVersion = -1;
 
     // Scratch buffers for the pose pipeline.
     this._bind = new Float32Array(v3);
     this._jointsBind = new Float32Array(this.numJoints * 3);
+    this._localRot = new Float32Array(9);
     this._rotWorld = new Float32Array(this.numJoints * 9);
     this._skinTrans = new Float32Array(this.numJoints * 3);
     this.jointsWorld = new Float32Array(this.numJoints * 3);
@@ -215,6 +344,8 @@ export class GNMHeadModel {
     this.uvTriangles = triangles;
     this.numRenderVertices = source.length;
     this.hasUvs = true;
+    this._pieces = null;
+    this._mesh.positions = null;
     return true;
   }
 
@@ -227,90 +358,48 @@ export class GNMHeadModel {
 
   // ---------------------------------------------------------------- params --
 
-  /** Adds `factor` times basis component `index` into `sum`. */
-  _addComponent(sum, basis, index, factor) {
-    if (factor === 0) return;
-    const offset = index * sum.length;
-    for (let j = 0, n = sum.length; j < n; ++j) {
-      sum[j] += basis[offset + j] * factor;
-    }
-  }
-
-  _accumulate(sum, basis, scales, coefficients) {
-    sum.fill(0);
-    for (let i = 0; i < coefficients.length; ++i) {
-      const c = coefficients[i];
-      if (c !== 0) this._addComponent(sum, basis, i, c * scales[i]);
-    }
-  }
-
   _maybeReaccumulate() {
     if (++this._incrementalUpdates < MAX_INCREMENTAL_UPDATES) return;
     this._incrementalUpdates = 0;
-    this._accumulate(
-      this._idSum,
-      this.identityBasis,
-      this.identityScales,
-      this.identity
-    );
-    this._accumulate(
-      this._exprSum,
-      this.expressionBasis,
-      this.expressionScales,
-      this.expression
-    );
+    this._idBasis.accumulate(this._idSum, this.identity);
+    this._exprBasis.accumulate(this._exprSum, this.expression);
+  }
+
+  _markShapeChanged() {
+    ++this._shapeVersion;
+    this.dirty = true;
   }
 
   setIdentityParam(index, value) {
     const delta = value - this.identity[index];
     if (delta === 0) return;
     this.identity[index] = value;
-    this._addComponent(
-      this._idSum,
-      this.identityBasis,
-      index,
-      delta * this.identityScales[index]
-    );
+    this._idBasis.add(this._idSum, index, delta);
     this._maybeReaccumulate();
-    this.dirty = true;
+    this._markShapeChanged();
   }
 
   setExpressionParam(index, value) {
     const delta = value - this.expression[index];
     if (delta === 0) return;
     this.expression[index] = value;
-    this._addComponent(
-      this._exprSum,
-      this.expressionBasis,
-      index,
-      delta * this.expressionScales[index]
-    );
+    this._exprBasis.add(this._exprSum, index, delta);
     this._maybeReaccumulate();
-    this.dirty = true;
+    this._markShapeChanged();
   }
 
   setIdentityVector(values) {
     this.identity.set(values.subarray ? values : Float32Array.from(values));
-    this._accumulate(
-      this._idSum,
-      this.identityBasis,
-      this.identityScales,
-      this.identity
-    );
-    this._idBlend = null;
-    this.dirty = true;
+    this._idBasis.accumulate(this._idSum, this.identity);
+    if (this._idBlend) this._idBlend.active = false;
+    this._markShapeChanged();
   }
 
   setExpressionVector(values) {
     this.expression.set(values.subarray ? values : Float32Array.from(values));
-    this._accumulate(
-      this._exprSum,
-      this.expressionBasis,
-      this.expressionScales,
-      this.expression
-    );
-    this._exprBlend = null;
-    this.dirty = true;
+    this._exprBasis.accumulate(this._exprSum, this.expression);
+    if (this._exprBlend) this._exprBlend.active = false;
+    this._markShapeChanged();
   }
 
   resetIdentity() {
@@ -322,17 +411,25 @@ export class GNMHeadModel {
   }
 
   setJointRotation(jointIndex, x, y, z) {
-    const o = jointIndex * 3;
-    this.rotations[o] = x;
-    this.rotations[o + 1] = y;
-    this.rotations[o + 2] = z;
-    this.dirty = true;
+    this._setPose(this.rotations, jointIndex * 3, x, y, z);
   }
 
   setTranslation(x, y, z) {
-    this.translation[0] = x;
-    this.translation[1] = y;
-    this.translation[2] = z;
+    this._setPose(this.translation, 0, x, y, z);
+  }
+
+  /** Stores three values; an unchanged pose does not make the mesh dirty. */
+  _setPose(values, offset, x, y, z) {
+    if (
+      values[offset] === Math.fround(x) &&
+      values[offset + 1] === Math.fround(y) &&
+      values[offset + 2] === Math.fround(z)
+    ) {
+      return;
+    }
+    values[offset] = x;
+    values[offset + 1] = y;
+    values[offset + 2] = z;
     this.dirty = true;
   }
 
@@ -347,35 +444,37 @@ export class GNMHeadModel {
   // so a full-vector crossfade costs one lerp over V*3 floats per frame
   // instead of a (dim × V × 3) re-accumulation.
 
-  _beginBlend(kind, target, basis, scales, current, currentSum) {
-    const targetArray = Float32Array.from(target);
-    const sumB = new Float32Array(currentSum.length);
-    this._accumulate(sumB, basis, scales, targetArray);
-    this[kind] = {
-      coeffA: Float32Array.from(current),
-      coeffB: targetArray,
-      sumA: Float32Array.from(currentSum),
-      sumB,
+  _beginBlend(blend, basis, target, coefficients, sum) {
+    blend ??= {
+      active: false,
+      coeffA: new Float32Array(coefficients.length),
+      coeffB: new Float32Array(coefficients.length),
+      sumA: new Float32Array(sum.length),
+      sumB: new Float32Array(sum.length),
     };
+    blend.coeffA.set(coefficients);
+    blend.coeffB.set(target);
+    blend.sumA.set(sum);
+    basis.accumulate(blend.sumB, blend.coeffB);
+    blend.active = true;
+    return blend;
   }
 
   beginIdentityBlend(target) {
-    this._beginBlend(
-      '_idBlend',
+    this._idBlend = this._beginBlend(
+      this._idBlend,
+      this._idBasis,
       target,
-      this.identityBasis,
-      this.identityScales,
       this.identity,
       this._idSum
     );
   }
 
   beginExpressionBlend(target) {
-    this._beginBlend(
-      '_exprBlend',
+    this._exprBlend = this._beginBlend(
+      this._exprBlend,
+      this._exprBasis,
       target,
-      this.expressionBasis,
-      this.expressionScales,
       this.expression,
       this._exprSum
     );
@@ -390,22 +489,36 @@ export class GNMHeadModel {
     for (let j = 0, n = sum.length; j < n; ++j) {
       sum[j] = sumA[j] * s + sumB[j] * t;
     }
-    this.dirty = true;
+    this._markShapeChanged();
   }
 
   setIdentityBlend(t) {
-    if (this._idBlend) {
+    if (this._idBlend?.active) {
       this._applyBlend(this._idBlend, this.identity, this._idSum, t);
     }
   }
 
   setExpressionBlend(t) {
-    if (this._exprBlend) {
+    if (this._exprBlend?.active) {
       this._applyBlend(this._exprBlend, this.expression, this._exprSum, t);
     }
   }
 
   // --------------------------------------------------------------- forward --
+
+  /** Refreshes the unposed vertices and joints after a change of shape. */
+  _updateBind() {
+    if (this._bindVersion === this._shapeVersion) return;
+    this._bindVersion = this._shapeVersion;
+    const bind = this._bind;
+    const template = this.template;
+    const idSum = this._idSum;
+    const exprSum = this._exprSum;
+    for (let j = 0, n = bind.length; j < n; ++j) {
+      bind[j] = template[j] + idSum[j] + exprSum[j];
+    }
+    this._computeJointsBind();
+  }
 
   _computeJointsBind() {
     const out = this._jointsBind;
@@ -432,7 +545,7 @@ export class GNMHeadModel {
     const joints = this._jointsBind;
     const parents = this.jointParents;
     const rotWorld = this._rotWorld;
-    const localRot = new Float32Array(9);
+    const localRot = this._localRot;
     const worldTrans = this.jointsWorld;
 
     for (let j = 0; j < J; ++j) {
@@ -507,106 +620,226 @@ export class GNMHeadModel {
   }
 
   /**
+   * Splits the mesh into its separate pieces: skin, eyes, teeth and tongue.
+   *
+   * Pieces share no faces, so each can be refreshed without the others. Within
+   * a piece the vertices are grouped by the joints that move them: most follow
+   * a single joint, and only the neck blends two.
+   */
+  _buildPieces() {
+    const V = this.numVertices;
+    const weights = this.skinningWeights;
+    const pieces = this.meta.componentNames.map(() => ({
+      joints: 0, // Bit j is set when joint j moves the piece.
+      vertices: [],
+      groups: new Map(),
+      quads: [],
+      copies: [],
+    }));
+    for (let v = 0; v < V; ++v) {
+      const piece = pieces[this.componentId[v]];
+      let joints = 0;
+      for (let j = 0; j < this.numJoints; ++j) {
+        if (weights[j * V + v] !== 0) joints |= 1 << j;
+      }
+      piece.joints |= joints;
+      piece.vertices.push(v);
+      if (!piece.groups.has(joints)) piece.groups.set(joints, []);
+      piece.groups.get(joints).push(v);
+    }
+    for (let q = 0; q < this.quads.length; q += 4) {
+      const piece = pieces[this.componentId[this.quads[q]]];
+      for (let k = 0; k < 4; ++k) piece.quads.push(this.quads[q + k]);
+    }
+    for (let v = V; v < this.numRenderVertices; ++v) {
+      pieces[this.componentId[this.uvSource[v]]].copies.push(v);
+    }
+
+    return pieces.map(({joints, vertices, groups, quads, copies}) => ({
+      joints,
+      vertices: Uint16Array.from(vertices),
+      quads: Uint16Array.from(quads),
+      copies: Uint16Array.from(copies),
+      spans: [...toSpans(vertices), ...toSpans(copies)],
+      groups: Array.from(groups, ([mask, list]) => {
+        const influences = [];
+        for (let j = 0; j < this.numJoints; ++j) {
+          if (!(mask & (1 << j))) continue;
+          const row = Float32Array.from(list, (v) => weights[j * V + v]);
+          influences.push({joint: j, weights: row});
+        }
+        return {vertices: Uint16Array.from(list), influences};
+      }),
+    }));
+  }
+
+  /** Linear blend skinning for one piece of the mesh. */
+  _skinPiece(piece, out) {
+    const bind = this._bind;
+    for (const {vertices, influences} of piece.groups) {
+      for (let k = 0; k < influences.length; ++k) {
+        const {joint, weights} = influences[k];
+        const [r0, r1, r2, r3, r4, r5, r6, r7, r8] = this._rotWorld.subarray(
+          joint * 9,
+          joint * 9 + 9
+        );
+        const tx = this._skinTrans[joint * 3];
+        const ty = this._skinTrans[joint * 3 + 1];
+        const tz = this._skinTrans[joint * 3 + 2];
+        const adds = k > 0; // The first joint overwrites, later ones add.
+        for (let i = 0; i < vertices.length; ++i) {
+          const o = vertices[i] * 3;
+          const w = weights[i];
+          const x = bind[o];
+          const y = bind[o + 1];
+          const z = bind[o + 2];
+          out[o] = (adds ? out[o] : 0) + w * (r0 * x + r1 * y + r2 * z + tx);
+          out[o + 1] =
+            (adds ? out[o + 1] : 0) + w * (r3 * x + r4 * y + r5 * z + ty);
+          out[o + 2] =
+            (adds ? out[o + 2] : 0) + w * (r6 * x + r7 * y + r8 * z + tz);
+        }
+      }
+    }
+    this._copySeams(piece, out);
+  }
+
+  /** Seam duplicates ride along with the vertex they were split from. */
+  _copySeams(piece, out) {
+    if (out.length < this.numRenderVertices * 3) return;
+    for (const v of piece.copies) {
+      const source = this.uvSource[v] * 3;
+      out[v * 3] = out[source];
+      out[v * 3 + 1] = out[source + 1];
+      out[v * 3 + 2] = out[source + 2];
+    }
+  }
+
+  /**
+   * Smooth, area-weighted normals for one piece of the mesh.
+   *
+   * Matches three.js's computeVertexNormals on the model's own topology, where
+   * each quad abcd is drawn as the triangles abc and acd. The texture seams do
+   * not cut that topology, so both sides of a seam get the same normal and no
+   * crease shows down the back of the head.
+   */
+  _computePieceNormals(piece, positions, normals) {
+    const {vertices, quads} = piece;
+    for (let i = 0; i < vertices.length; ++i) {
+      const o = vertices[i] * 3;
+      normals[o] = normals[o + 1] = normals[o + 2] = 0;
+    }
+    for (let q = 0; q < quads.length; q += 4) {
+      const a = quads[q] * 3;
+      const b = quads[q + 1] * 3;
+      const c = quads[q + 2] * 3;
+      const d = quads[q + 3] * 3;
+      const ax = positions[a];
+      const ay = positions[a + 1];
+      const az = positions[a + 2];
+      const bx = positions[b] - ax;
+      const by = positions[b + 1] - ay;
+      const bz = positions[b + 2] - az;
+      const cx = positions[c] - ax;
+      const cy = positions[c + 1] - ay;
+      const cz = positions[c + 2] - az;
+      const dx = positions[d] - ax;
+      const dy = positions[d + 1] - ay;
+      const dz = positions[d + 2] - az;
+      // Twice the area vectors of abc and acd.
+      const ux = by * cz - bz * cy;
+      const uy = bz * cx - bx * cz;
+      const uz = bx * cy - by * cx;
+      const vx = cy * dz - cz * dy;
+      const vy = cz * dx - cx * dz;
+      const vz = cx * dy - cy * dx;
+      normals[a] += ux + vx;
+      normals[a + 1] += uy + vy;
+      normals[a + 2] += uz + vz;
+      normals[b] += ux;
+      normals[b + 1] += uy;
+      normals[b + 2] += uz;
+      normals[c] += ux + vx;
+      normals[c + 1] += uy + vy;
+      normals[c + 2] += uz + vz;
+      normals[d] += vx;
+      normals[d + 1] += vy;
+      normals[d + 2] += vz;
+    }
+    for (let i = 0; i < vertices.length; ++i) {
+      const o = vertices[i] * 3;
+      const x = normals[o];
+      const y = normals[o + 1];
+      const z = normals[o + 2];
+      const scale = 1 / Math.sqrt(x * x + y * y + z * z || 1);
+      normals[o] = x * scale;
+      normals[o + 1] = y * scale;
+      normals[o + 2] = z * scale;
+    }
+    this._copySeams(piece, normals);
+  }
+
+  /**
    * Runs the full forward pass and writes world-space vertices into `out`
    * (Float32Array of length numVertices*3). Also refreshes `jointsWorld`.
    */
   computeVertices(out) {
-    const V = this.numVertices;
-    const bind = this._bind;
-    const template = this.template;
-    const idSum = this._idSum;
-    const exprSum = this._exprSum;
-    for (let j = 0, n = V * 3; j < n; ++j) {
-      bind[j] = template[j] + idSum[j] + exprSum[j];
-    }
-
-    this._computeJointsBind();
+    this._updateBind();
     this._computeJointTransforms();
-
-    const weights = this.skinningWeights;
-    const rotWorld = this._rotWorld;
-    const skinTrans = this._skinTrans;
-    const J = this.numJoints;
-    for (let v = 0; v < V; ++v) {
-      const px = bind[v * 3];
-      const py = bind[v * 3 + 1];
-      const pz = bind[v * 3 + 2];
-      let ox = 0;
-      let oy = 0;
-      let oz = 0;
-      for (let j = 0; j < J; ++j) {
-        const w = weights[j * V + v];
-        if (w === 0) continue;
-        const jo = j * 9;
-        ox +=
-          w *
-          (rotWorld[jo] * px +
-            rotWorld[jo + 1] * py +
-            rotWorld[jo + 2] * pz +
-            skinTrans[j * 3]);
-        oy +=
-          w *
-          (rotWorld[jo + 3] * px +
-            rotWorld[jo + 4] * py +
-            rotWorld[jo + 5] * pz +
-            skinTrans[j * 3 + 1]);
-        oz +=
-          w *
-          (rotWorld[jo + 6] * px +
-            rotWorld[jo + 7] * py +
-            rotWorld[jo + 8] * pz +
-            skinTrans[j * 3 + 2]);
-      }
-      out[v * 3] = ox;
-      out[v * 3 + 1] = oy;
-      out[v * 3 + 2] = oz;
-    }
-    if (this.hasUvs && out.length >= this.numRenderVertices * 3) {
-      // Seam duplicates ride along with the vertex they were split from.
-      const source = this.uvSource;
-      for (let v = V; v < this.numRenderVertices; ++v) {
-        const src = source[v] * 3;
-        out[v * 3] = out[src];
-        out[v * 3 + 1] = out[src + 1];
-        out[v * 3 + 2] = out[src + 2];
-      }
-    }
+    this._pieces ??= this._buildPieces();
+    for (const piece of this._pieces) this._skinPiece(piece, out);
     this.dirty = false;
   }
 
   /**
-   * Welds vertex normals back together across the UV seams.
+   * Brings a render mesh up to date by refreshing only the pieces that changed
+   * since the last call with the same arrays.
    *
-   * Seam vertices are duplicated so each copy can carry its island's texture
-   * coordinate, but three.js then averages face normals per *render* vertex,
-   * so each copy only sees the faces on its own side of the seam. The shared
-   * edge ends up with two different normals and shades as a hard crease - a
-   * black line down the middle of the back of the head. Summing the copies and
-   * handing every one of them the same normal restores the smooth surface.
+   * A piece changes with the shape of the face or with the joints that move
+   * it, so eyes that follow the viewer cost two eyeballs, not a whole head.
+   *
+   * @param {!Float32Array} positions Render vertices (numRenderVertices * 3).
+   * @param {!Float32Array} normals Render normals, the same length.
+   * @return {!Array<{start: number, count: number}>} The spans of both arrays
+   *     that were rewritten, for BufferAttribute.addUpdateRange.
    */
-  weldSeamNormals(normals) {
-    if (!this.hasUvs) return;
-    const source = this.uvSource;
-    for (let v = this.numVertices; v < this.numRenderVertices; ++v) {
-      const dst = source[v] * 3;
-      normals[dst] += normals[v * 3];
-      normals[dst + 1] += normals[v * 3 + 1];
-      normals[dst + 2] += normals[v * 3 + 2];
+  updateMesh(positions, normals) {
+    this._updateBind();
+    this._computeJointTransforms();
+    this._pieces ??= this._buildPieces();
+
+    const mesh = this._mesh;
+    const isStale =
+      mesh.positions !== positions ||
+      mesh.normals !== normals ||
+      mesh.shapeVersion !== this._shapeVersion;
+    let movedJoints = 0;
+    for (let j = 0; j < this.numJoints; ++j) {
+      let moved = false;
+      for (let k = j * 9; k < j * 9 + 9; ++k) {
+        moved ||= this._rotWorld[k] !== mesh.rotations[k];
+      }
+      for (let k = j * 3; k < j * 3 + 3; ++k) {
+        moved ||= this._skinTrans[k] !== mesh.translations[k];
+      }
+      if (moved) movedJoints |= 1 << j;
     }
-    for (let v = this.numVertices; v < this.numRenderVertices; ++v) {
-      const src = source[v] * 3;
-      const x = normals[src];
-      const y = normals[src + 1];
-      const z = normals[src + 2];
-      // Idempotent: duplicates sharing a source just renormalize a unit vector.
-      const length = Math.hypot(x, y, z) || 1;
-      normals[src] = x / length;
-      normals[src + 1] = y / length;
-      normals[src + 2] = z / length;
-      normals[v * 3] = normals[src];
-      normals[v * 3 + 1] = normals[src + 1];
-      normals[v * 3 + 2] = normals[src + 2];
+
+    const spans = [];
+    for (const piece of this._pieces) {
+      if (!isStale && !(piece.joints & movedJoints)) continue;
+      this._skinPiece(piece, positions);
+      this._computePieceNormals(piece, positions, normals);
+      spans.push(...piece.spans);
     }
+
+    mesh.positions = positions;
+    mesh.normals = normals;
+    mesh.shapeVersion = this._shapeVersion;
+    mesh.rotations.set(this._rotWorld);
+    mesh.translations.set(this._skinTrans);
+    this.dirty = false;
+    return spans;
   }
 
   /** Barycentric landmark extraction (68 × 3 vertices/weights). */
@@ -636,4 +869,18 @@ export class GNMHeadModel {
   getJointWorldRotation(jointIndex) {
     return this._rotWorld.subarray(jointIndex * 9, jointIndex * 9 + 9);
   }
+}
+
+/** The stretches of a vertex buffer that hold these vertices, in floats. */
+function toSpans(sortedVertices) {
+  const spans = [];
+  for (const v of sortedVertices) {
+    const last = spans.at(-1);
+    if (last && v * 3 - (last.start + last.count) <= MAX_SPAN_GAP * 3) {
+      last.count = (v + 1) * 3 - last.start;
+    } else {
+      spans.push({start: v * 3, count: 3});
+    }
+  }
+  return spans;
 }

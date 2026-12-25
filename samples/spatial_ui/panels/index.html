@@ -483,6 +483,7 @@
 
       document.addEventListener('DOMContentLoaded', () => {
         const options = new xb.Options();
+        options.enableHandsVisualization();
         options.setAppTitle('Panel Features Gallery');
         xb.add(new PanelGalleryScript());
         xb.init(options);
