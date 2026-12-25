@@ -129,6 +129,13 @@ In Head Explorer, turn off **Pose > Eyes follow camera** to keep the predicted g
 
 GMR predicts GNM Head v4.0 parameters. [GNM Shape](https://github.com/google/GNM/tree/main/gnm/shape) documents that v4.0 and the viewer's v3.0 model share the same full-head identity and expression bases (253 and 383 coefficients respectively). The exporter does not accept the 68-channel OpenXR expression format.
 
+To run the exporter tests from the repository root, use Python with NumPy installed. The tests use synthetic batches and don't need model weights.
+
+```bash
+cd samples/avatar_lab/gnm
+python -m unittest
+```
+
 ### Quantization Strategy
 
 To keep container downloads small (~35 MB for complete head geometry, skeleton, joint bases, and 636 PCA basis vectors over 17,821 vertices):
