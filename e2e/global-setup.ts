@@ -1,3 +1,4 @@
+import {resolve} from 'node:path';
 import {startStaticServer, type StaticServer} from './server';
 
 const URL_FILE = new URL('./.server-url', import.meta.url);
@@ -9,7 +10,8 @@ const URL_FILE = new URL('./.server-url', import.meta.url);
  * `global-teardown.ts`.
  */
 export default async function globalSetup(): Promise<void> {
-  const server: StaticServer = await startStaticServer(process.cwd());
+  const root = resolve(import.meta.dirname, '..');
+  const server: StaticServer = await startStaticServer(root);
   process.env.E2E_BASE_URL = server.url;
   const {writeFileSync} = await import('node:fs');
   writeFileSync(URL_FILE, server.url, 'utf8');
