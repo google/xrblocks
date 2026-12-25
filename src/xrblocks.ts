@@ -61,6 +61,14 @@ export * from './generative/BackgroundKeyer';
 export * from './generative/GenerativeObjectUtils';
 export * from './input/components/HandJointNames';
 export {
+  excludeFromHandFeatherMask,
+  HAND_FEATHER_MASK_EXCLUDE_KEY,
+  HandFeatherMaskPass,
+  updateCenterEyeCamera,
+  type HandFeatherMaskPassBackend,
+  type HandFeatherMaskState,
+} from './input/components/HandFeatherMaskPass';
+export {
   applyStylizedHandAppearance,
   type HandMeshMaterialFactory,
   type HandMeshMaterialSet,

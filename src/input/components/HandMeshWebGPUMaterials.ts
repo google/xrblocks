@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import {
   attribute,
   cameraPosition,
+  clamp,
   dot,
   float,
   length,
@@ -17,7 +18,12 @@ import {
   modelWorldMatrixInverse,
   normalLocal,
   positionLocal,
+  positionWorld,
   select,
+  smoothstep,
+  texture as tslTexture,
+  uniform,
+  vec2,
   vec3,
   vec4,
 } from 'three/tsl';
@@ -25,19 +31,63 @@ import {MeshBasicNodeMaterial} from 'three/webgpu';
 
 import type {DeepReadonly} from '../../utils/Types';
 import type {HandMeshVisualizationOptions} from '../HandsOptions';
+import type {HandFeatherMaskState} from './HandFeatherMaskPass';
 import {
   createCompositeBlendParams,
   type HandMeshMaterialSet,
 } from './HandMeshVisual';
+
+function createFeatherMaskNode(
+  featherMaskState: HandFeatherMaskState,
+  worldPosNode: typeof positionWorld
+) {
+  const uFeatherActive = uniform(0).onObjectUpdate(() =>
+    featherMaskState.active ? 1 : 0
+  );
+  const uFeatherClipFromWorld = uniform(
+    featherMaskState.clipFromWorld
+  ).onRenderUpdate(() => featherMaskState.clipFromWorld);
+
+  // Project the view-independent skinned world position into the single
+  // mono/center-eye mask so both stereo eyes see identical hand feathering.
+  const clipPos = uFeatherClipFromWorld
+    .mul(vec4(worldPosNode, 1.0))
+    .toVarying('vFeatherClipPos');
+  const ndc = clipPos.xy.div(max(clipPos.w, float(1e-5)));
+  // RenderTarget textures in TSL follow WebGPU top-down UV convention;
+  // TextureNode._flipYUniform handles WebGLBackend automatically.
+  const rawUv = vec2(ndc.x.mul(0.5).add(0.5), float(0.5).sub(ndc.y.mul(0.5)));
+  const inBounds = clipPos.w
+    .greaterThan(1e-5)
+    .and(rawUv.x.greaterThanEqual(0.0))
+    .and(rawUv.x.lessThanEqual(1.0))
+    .and(rawUv.y.greaterThanEqual(0.0))
+    .and(rawUv.y.lessThanEqual(1.0));
+  const clampedUv = clamp(rawUv, vec2(0.0), vec2(1.0));
+  const rawMask = select(
+    inBounds,
+    tslTexture(featherMaskState.texture, clampedUv).r,
+    float(0.0)
+  );
+
+  return select(
+    uFeatherActive.greaterThan(0.5),
+    smoothstep(float(0.01), float(0.99), rawMask),
+    float(1.0)
+  );
+}
 
 /**
  * Creates the three WebGPU TSL materials (depth pre-pass, translucent infill,
  * and inverted-hull outline) for stylized hand rendering.
  */
 export function createWebGPUHandMeshMaterials(
-  options: DeepReadonly<HandMeshVisualizationOptions>
+  options: DeepReadonly<HandMeshVisualizationOptions>,
+  featherMaskState?: HandFeatherMaskState
 ): HandMeshMaterialSet {
   const hasWristFade = options.wristFade && options.wristFadeLength > 0;
+  const activeFeatherState =
+    options.compositeMode === 'feathered' ? featherMaskState : undefined;
   const blendParams = createCompositeBlendParams(options.compositeMode);
   const safeThickness =
     Number.isFinite(options.outlineThickness) && options.outlineThickness > 0
@@ -56,9 +106,20 @@ export function createWebGPUHandMeshMaterials(
     side: THREE.FrontSide,
     toneMapped: false,
   });
-  if (hasWristFade) {
-    const wristFade = attribute('aWristFade', 'float').toVarying('vWristFade');
-    depth.maskNode = wristFade.greaterThanEqual(0.01);
+  const depthWrist = hasWristFade
+    ? attribute('aWristFade', 'float').toVarying('vWristFade')
+    : undefined;
+  const depthFeather = activeFeatherState
+    ? createFeatherMaskNode(activeFeatherState, positionWorld)
+    : undefined;
+  if (depthWrist && depthFeather) {
+    depth.maskNode = depthWrist
+      .greaterThanEqual(0.01)
+      .and(depthFeather.greaterThanEqual(0.004));
+  } else if (depthWrist) {
+    depth.maskNode = depthWrist.greaterThanEqual(0.01);
+  } else if (depthFeather) {
+    depth.maskNode = depthFeather.greaterThanEqual(0.004);
   }
 
   const infill = new MeshBasicNodeMaterial({
@@ -72,9 +133,22 @@ export function createWebGPUHandMeshMaterials(
     toneMapped: false,
     ...blendParams,
   });
-  if (hasWristFade) {
-    const wristFade = attribute('aWristFade', 'float').toVarying('vWristFade');
-    infill.opacityNode = float(options.fillOpacity).mul(wristFade);
+  const infillWrist = hasWristFade
+    ? attribute('aWristFade', 'float').toVarying('vWristFade')
+    : undefined;
+  const infillFeather = activeFeatherState
+    ? createFeatherMaskNode(activeFeatherState, positionWorld)
+    : undefined;
+  if (infillWrist && infillFeather) {
+    infill.opacityNode = float(options.fillOpacity)
+      .mul(infillWrist)
+      .mul(infillFeather);
+    infill.maskNode = infillFeather.greaterThanEqual(0.004);
+  } else if (infillWrist) {
+    infill.opacityNode = float(options.fillOpacity).mul(infillWrist);
+  } else if (infillFeather) {
+    infill.opacityNode = float(options.fillOpacity).mul(infillFeather);
+    infill.maskNode = infillFeather.greaterThanEqual(0.004);
   }
 
   const outline = new MeshBasicNodeMaterial({
@@ -130,9 +204,27 @@ export function createWebGPUHandMeshMaterials(
     vec4(pushedWorldPos, 1)
   ).xyz;
 
-  if (hasWristFade) {
-    const wristFade = attribute('aWristFade', 'float').toVarying('vWristFade');
-    outline.opacityNode = float(options.outlineOpacity).mul(wristFade);
+  const outlineWrist = hasWristFade
+    ? attribute('aWristFade', 'float').toVarying('vWristFade')
+    : undefined;
+  // Use the un-pushed skinned worldPos so the feather sample is view-independent
+  // and identical for left and right eyes (and matches Pass 1 & Pass 2).
+  const outlineFeather = activeFeatherState
+    ? createFeatherMaskNode(
+        activeFeatherState,
+        worldPos as unknown as typeof positionWorld
+      )
+    : undefined;
+  if (outlineWrist && outlineFeather) {
+    outline.opacityNode = float(options.outlineOpacity)
+      .mul(outlineWrist)
+      .mul(outlineFeather);
+    outline.maskNode = outlineFeather.greaterThanEqual(0.004);
+  } else if (outlineWrist) {
+    outline.opacityNode = float(options.outlineOpacity).mul(outlineWrist);
+  } else if (outlineFeather) {
+    outline.opacityNode = float(options.outlineOpacity).mul(outlineFeather);
+    outline.maskNode = outlineFeather.greaterThanEqual(0.004);
   }
 
   return {depth, infill, outline};

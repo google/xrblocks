@@ -5,6 +5,10 @@ import type {
   HandMeshCompositeMode,
   HandMeshVisualizationOptions,
 } from '../HandsOptions';
+import {
+  excludeFromHandFeatherMask,
+  type HandFeatherMaskState,
+} from './HandFeatherMaskPass';
 import {acquireStylizedHandGeometries} from './HandMeshGeometry';
 
 export interface HandMeshMaterialSet {
@@ -14,7 +18,8 @@ export interface HandMeshMaterialSet {
 }
 
 export type HandMeshMaterialFactory = (
-  options: DeepReadonly<HandMeshVisualizationOptions>
+  options: DeepReadonly<HandMeshVisualizationOptions>,
+  featherMaskState?: HandFeatherMaskState
 ) => HandMeshMaterialSet;
 
 export interface HandMeshVisualHandle {
@@ -52,61 +57,188 @@ export function createCompositeBlendParams(
   };
 }
 
-function patchDepthWristFade(material: THREE.MeshBasicMaterial): void {
-  material.customProgramCacheKey = () => 'xb-hand-depth-wristfade';
+interface FeatherUniformRefs {
+  tFeatherMask: {value: THREE.Texture | null};
+  uFeatherActive: {value: number};
+  uFeatherMaskClipFromWorld: {value: THREE.Matrix4};
+}
+
+function attachFeatherMaskUniforms(
+  material: THREE.Material,
+  featherMaskState: HandFeatherMaskState
+): FeatherUniformRefs {
+  const refs: FeatherUniformRefs = {
+    tFeatherMask: {value: featherMaskState.texture},
+    uFeatherActive: {value: featherMaskState.active ? 1 : 0},
+    uFeatherMaskClipFromWorld: {value: featherMaskState.clipFromWorld},
+  };
+  material.userData.xbHandFeatherUniforms = refs;
+  return refs;
+}
+
+function syncFeatherMaskUniforms(
+  material: THREE.Material,
+  featherMaskState: HandFeatherMaskState
+): void {
+  const refs = material.userData.xbHandFeatherUniforms as
+    | FeatherUniformRefs
+    | undefined;
+  if (!refs) return;
+  refs.tFeatherMask.value = featherMaskState.texture;
+  refs.uFeatherActive.value = featherMaskState.active ? 1 : 0;
+}
+
+const FEATHER_PROJECT_WORLD_GLSL = [
+  'vec4 xbFeatherWorldPos = vec4( transformed, 1.0 );',
+  '#ifdef USE_BATCHING',
+  '  xbFeatherWorldPos = batchingMatrix * xbFeatherWorldPos;',
+  '#endif',
+  '#ifdef USE_INSTANCING',
+  '  xbFeatherWorldPos = instanceMatrix * xbFeatherWorldPos;',
+  '#endif',
+  'xbFeatherWorldPos = modelMatrix * xbFeatherWorldPos;',
+  'vFeatherClipPos = uFeatherMaskClipFromWorld * xbFeatherWorldPos;',
+];
+
+const FEATHER_SAMPLE_GLSL = [
+  'vec2 xbFeatherUv = ( vFeatherClipPos.xy / max( vFeatherClipPos.w, 1e-5 ) ) * 0.5 + 0.5;',
+  'bool xbFeatherInBounds = vFeatherClipPos.w > 1e-5 && xbFeatherUv.x >= 0.0 && xbFeatherUv.x <= 1.0 && xbFeatherUv.y >= 0.0 && xbFeatherUv.y <= 1.0;',
+  'float xbRawFeather = xbFeatherInBounds ? texture2D( tFeatherMask, xbFeatherUv ).r : 0.0;',
+  'float xbFeatherMask = uFeatherActive > 0.5 ? smoothstep( 0.01, 0.99, xbRawFeather ) : 1.0;',
+  'if ( xbFeatherMask < 0.004 ) discard;',
+];
+
+function patchDepthMaterial(
+  material: THREE.MeshBasicMaterial,
+  useWristFade: boolean,
+  featherUniforms?: FeatherUniformRefs
+): void {
+  const useFeather = Boolean(featherUniforms);
+  if (!useWristFade && !useFeather) return;
+  material.customProgramCacheKey = () =>
+    `xb-hand-depth${useWristFade ? '-wristfade' : ''}${useFeather ? '-feathered' : ''}`;
   material.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        [
-          '#include <common>',
-          'attribute float aWristFade;',
-          'varying float vWristFade;',
-        ].join('\n')
-      )
-      .replace(
+    const vertCommon = ['#include <common>'];
+    const fragCommon = ['#include <common>'];
+    const fragGuard: string[] = [];
+
+    if (useWristFade) {
+      vertCommon.push(
+        'attribute float aWristFade;',
+        'varying float vWristFade;'
+      );
+      fragCommon.push('varying float vWristFade;');
+      fragGuard.push('if ( vWristFade < 0.01 ) discard;');
+    }
+    if (featherUniforms) {
+      shader.uniforms.tFeatherMask = featherUniforms.tFeatherMask;
+      shader.uniforms.uFeatherActive = featherUniforms.uFeatherActive;
+      shader.uniforms.uFeatherMaskClipFromWorld =
+        featherUniforms.uFeatherMaskClipFromWorld;
+      vertCommon.push(
+        'uniform mat4 uFeatherMaskClipFromWorld;',
+        'varying vec4 vFeatherClipPos;'
+      );
+      fragCommon.push(
+        'uniform sampler2D tFeatherMask;',
+        'uniform float uFeatherActive;',
+        'varying vec4 vFeatherClipPos;'
+      );
+      fragGuard.push(...FEATHER_SAMPLE_GLSL);
+    }
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      vertCommon.join('\n')
+    );
+    if (useWristFade) {
+      shader.vertexShader = shader.vertexShader.replace(
         '#include <begin_vertex>',
         ['#include <begin_vertex>', 'vWristFade = aWristFade;'].join('\n')
       );
+    }
+    if (useFeather) {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <project_vertex>',
+        ['#include <project_vertex>', ...FEATHER_PROJECT_WORLD_GLSL].join('\n')
+      );
+    }
     shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        ['#include <common>', 'varying float vWristFade;'].join('\n')
-      )
+      .replace('#include <common>', fragCommon.join('\n'))
       .replace(
         'vec4 diffuseColor = vec4( diffuse, opacity );',
-        [
-          'if ( vWristFade < 0.01 ) discard;',
-          'vec4 diffuseColor = vec4( diffuse, opacity );',
-        ].join('\n')
+        [...fragGuard, 'vec4 diffuseColor = vec4( diffuse, opacity );'].join(
+          '\n'
+        )
       );
   };
 }
 
-function patchInfillWristFade(material: THREE.MeshBasicMaterial): void {
-  material.customProgramCacheKey = () => 'xb-hand-infill-wristfade';
+function patchInfillMaterial(
+  material: THREE.MeshBasicMaterial,
+  useWristFade: boolean,
+  featherUniforms?: FeatherUniformRefs
+): void {
+  const useFeather = Boolean(featherUniforms);
+  if (!useWristFade && !useFeather) return;
+  material.customProgramCacheKey = () =>
+    `xb-hand-infill${useWristFade ? '-wristfade' : ''}${useFeather ? '-feathered' : ''}`;
   material.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace(
-        '#include <common>',
-        [
-          '#include <common>',
-          'attribute float aWristFade;',
-          'varying float vWristFade;',
-        ].join('\n')
-      )
-      .replace(
+    const vertCommon = ['#include <common>'];
+    const fragCommon = ['#include <common>'];
+    const fragPreamble: string[] = [];
+    const alphaTerms = ['opacity'];
+
+    if (useWristFade) {
+      vertCommon.push(
+        'attribute float aWristFade;',
+        'varying float vWristFade;'
+      );
+      fragCommon.push('varying float vWristFade;');
+      alphaTerms.push('vWristFade');
+    }
+    if (featherUniforms) {
+      shader.uniforms.tFeatherMask = featherUniforms.tFeatherMask;
+      shader.uniforms.uFeatherActive = featherUniforms.uFeatherActive;
+      shader.uniforms.uFeatherMaskClipFromWorld =
+        featherUniforms.uFeatherMaskClipFromWorld;
+      vertCommon.push(
+        'uniform mat4 uFeatherMaskClipFromWorld;',
+        'varying vec4 vFeatherClipPos;'
+      );
+      fragCommon.push(
+        'uniform sampler2D tFeatherMask;',
+        'uniform float uFeatherActive;',
+        'varying vec4 vFeatherClipPos;'
+      );
+      fragPreamble.push(...FEATHER_SAMPLE_GLSL);
+      alphaTerms.push('xbFeatherMask');
+    }
+
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <common>',
+      vertCommon.join('\n')
+    );
+    if (useWristFade) {
+      shader.vertexShader = shader.vertexShader.replace(
         '#include <begin_vertex>',
         ['#include <begin_vertex>', 'vWristFade = aWristFade;'].join('\n')
       );
+    }
+    if (useFeather) {
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <project_vertex>',
+        ['#include <project_vertex>', ...FEATHER_PROJECT_WORLD_GLSL].join('\n')
+      );
+    }
     shader.fragmentShader = shader.fragmentShader
-      .replace(
-        '#include <common>',
-        ['#include <common>', 'varying float vWristFade;'].join('\n')
-      )
+      .replace('#include <common>', fragCommon.join('\n'))
       .replace(
         'vec4 diffuseColor = vec4( diffuse, opacity );',
-        'vec4 diffuseColor = vec4( diffuse, opacity * vWristFade );'
+        [
+          ...fragPreamble,
+          `vec4 diffuseColor = vec4( diffuse, ${alphaTerms.join(' * ')} );`,
+        ].join('\n')
       );
   };
 }
@@ -115,7 +247,8 @@ function patchOutlineExtrusion(
   material: THREE.MeshBasicMaterial,
   outlineThickness: number,
   outlineDepthBias: number,
-  useWristFade: boolean
+  useWristFade: boolean,
+  featherUniforms?: FeatherUniformRefs
 ): void {
   const safeThickness =
     Number.isFinite(outlineThickness) && outlineThickness > 0
@@ -125,8 +258,9 @@ function patchOutlineExtrusion(
     Number.isFinite(outlineDepthBias) && outlineDepthBias > 0
       ? outlineDepthBias
       : 0;
+  const useFeather = Boolean(featherUniforms);
   material.customProgramCacheKey = () =>
-    useWristFade ? 'xb-hand-outline-wristfade' : 'xb-hand-outline';
+    `xb-hand-outline${useWristFade ? '-wristfade' : ''}${useFeather ? '-feathered' : ''}`;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uOutlineThickness = {value: safeThickness};
     shader.uniforms.uOutlineDepthBias = {value: safeDepthBias};
@@ -139,6 +273,16 @@ function patchOutlineExtrusion(
       commonAdditions.push(
         'attribute float aWristFade;',
         'varying float vWristFade;'
+      );
+    }
+    if (featherUniforms) {
+      shader.uniforms.tFeatherMask = featherUniforms.tFeatherMask;
+      shader.uniforms.uFeatherActive = featherUniforms.uFeatherActive;
+      shader.uniforms.uFeatherMaskClipFromWorld =
+        featherUniforms.uFeatherMaskClipFromWorld;
+      commonAdditions.push(
+        'uniform mat4 uFeatherMaskClipFromWorld;',
+        'varying vec4 vFeatherClipPos;'
       );
     }
     shader.vertexShader = shader.vertexShader
@@ -175,18 +319,37 @@ function patchOutlineExtrusion(
           'float xbViewDist = max( -mvPosition.z, 0.01 );',
           'mvPosition.xyz *= ( xbViewDist + uOutlineDepthBias ) / xbViewDist;',
           'gl_Position = projectionMatrix * mvPosition;',
+          // Project the view-independent skinned world position into the single
+          // center-eye mask so both stereo eyes sample identical feather opacity.
+          ...(useFeather ? FEATHER_PROJECT_WORLD_GLSL : []),
         ].join('\n')
       );
 
-    if (useWristFade) {
+    if (useWristFade || useFeather) {
+      const fragCommon = ['#include <common>'];
+      const fragPreamble: string[] = [];
+      const alphaTerms = ['opacity'];
+      if (useWristFade) {
+        fragCommon.push('varying float vWristFade;');
+        alphaTerms.push('vWristFade');
+      }
+      if (useFeather) {
+        fragCommon.push(
+          'uniform sampler2D tFeatherMask;',
+          'uniform float uFeatherActive;',
+          'varying vec4 vFeatherClipPos;'
+        );
+        fragPreamble.push(...FEATHER_SAMPLE_GLSL);
+        alphaTerms.push('xbFeatherMask');
+      }
       shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          ['#include <common>', 'varying float vWristFade;'].join('\n')
-        )
+        .replace('#include <common>', fragCommon.join('\n'))
         .replace(
           'vec4 diffuseColor = vec4( diffuse, opacity );',
-          'vec4 diffuseColor = vec4( diffuse, opacity * vWristFade );'
+          [
+            ...fragPreamble,
+            `vec4 diffuseColor = vec4( diffuse, ${alphaTerms.join(' * ')} );`,
+          ].join('\n')
         );
     }
   };
@@ -198,9 +361,12 @@ function patchOutlineExtrusion(
  */
 export function createWebGLHandMeshMaterials(
   options: DeepReadonly<HandMeshVisualizationOptions>,
-  hasWristFade = options.wristFade && options.wristFadeLength > 0
+  hasWristFade = options.wristFade && options.wristFadeLength > 0,
+  featherMaskState?: HandFeatherMaskState
 ): HandMeshMaterialSet {
   const blendParams = createCompositeBlendParams(options.compositeMode);
+  const activeFeatherState =
+    options.compositeMode === 'feathered' ? featherMaskState : undefined;
 
   const depth = new THREE.MeshBasicMaterial({
     colorWrite: false,
@@ -210,9 +376,10 @@ export function createWebGLHandMeshMaterials(
     side: THREE.FrontSide,
     toneMapped: false,
   });
-  if (hasWristFade) {
-    patchDepthWristFade(depth);
-  }
+  const depthFeather = activeFeatherState
+    ? attachFeatherMaskUniforms(depth, activeFeatherState)
+    : undefined;
+  patchDepthMaterial(depth, hasWristFade, depthFeather);
 
   const infill = new THREE.MeshBasicMaterial({
     color: new THREE.Color(options.fillColor),
@@ -225,9 +392,10 @@ export function createWebGLHandMeshMaterials(
     toneMapped: false,
     ...blendParams,
   });
-  if (hasWristFade) {
-    patchInfillWristFade(infill);
-  }
+  const infillFeather = activeFeatherState
+    ? attachFeatherMaskUniforms(infill, activeFeatherState)
+    : undefined;
+  patchInfillMaterial(infill, hasWristFade, infillFeather);
 
   const outline = new THREE.MeshBasicMaterial({
     color: new THREE.Color(options.outlineColor),
@@ -239,11 +407,15 @@ export function createWebGLHandMeshMaterials(
     toneMapped: false,
     ...blendParams,
   });
+  const outlineFeather = activeFeatherState
+    ? attachFeatherMaskUniforms(outline, activeFeatherState)
+    : undefined;
   patchOutlineExtrusion(
     outline,
     options.outlineThickness,
     options.outlineDepthBias,
-    hasWristFade
+    hasWristFade,
+    outlineFeather
   );
 
   return {depth, infill, outline};
@@ -251,7 +423,8 @@ export function createWebGLHandMeshMaterials(
 
 function configureHandPassMesh(
   mesh: THREE.SkinnedMesh,
-  renderOrder: number
+  renderOrder: number,
+  featherMaskState?: HandFeatherMaskState
 ): void {
   mesh.renderOrder = renderOrder;
   mesh.castShadow = false;
@@ -259,6 +432,12 @@ function configureHandPassMesh(
   mesh.frustumCulled = false;
   mesh.raycast = noopRaycast;
   mesh.xb = {...mesh.xb, pointerEvents: 'none'};
+  excludeFromHandFeatherMask(mesh);
+  if (featherMaskState) {
+    mesh.onBeforeRender = (_renderer, _scene, _camera, _geometry, material) => {
+      syncFeatherMaskUniforms(material, featherMaskState);
+    };
+  }
 }
 
 function clonePassSkinnedMesh(
@@ -266,7 +445,8 @@ function clonePassSkinnedMesh(
   geometry: THREE.BufferGeometry,
   material: THREE.Material,
   suffix: string,
-  renderOrder: number
+  renderOrder: number,
+  featherMaskState?: HandFeatherMaskState
 ): THREE.SkinnedMesh {
   const passMesh = new THREE.SkinnedMesh(geometry, material);
   passMesh.name = `${source.name || 'hand'}_${suffix}`;
@@ -276,7 +456,7 @@ function clonePassSkinnedMesh(
   passMesh.matrixAutoUpdate = source.matrixAutoUpdate;
   passMesh.bindMode = source.bindMode;
   passMesh.bind(source.skeleton, source.bindMatrix);
-  configureHandPassMesh(passMesh, renderOrder);
+  configureHandPassMesh(passMesh, renderOrder, featherMaskState);
   return passMesh;
 }
 
@@ -287,7 +467,8 @@ function clonePassSkinnedMesh(
 export function applyStylizedHandAppearance(
   root: THREE.Object3D,
   options: DeepReadonly<HandMeshVisualizationOptions>,
-  materialFactory?: HandMeshMaterialFactory
+  materialFactory?: HandMeshMaterialFactory,
+  featherMaskState?: HandFeatherMaskState
 ): HandMeshVisualHandle | undefined {
   const skinnedMeshes: THREE.SkinnedMesh[] = [];
   root.traverse((obj) => {
@@ -299,6 +480,8 @@ export function applyStylizedHandAppearance(
     return undefined;
   }
 
+  const activeFeatherState =
+    options.compositeMode === 'feathered' ? featherMaskState : undefined;
   const depthMeshes: THREE.SkinnedMesh[] = [];
   const infillMeshes: THREE.SkinnedMesh[] = [];
   const outlineMeshes: THREE.SkinnedMesh[] = [];
@@ -324,17 +507,20 @@ export function applyStylizedHandAppearance(
     const hasWristFade = Boolean(infillGeometry.getAttribute('aWristFade'));
 
     const materials = materialFactory
-      ? materialFactory({
-          ...options,
-          wristFade: hasWristFade,
-        })
-      : createWebGLHandMeshMaterials(options, hasWristFade);
+      ? materialFactory(
+          {
+            ...options,
+            wristFade: hasWristFade,
+          },
+          activeFeatherState
+        )
+      : createWebGLHandMeshMaterials(options, hasWristFade, activeFeatherState);
     ownedMaterials.push(materials.depth, materials.infill, materials.outline);
 
     // Pass 1: depth pre-pass on the original skinned mesh.
     sourceMesh.geometry = infillGeometry;
     sourceMesh.material = materials.depth;
-    configureHandPassMesh(sourceMesh, options.renderOrder);
+    configureHandPassMesh(sourceMesh, options.renderOrder, activeFeatherState);
     depthMeshes.push(sourceMesh);
 
     const parent = sourceMesh.parent ?? root;
@@ -345,7 +531,8 @@ export function applyStylizedHandAppearance(
       infillGeometry,
       materials.infill,
       'infill',
-      options.renderOrder + 1
+      options.renderOrder + 1,
+      activeFeatherState
     );
     parent.add(infillMesh);
     infillMeshes.push(infillMesh);
@@ -356,7 +543,8 @@ export function applyStylizedHandAppearance(
       outlineGeometry,
       materials.outline,
       'outline',
-      options.renderOrder + 2
+      options.renderOrder + 2,
+      activeFeatherState
     );
     parent.add(outlineMesh);
     outlineMeshes.push(outlineMesh);

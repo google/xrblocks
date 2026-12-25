@@ -24,6 +24,7 @@ import {
   RESIZE_CORNER_LENGTH,
 } from '../constants/UICardEdgeConstants';
 import {parseColorWithAlpha} from '../utils/ColorUtils';
+import {excludeFromHandFeatherMask} from '../../input/components/HandFeatherMaskPass';
 import {
   PanelLayer,
   type PanelLayerProperties,
@@ -162,6 +163,7 @@ class UICardEdgeLayer extends PanelLayer<HandleLayerProperties> {
     // Hide only the material: rays skip invisible objects, and the band must
     // stay hittable before it draws anything.
     this.material.visible = false;
+    excludeFromHandFeatherMask(this);
 
     abortableEffect(() => {
       const signals = (

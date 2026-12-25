@@ -15,6 +15,10 @@ import {Reticle} from '../interaction/reticle/Reticle.js';
 
 import {ControllerRayVisual} from './components/ControllerRayVisual';
 import {
+  excludeFromHandFeatherMask,
+  type HandFeatherMaskState,
+} from './components/HandFeatherMaskPass';
+import {
   applyStylizedHandAppearance,
   type HandMeshMaterialFactory,
   type HandMeshVisualHandle,
@@ -98,6 +102,7 @@ export class Input {
   );
   private reticleConfigurer?: (reticle: Reticle) => void;
   private handMaterialFactory?: HandMeshMaterialFactory;
+  private handFeatherMaskState?: HandFeatherMaskState;
   private readonly handMeshVisualHandles = new Set<HandMeshVisualHandle>();
   private readonly handModelCleanups: Array<() => void> = [];
   private readonly raySourceInputs: RaySourceInput[] = [];
@@ -121,6 +126,7 @@ export class Input {
     renderer: SupportedRenderer;
   }) {
     systemsGroup.add(this.activeControllers, this.reticles);
+    excludeFromHandFeatherMask(this.reticles);
 
     this.controllersEnabled = options.controllers.enabled;
 
@@ -227,7 +233,8 @@ export class Input {
               const handle = applyStylizedHandAppearance(
                 object,
                 meshOptions,
-                this.handMaterialFactory
+                this.handMaterialFactory,
+                this.handFeatherMaskState
               );
               if (handle) {
                 handVisualByModel.set(handModel, handle);
@@ -271,6 +278,7 @@ export class Input {
               'mesh'
             );
             handModel.xb = {...handModel.xb, pointerEvents: 'none'};
+            excludeFromHandFeatherMask(handModel);
             handSpaceByModel.set(handModel, handSpace);
             handSpace.add(handModel);
 
@@ -302,7 +310,9 @@ export class Input {
 
     if (options.controllers.visualizeRays) {
       for (let i = 0; i < NUM_CONTROLLER_SLOTS; ++i) {
-        controllers[i].add(new ControllerRayVisual());
+        const ray = new ControllerRayVisual();
+        excludeFromHandFeatherMask(ray);
+        controllers[i].add(ray);
       }
     }
 
@@ -399,6 +409,43 @@ export class Input {
    */
   setHandMaterialFactory(factory: HandMeshMaterialFactory) {
     this.handMaterialFactory = factory;
+  }
+
+  /**
+   * Registers the off-screen feathered hand mask state consumed by stylized
+   * hand materials when `options.hands.mesh.compositeMode === 'feathered'`.
+   */
+  setHandFeatherMaskState(state?: HandFeatherMaskState) {
+    this.handFeatherMaskState = state;
+  }
+
+  /**
+   * Returns whether at least one stylized hand visual mesh is currently
+   * attached and visible in the scene hierarchy.
+   */
+  hasVisibleStylizedHands(): boolean {
+    for (const handle of this.handMeshVisualHandles) {
+      for (const mesh of handle.depthMeshes) {
+        let current: THREE.Object3D | null = mesh;
+        let visible = true;
+        let reachedRoot = false;
+        while (current) {
+          if (!current.visible) {
+            visible = false;
+            break;
+          }
+          if (current === this.activeControllers) {
+            reachedRoot = true;
+            break;
+          }
+          current = current.parent;
+        }
+        if (visible && reachedRoot) {
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   /**
@@ -1075,6 +1122,7 @@ export class Input {
     }
     this.handMeshVisualHandles.clear();
     this.handMaterialFactory = undefined;
+    this.handFeatherMaskState = undefined;
     for (const reticle of this.ownedReticles) reticle.dispose();
     this.ownedReticles.clear();
     this.reticles.clear();
