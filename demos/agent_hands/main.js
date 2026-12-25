@@ -32,6 +32,7 @@ const REST_ROLL_Z = 0;
 // Silence (ms) after the user stops talking before we send their speech, so a
 // pause mid-sentence doesn't cut them off.
 const SPEECH_SILENCE_MS = 1000;
+const SPEECH_TIMEOUT_MS = 10_000;
 const IS_QUEST = xb.detectDeviceCameraTarget() === 'quest3';
 const CAMERA_WAIT_S = 5;
 
@@ -105,14 +106,17 @@ const SCRIPT = [
 async function playGeminiSpeech(text) {
   const sound = xb.core.sound;
   const context = sound.listener.context;
-  const {output_audio: audio} = await xb.core.ai.model.ai.interactions.create({
-    model: 'gemini-3.8-flash-tts',
-    api_version: 'v1beta',
-    input: text,
-    response_format: {type: 'audio', mime_type: 'audio/wav'},
-    generation_config: {speech_config: [{voice: 'Kore'}]},
-    store: false,
-  });
+  const {output_audio: audio} = await xb.core.ai.model.ai.interactions.create(
+    {
+      model: 'gemini-3.8-flash-tts',
+      api_version: 'v1beta',
+      input: text,
+      response_format: {type: 'audio', mime_type: 'audio/wav'},
+      generation_config: {speech_config: [{voice: 'Kore'}]},
+      store: false,
+    },
+    {signal: AbortSignal.timeout(SPEECH_TIMEOUT_MS)}
+  );
   if (!audio?.data) throw new Error('Gemini returned no speech audio.');
   const buffer = await context.decodeAudioData(
     sound.audioPlayer.base64ToArrayBuffer(audio.data)
@@ -573,6 +577,11 @@ class AgentHandsDemo extends xb.Script {
     }
   }
 
+  // A reply owns the scan targets and status until playback ends.
+  get replying_() {
+    return this.busy || this.conductor.speaking;
+  }
+
   // Triggered by either the DOM Talk button or the spatial mic button. If the
   // agent is out of view, it comes back in front of the user first.
   onTalk_() {
@@ -587,8 +596,8 @@ class AgentHandsDemo extends xb.Script {
             this.setStatus_('audio paused. press talk to retry.');
           });
         }
-        if (this.busy || this.preparingSpeech || this.conductor.speaking)
-          return;
+        if (this.preparingSpeech) this.setStatus_('preparing speech...');
+        if (this.replying_) return;
       }
       const recognizer = xb.core.sound?.speechRecognizer;
       // Only show the listening state when there's a mic to listen with.
@@ -622,12 +631,7 @@ class AgentHandsDemo extends xb.Script {
       // Push-to-talk: only listen between a talk press and the reply. Continuous
       // mode keeps the mic open, so without this it hears its own TTS / ambient
       // sound and replies to itself.
-      if (
-        !this._listening ||
-        this.busy ||
-        this.preparingSpeech ||
-        this.conductor.speaking
-      ) {
+      if (!this._listening || this.replying_) {
         this._speech = '';
         this._heard = '';
         clearTimeout(this._speechTimer);
@@ -669,7 +673,7 @@ class AgentHandsDemo extends xb.Script {
   }
 
   async respond_(userText) {
-    if (this.busy || this.preparingSpeech) return;
+    if (this.replying_) return;
     this.busy = true;
     try {
       // Detection swaps the shared Gemini config to a JSON schema while it
@@ -700,10 +704,12 @@ class AgentHandsDemo extends xb.Script {
       // "{...}"), but not a normal reply that opens with a gesture tag ("[wave]").
       const clean = /^\s*(\[\s*\{|\{)/.test(reply.trim()) ? '' : reply;
       const {text, gestures} = parseAgentGestures(clean);
-      // Speech doesn't use the shared chat config, so scans can resume now.
-      this.busy = false;
-      this.preparingSpeech = true;
-      await this.speak_(text || 'Sorry, could you say that again?', gestures);
+      // A scan queued after the prompt must not invalidate this reply's targets.
+      await this.speak_(
+        text || 'Sorry, could you say that again?',
+        gestures,
+        labels.length ? (label) => this.world.pointFor(label) : undefined
+      );
     } catch (error) {
       console.error('[agent_hands]', error);
       this.setStatus_('error talking to Gemini (see console).');
@@ -716,9 +722,10 @@ class AgentHandsDemo extends xb.Script {
   scan_() {
     this.scanPending = true;
     this.cameraWait = 0;
+    if (this.replying_) return;
     if (!xb.core.renderer.xr.isPresenting && !xb.core.simulatorRunning) {
       this.setStatus_('enter XR or the simulator to scan.');
-    } else if (this.busy || this.world.scanning) {
+    } else if (this.world.scanning) {
       this.setStatus_('scan queued...');
     } else {
       this.setStatus_('waiting for the camera...');
@@ -726,8 +733,7 @@ class AgentHandsDemo extends xb.Script {
   }
 
   updateScan_(dt) {
-    // Detection changes the shared Gemini config, so wait for chat to finish.
-    if (this.busy || this.world.scanning) return;
+    if (this.replying_ || this.world.scanning) return;
     const xr = xb.core.renderer.xr;
     if (xr.isPresenting) {
       const camera = xb.core.deviceCamera;
@@ -765,7 +771,7 @@ class AgentHandsDemo extends xb.Script {
     this.world.scanned = false;
     this.setStatus_('scanning the room for objects...');
     this.world.scan().then(() => {
-      if (this.scanPending || this.busy) return;
+      if (this.scanPending || this.replying_) return;
       if (!this.world.scanned) {
         this.setStatus_('scan failed. press scan to try again.');
         return;
@@ -782,25 +788,22 @@ class AgentHandsDemo extends xb.Script {
   // Speaks `text` and plays its gestures. Point gestures are grounded to real
   // objects via the World Understanding module, then the TTS conductor drives
   // the timeline and syncs it to the spoken words.
-  async speak_(text, gestures) {
-    this.setStatus_(`agent: "${text}"`);
+  async speak_(text, gestures, resolvePoint) {
+    const reply = `agent: "${text}"`;
+    this.setStatus_(reply);
     let playback;
     if (IS_QUEST) {
+      this.preparingSpeech = true;
       try {
         playback = await playGeminiSpeech(text);
+        this.setStatus_(reply);
       } catch (error) {
         console.warn('[agent_hands] Gemini speech unavailable', error);
-        this.setStatus_(
-          `voice unavailable. trying browser speech. agent: "${text}"`
-        );
+        this.setStatus_(`voice unavailable. trying browser speech. ${reply}`);
       }
     }
     const duration = playback?.duration ?? estimateSpeechDuration(text);
-    const steps = buildGestureSteps(text, gestures, duration, (label) =>
-      this.world.scanned && !this.scanPending
-        ? this.world.pointFor(label)
-        : null
-    );
+    const steps = buildGestureSteps(text, gestures, duration, resolvePoint);
     this.conductor.speak(text, steps, duration, playback?.elapsed);
   }
 
