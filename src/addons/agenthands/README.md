@@ -77,6 +77,7 @@ label resolver to turn point gestures into world positions.
 - `AgentSpeechConductor.speak()` starts speech and its gesture timeline.
   `tick(dt)` advances the timeline. `playTimeline()` runs a scripted preview
   without a provider. Read `speaking` to drive visible state.
+  For recorded speech, call `speak(text, steps, buffer.duration, () => context.currentTime - start)` when you start the audio. This skips browser speech and uses the audio clock through the final gesture hold.
 - `AgentGestureAnimator.fireStep()` starts a pose, motion, or point action.
   Call `reaim()` each frame while a point must remain locked to a moving target.
   Call `rest()` when speech or the timeline ends.
