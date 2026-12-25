@@ -30,6 +30,8 @@ const MATERIAL_MODES = [
 
 const INITIAL_SLIDERS_PER_GROUP = 10;
 const PARAM_RANGE = 3;
+// Windows wider than this (width / height) show all spatial cards at once.
+const SPATIAL_UI_ASPECT = 1.35;
 
 function prettify(name) {
   return name
@@ -79,6 +81,7 @@ export class GNMControls {
     this.faceFitter = faceFitter;
     this._paramInputs = new Map(); // 'identity:12' -> {input, output}
     this._poseInputs = [];
+    this._openPage = null;
     scene.onModelChanged = () => this.syncParams();
     scene.onStatus = (text) => this.setStatus(text);
   }
@@ -95,7 +98,7 @@ export class GNMControls {
           <h1>GNM Head Explorer</h1>
           <p>Generative aNthropometric Model v${meta.gnmVersion}</p>
         </div>
-        <button id="gnm-collapse" title="Collapse panel">–</button>
+        <button id="gnm-collapse"></button>
       </div>
       <div id="gnm-status"></div>
       <nav id="gnm-tabs"></nav>
@@ -129,11 +132,18 @@ export class GNMControls {
     this.statsElement = this.root.querySelector('#gnm-stats');
     this.tabsElement = this.root.querySelector('#gnm-tabs');
     this.pagesElement = this.root.querySelector('#gnm-pages');
-    this.root.querySelector('#gnm-collapse').addEventListener('click', () => {
-      this.root.classList.toggle('collapsed');
-      this.root.querySelector('#gnm-collapse').textContent =
-        this.root.classList.contains('collapsed') ? '+' : '–';
-    });
+    const collapseButton = this.root.querySelector('#gnm-collapse');
+    const setCollapsed = (isCollapsed) => {
+      this.root.classList.toggle('collapsed', isCollapsed);
+      collapseButton.textContent = isCollapsed ? '+' : '–';
+      collapseButton.title = isCollapsed ? 'Expand panel' : 'Collapse panel';
+    };
+    collapseButton.addEventListener('click', () =>
+      setCollapsed(!this.root.classList.contains('collapsed'))
+    );
+    // In a wide window all spatial cards are in view, and the open panel would
+    // cover two of them. Elsewhere the panel is the easier way in.
+    setCollapsed(window.innerWidth > window.innerHeight * SPATIAL_UI_ASPECT);
 
     this._buildTabs([
       ['Sample', () => this._buildSampleTab()],
@@ -181,6 +191,7 @@ export class GNMControls {
       entry.page.classList.toggle('active', active);
       if (active) entry.buildInto();
     });
+    this._openPage = this._pages[index].page;
     this.syncParams();
   }
 
@@ -1157,15 +1168,20 @@ export class GNMControls {
 
   // ------------------------------------------------------------------ sync --
 
-  /** Reflects model parameter values into any built slider rows. */
+  /**
+   * Reflects model parameter values into the sliders of the open tab. The other
+   * tabs catch up when they are opened.
+   */
   syncParams() {
     for (const [key, {input, output}] of this._paramInputs) {
+      if (!this._openPage?.contains(input)) continue;
       const [kind, index] = key.split(':');
       const value = this._getParam(kind, +index);
       input.value = value;
       output.textContent = value.toFixed(2);
     }
     for (const entry of this._poseInputs) {
+      if (!this._openPage?.contains(entry.input)) continue;
       const value =
         entry.translationAxis !== undefined
           ? this.model.translation[entry.translationAxis]
