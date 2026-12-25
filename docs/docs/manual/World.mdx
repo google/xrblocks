@@ -38,7 +38,7 @@ await xb.init(options);
 Planes are coarse semantic surfaces supplied by WebXR or the simulator. The
 plane collection can remain empty on unsupported devices.
 
-For one-time placement, let XR Blocks inspect available planes and meshes:
+For one-time placement, let XR Blocks inspect available planes and visible objects in the scene:
 
 ```js
 const placed = await xb.world.placeOnHorizontalSurface(model, {seconds: 15});
@@ -52,6 +52,30 @@ You can keep a model hidden until placement succeeds. The helper leaves its visi
 The helper places once; it does not keep the object anchored or facing the
 viewer. Read [Placement scripts](Placement.md) for continuous behavior and
 manipulation rebasing.
+
+`placeOnHorizontalSurface` allows the model to overhang the plane. To preview a placement without overhang, call `xb.world.findHorizontalPlacement(model)`. This synchronous query samples nearby poses once without moving the model or changing its visibility.
+
+At each candidate pose, the entire rectangular footprint of the model's bounds in plane-local XZ coordinates must fit inside the plane polygon. Both placement methods check for overlap with the bounding boxes of visible scene objects. Neither checks the detected room mesh (`xb.world.meshes`) or raw depth, so a successful placement can still overlap a physical obstacle.
+
+On success, `result.plane` is the supporting plane. The `position` and `quaternion` are relative to the model's parent. Apply the pose to the same model without changing its parent or scale:
+
+```js
+const result = xb.world.findHorizontalPlacement(model);
+if (result.ok) {
+  model.position.copy(result.position);
+  model.quaternion.copy(result.quaternion);
+  model.visible = true;
+}
+```
+
+If `result.ok` is `false`, check `result.reason`:
+
+- `no-plane`: No eligible horizontal plane is available. The query doesn't wait for `World` to initialize or for plane detection to find a surface.
+- `no-bounds`: The model has no measurable content.
+- `no-fit`: No sampled pose could support the full footprint. This also happens if the model has zero scale on any axis or its parent's world matrix is singular.
+- `blocked`: Every sampled pose that fit the footprint overlapped a scene obstacle.
+
+The preview samples a 9 by 9 grid on each plane and only considers points 0.75 to 3 meters from the camera. It can miss a spot between samples or skip a nearby desk. Conservative bounding boxes can also rule out a tight fit.
 
 ## Scene mesh detection
 
