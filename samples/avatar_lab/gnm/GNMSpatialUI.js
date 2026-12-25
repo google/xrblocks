@@ -351,8 +351,10 @@ export class GNMSpatialUI {
   }
 
   showPresets() {
+    this.presets = listLocalPresets();
     if (!this.presetCard) {
       const card = this.card('GNMPresets', 0.5, 0, -0.37);
+      card.visible = false;
       card.position.z = -0.62;
       card.rotation.x = -0.5;
       this.presetCard = card;
@@ -382,9 +384,8 @@ export class GNMSpatialUI {
         ]
       );
     }
-    this.presetCard.visible = true;
-    this.presets = listLocalPresets();
     this.renderPreset(0);
+    this.presetCard.visible = true;
   }
 
   hidePresets() {

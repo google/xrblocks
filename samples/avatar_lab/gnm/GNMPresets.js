@@ -68,16 +68,20 @@ export function parsePreset(doc, meta) {
         ` (${meta.expressionDim}).`
     );
   }
-  return {
-    name: doc.name || 'Untitled face',
-    savedAt: doc.savedAt,
-    state: {
-      identity,
-      expression,
-      rotations: Array.isArray(params.rotations) ? params.rotations : [],
-      translation: Array.isArray(params.translation) ? params.translation : [],
-    },
-  };
+  const {rotations = [], translation = []} = params;
+  const state = {identity, expression, rotations, translation};
+  for (const [name, values] of Object.entries(state)) {
+    if (!Array.isArray(values)) {
+      throw new Error(`${name} must be an array.`);
+    }
+    for (const value of values) {
+      // The model stores coefficients and pose in Float32Arrays.
+      if (!Number.isFinite(value) || !Number.isFinite(Math.fround(value))) {
+        throw new Error(`${name} must contain only finite numbers.`);
+      }
+    }
+  }
+  return {name: doc.name || 'Untitled face', savedAt: doc.savedAt, state};
 }
 
 // ---------------------------------------------------------- local storage --
@@ -86,7 +90,9 @@ function readStore() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const parsed = raw ? JSON.parse(raw) : null;
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed
+      : {};
   } catch {
     return {};
   }
@@ -99,9 +105,18 @@ function writeStore(store) {
 /** Lists saved presets, newest first: [{name, savedAt}]. */
 export function listLocalPresets() {
   const store = readStore();
-  return Object.values(store)
-    .map((doc) => ({name: doc.name, savedAt: doc.savedAt}))
-    .sort((a, b) => (b.savedAt || '').localeCompare(a.savedAt || ''));
+  return Object.entries(store)
+    .filter(
+      ([name, doc]) =>
+        name.trim() &&
+        doc?.name === name &&
+        doc.kind === PRESET_KIND &&
+        typeof doc.savedAt === 'string' &&
+        Array.isArray(doc.params?.identity) &&
+        Array.isArray(doc.params?.expression)
+    )
+    .map(([name, doc]) => ({name, savedAt: doc.savedAt}))
+    .sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }
 
 /** Saves (or overwrites) a preset document by name. */
