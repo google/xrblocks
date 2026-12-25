@@ -109,6 +109,7 @@ const sidebars: SidebarsConfig = {
         'samples/Offline-Captions',
         'samples/Visual-Search',
         'samples/Gemma-On-Device',
+        'samples/Magic-Cutout',
       ],
     },
     {
