@@ -3,8 +3,12 @@ const MIN_SPEECH_SPAN_MS = 220;
 const MIN_VOICED_MS = 24;
 const ONSET_TIMEOUT_MS = 600;
 const END_SILENCE_MS = 1_100;
+// Calibrate the fixed mic and worklet delay on the input device. AudioContext
+// output latency doesn't measure the time it takes PCM to reach this sample.
+const delay = Number(new URLSearchParams(location.search).get('micLatencyMs'));
+const MIC_LATENCY_MS = delay > 0 && delay <= 200 ? delay : 0;
 // Leave room for a final audio chunk within the ten-second pointing history.
-const MAX_RECORDING_MS = 9_800;
+const MAX_RECORDING_MS = 9_800 - MIC_LATENCY_MS;
 const TRANSCRIPTION_TIMEOUT_MS = 15_000;
 const PCM_BYTES = Int16Array.BYTES_PER_ELEMENT;
 const MIN_RMS = 0.01 * 32_768; // 1% of signed 16-bit full scale.
@@ -156,7 +160,7 @@ export class Speech {
     }
     const atLimit = this.duration >= MAX_RECORDING_MS;
     if (this.duration - onset.last > END_SILENCE_MS || (atLimit && !loud)) {
-      void this.transcribe(onset.origin, rate);
+      void this.transcribe(onset.origin - MIC_LATENCY_MS, rate);
     } else if (atLimit) {
       this.stop('Recording too long. Start mic and try a shorter phrase.');
     }

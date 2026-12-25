@@ -16,10 +16,10 @@ test.beforeEach(() => {
   );
 });
 
-async function open(page: Page, voice = false) {
+async function open(page: Page, query = '') {
   await page.clock.install();
   await page.goto(
-    `${process.env.E2E_BASE_URL}${sample}?formFactor=desktop&debug=1${voice ? '&live=1' : ''}`
+    `${process.env.E2E_BASE_URL}${sample}?formFactor=desktop&debug=1${query}`
   );
   await page.waitForFunction(() => window.xb?.core.simulatorRunning);
   await page.evaluate(async () => {
@@ -100,7 +100,7 @@ test('copies the second colour to the first object without a mic or clicks', asy
   await expect.poll(() => colors(page)).toEqual([lamp, vase, knot]);
 });
 
-async function startVoice(page: Page) {
+async function startVoice(page: Page, query = '') {
   // Substitute the microphone and the remote transcription service.
   await page.route('**/keys.json', (route) =>
     route.fulfill({json: {gemini: {apiKey: 'local-test-only'}}})
@@ -136,7 +136,7 @@ async function startVoice(page: Page) {
   await page.route('https://generativelanguage.googleapis.com/**', (route) => {
     requests.push(route);
   });
-  await open(page, true);
+  await open(page, `&live=1${query}`);
   await press(page, 'Microphone');
   await expect.poll(() => cardText(page)).toContain('Read this aloud:');
   return {
@@ -234,6 +234,24 @@ test('uses the points during "that" and "this", not other steady hovers', async 
   expect(
     await page.evaluate(() => window.xb!.core.sound.isAudioEnabled())
   ).toBe(false);
+});
+
+test('matches short words to the targets before delayed mic delivery', async ({
+  page,
+}) => {
+  const {sound, next} = await startVoice(page, '&micLatencyMs=150');
+  const [, vase, knot] = await colors(page);
+  await point(page, 'Lamp');
+  await sound(400, speechPcm);
+  await point(page, 'Vase');
+  await sound(500, speechPcm);
+  await point(page, 'Knot');
+  await sound(300, speechPcm);
+  await sound(1200);
+  const {word, reply} = await next();
+  // With 150 ms of input delay, the words span 300-400 and 800-900 ms.
+  await reply([word('that', 0.45, 0.55), word('this', 0.95, 1.05)]);
+  await expect.poll(() => colors(page)).toEqual([vase, vase, knot]);
 });
 
 test('does not guess missing, ambiguous or cancelled references', async ({
