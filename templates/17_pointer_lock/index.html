@@ -1,13 +1,16 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <title>Pointer Lock Interaction Demo | XR Blocks</title>
+    <title>Pointer Lock | XR Blocks Template</title>
     <meta charset="utf-8" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, user-scalable=no"
     />
     <link rel="stylesheet" href="../../samples/main.css" />
+    <script>
+      window.litDisableBundleWarning = true;
+    </script>
     <script type="importmap">
       {
         "imports": {
@@ -24,14 +27,13 @@
           "yoga-layout/load": "https://cdn.jsdelivr.net/npm/yoga-layout@3.2.1/dist/src/load.js",
           "lit": "https://esm.sh/lit@3.3.1",
           "lit/": "https://esm.sh/lit@3.3.1/",
-          "xrblocks": "../../build/xrblocks.js",
-          "xrblocks/addons/": "../../build/addons/"
+          "xrblocks": "../../build/xrblocks.js"
         }
       }
     </script>
   </head>
 
   <body>
-    <script type="module" src="./main.js"></script>
+    <script type="module" src="main.js"></script>
   </body>
 </html>

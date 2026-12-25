@@ -18,7 +18,7 @@ This demo leverages the **XR Blocks SDK** to render, animate, fit, and interact 
    - [Closed-Form Similarity Fit (Horn's Method)](#4-closed-form-similarity-fit-horns-method)
    - [Ridge-Regularized Shape & Expression Inversion](#5-ridge-regularized-shape--expression-inversion)
    - [Real-Time Retargeting & Conditioning Budget](#6-real-time-retargeting--conditioning-budget)
-   - [Seam Normal Welding & Dynamic Topologies](#7-seam-normal-welding--dynamic-topologies)
+   - [Texture Seams & Dynamic Topologies](#7-texture-seams--dynamic-topologies)
 4. [Texture Synthesis Pipeline (Nano Banana 2)](#texture-synthesis-pipeline-nano-banana-2)
 5. [Textured Heads & Asset Sidecars](#textured-heads--asset-sidecars)
 6. [Spatial UI & WebXR Integration](#spatial-ui--webxr-integration)
@@ -39,7 +39,7 @@ graph TD
     end
 
     subgraph CoreEngine ["Core Geometric Engine"]
-        GNMHeadModel["GNMHeadModel\n(FK, LBS, Int8 PCA Accumulator, Normal Welder)"]
+        GNMHeadModel["GNMHeadModel\n(FK, LBS, Int8 PCA Accumulator, Normals)"]
         GNMSamplers["GNMSamplers / MLPDecoder\n(Conditional-VAE Decoders)"]
     end
 
@@ -76,10 +76,10 @@ graph TD
 
 ### Module Responsibilities
 
-- **`GNMModel.js` (`GNMHeadModel`)**: Dependency-free (typed arrays only) JavaScript implementation of the GNM forward kinematics and linear blend skinning model. Handles int8-quantized PCA decompression with component-wise scale folding, incremental displacement caching, Rodrigues' rotation matrices, skeletal forward kinematics, and seam normal welding.
+- **`GNMModel.js` (`GNMHeadModel`)**: Dependency-free (typed arrays only) JavaScript implementation of the GNM forward kinematics and linear blend skinning model. Handles int8-quantized PCA decompression with component-wise scale folding, incremental displacement caching, Rodrigues' rotation matrices, skeletal forward kinematics, and smooth normals. Every stage is cached, and `updateMesh` refreshes only the pieces of the mesh that changed.
 - **`SemanticSampler.js` (`GNMSamplers`, `MLPDecoder`)**: Client-side conditional-VAE decoders mapping latent noise and demographic/emotional condition vectors to full identity (253 dims) and expression (383 dims) vectors.
 - **`FaceFit.js` & `FaceCorrespondence.js`**: Pure mathematical solver containing closed-form similarity alignment (Horn's quaternion method via cyclic Jacobi rotations), Cholesky decomposition, differential identity inversion against landmarker reference shapes, and live expression retargeting.
-- **`FaceTracking.js` (`FaceTracker`)**: WebAssembly/GPU wrapper over MediaPipe `@mediapipe/tasks-vision` FaceLandmarker extracting 478 3D landmarks, 52 ARKit blendshapes, and normalized eye gaze ratios.
+- **`FaceTracking.js` (`FaceTracker`) & `FaceTrackingWorker.js`**: WebAssembly wrapper over MediaPipe `@mediapipe/tasks-vision` FaceLandmarker, which runs in a worker (see `WorkerClient.js`) so that detection never blocks a rendered frame. Also used by the [GNM Body sample](../gnm_body/). It extracts 478 3D landmarks, 52 ARKit blendshapes, and normalized eye gaze ratios.
 - **`GNMFaceFitter.js`**: High-level fitting orchestrator that lazily downloads ML models, handles image bitmap decoding and webcam frame queues, and ticks during WebXR render loops without relying on window `requestAnimationFrame`.
 - **`GNMScene.js`**: WebXR entity extending `xb.Script` and wrapping Three.js `BufferGeometry`, multi-material passes, turntable/idle sway animations, model anchors, and skeletal visualizers.
 - **`GNMSpatialUI.js`**: Immersive 3D UI cards (`xb.UICard`, `xb.UIPanel`) rendered directly in the spatial XR environment with translation manipulation handles.
@@ -158,6 +158,18 @@ Given identity coefficients $\mathbf{c}_{\text{id}} \in \mathbb{R}^{D_{\text{id}
 - **Linear Parameter Blending:** Because the forward basis sum is linear:
   $$\sum \text{lerp}(\mathbf{c}_A, \mathbf{c}_B, t) = (1 - t)\mathbf{S}_A + t\mathbf{S}_B$$
   Cross-fading between face presets costs a single vector LERP over $3V$ floats per frame, rather than an expensive matrix re-accumulation.
+- **Sparse Sums:** 81% of the expression basis and 31% of the identity basis are zeros, because most components shape only part of the head. `LinearBasis` notes which blocks of 32 vertices each component touches, skips the rest, and adds what remains four components at a time.
+- **Per-Piece Refresh:** The skin, eyes, teeth and tongue share no faces. `updateMesh` recomputes a piece only if the shape of the face changed or one of the joints that move the piece did, and returns the spans it rewrote so that only those are uploaded to the GPU. Eyes that follow the viewer cost two eyeballs (9% of the vertices), and a still head costs nothing.
+
+Median cost in Chrome on a desktop PC, for scale. A headset is several times slower:
+
+| Work                                                        | Time   |
+| ----------------------------------------------------------- | ------ |
+| Frame in which nothing moves                                | 0 ms   |
+| Frame in which the eyes follow a moving viewer              | 0.1 ms |
+| Frame of a crossfade (all vertices and normals)             | 0.8 ms |
+| Start of a crossfade to a new expression (383 coefficients) | 7 ms   |
+| Start of a crossfade to a new identity (253 coefficients)   | 10 ms  |
 
 ---
 
@@ -245,7 +257,7 @@ During continuous webcam tracking:
 
 ---
 
-### 7. Seam Normal Welding & Dynamic Topologies
+### 7. Texture Seams & Dynamic Topologies
 
 To permit full UV texture mapping, vertices lying on UV seams must be duplicated so each copy can hold distinct texture coordinates $(u, v)$. For the GNM v3.0 head:
 
@@ -257,17 +269,15 @@ Vertex v_i (Model space) ──┬──> Render Vertex v_i   (UV island A, Face
                            └──> Render Vertex v_split (UV island B, Face Group 2)
 ```
 
-#### Seam Normal Discontinuity & Welding Algorithm
+#### Normals That Ignore the Seams
 
-Standard Three.js normal generation averages face normals per _render_ vertex index. Consequently, duplicated seam vertices only average faces on their side of the UV island, resulting in distinct normal vectors across shared edges and creating an artificial dark crease down the mesh (e.g. at the back of the head).
+Three.js averages face normals per _render_ vertex. Each copy of a split vertex then sees only the faces on its own side of the seam, which shades as a dark crease down the back of the head.
 
-`GNMHeadModel.weldSeamNormals(normals)` resolves this:
+`GNMHeadModel` computes area-weighted normals on the model's own topology instead, which the seams do not cut, and hands each copy the normal of the vertex it was split from:
 
-1. **Accumulation:**
-   $$\mathbf{N}_{\text{source}[v]} \leftarrow \mathbf{N}_{\text{source}[v]} + \mathbf{N}_{v} \quad \forall v \in [V_{\text{model}}, V_{\text{render}})$$
-2. **Renormalization & Broadcast:**
-   $$\hat{\mathbf{N}} = \frac{\mathbf{N}_{\text{source}[v]}}{\|\mathbf{N}_{\text{source}[v]}\|}, \quad \mathbf{N}_{\text{source}[v]} \leftarrow \hat{\mathbf{N}}, \quad \mathbf{N}_{v} \leftarrow \hat{\mathbf{N}}$$
-   This guarantees $C^1$ smooth surface shading across all texture seams.
+$$\hat{\mathbf{N}}_v = \frac{\sum_{f \ni v} \mathbf{A}_f}{\left\|\sum_{f \ni v} \mathbf{A}_f\right\|}, \qquad \hat{\mathbf{N}}_w \leftarrow \hat{\mathbf{N}}_{\text{source}[w]} \quad \forall w \in [V_{\text{model}}, V_{\text{render}})$$
+
+where $\mathbf{A}_f$ is the area vector of triangle $f$. A textured head is therefore shaded exactly like one without texture coordinates.
 
 ---
 
@@ -332,8 +342,10 @@ http://localhost:8080/samples/avatar_lab/gnm/?localAssets=1
 ## Spatial UI & WebXR Integration
 
 - **ModelViewer Integration:** Anchored via `xb.ModelViewer` with customizable platform margins, ray interaction exclusion (`xb.pointerEvents = 'none'`), and pedestal rotation.
-- **Spatial UI Cards:** The `Sample`, `Motion`, and `View` cards use `xb.UICard` and `xb.UIPanel`. In immersive XR, a `Saved faces` card sits below the head.
-- **Saved faces:** Before entering XR, open the **Save** tab and select **Save to browser**. In XR, use **Previous** and **Next** to browse faces saved in the same browser, newest first. Select **Load** to apply the displayed face.
+- **Spatial UI Cards:** Three floating volumetric cards (`Sample`, `Motion`, `View`) built with `xb.UICard` and flexbox-based `xb.UIPanel`, in the style of the [Spatial UI sample](../../spatial_ui/ui/). They stand on both sides of the head, turned toward the viewer, and each side is centered slightly below eye level.
+- **Saved faces:** Before entering XR, open the **Save** tab and select **Save to browser**. In XR, use **Previous** and **Next** on the card below the head to browse faces saved in the same browser, newest first. Select **Load** to apply the displayed face.
+- **Exit Button:** In a headset session, `xb.UIExitButton` shows "Exit app" at the bottom of the left card, which leads back to the page. On a desktop there is no session to leave, so the button is hidden.
+- **2D Panel:** The DOM panel holds every slider and tool. In a wide window it starts folded, because it would cover two of the cards; the + button opens it.
 - **XR Session Compatibility:** Face tracking, retargeting, and animation loops run inside `GNMScene.update(delta, time)` within Three.js's WebXR frame loop, ensuring seamless operation when transitioning between desktop 2D and immersive XR headset sessions.
 
 ---

@@ -163,6 +163,44 @@ const LANGUAGE_PINS = [
       ],
     ],
   },
+  {
+    code: 'ar',
+    label: 'Arabic',
+    model: 'Xenova/opus-mt-en-ar',
+    revision: '034a684356c19021a187cda4d7f823298b913921',
+    files: [
+      [
+        'config.json',
+        1389,
+        '8135d646cd810090349e8833b7ba593ac3b72d632f8858cb34925bdbcb6a1bea',
+      ],
+      [
+        'generation_config.json',
+        293,
+        'fb6be7759d385eea2d9f79f767fa80669e9ba74ba02de1db6ec9dbc950cf20f0',
+      ],
+      [
+        'tokenizer.json',
+        6748848,
+        '109bb62e1c598287f5960616c869e15be54785a3c2906903dafe044241d50b61',
+      ],
+      [
+        'tokenizer_config.json',
+        282,
+        '2ab016d442c2d3271a04547586a68322e9aedb65097349482d5374fe6d8abde2',
+      ],
+      [
+        'onnx/encoder_model_quantized.onnx',
+        51773854,
+        '53c354d87ced44b39085fe8a46a25f09ea4578d442dbce9663f3977228f8a04e',
+      ],
+      [
+        'onnx/decoder_model_merged_quantized.onnx',
+        59078120,
+        'c0e553b0c26611780c70417c9b4c1ca7169e9cdb18ba9e649197efb017af9f02',
+      ],
+    ],
+  },
 ];
 
 export const LANGUAGES = Object.freeze(

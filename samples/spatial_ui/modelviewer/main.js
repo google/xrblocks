@@ -29,6 +29,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         'Click or pinch the object to rotate. Drag the platform to move.',
     },
   ];
+  options.enableHandsVisualization();
   options.setAppTitle('Model Viewer');
   options.world.enablePlaneDetection();
   await xb.init(options);
