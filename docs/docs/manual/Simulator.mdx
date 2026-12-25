@@ -57,7 +57,7 @@ available. No simulator add-on import is required. CDN applications need these m
 ```
 
 Disable panels before initialization when an application needs a clean canvas, or
-customize onboarding instructions and touch navigation:
+customize onboarding instructions:
 
 ```js
 options.simulator.simulatorSettingsPanel.enabled = false;
@@ -68,6 +68,19 @@ options.simulator.instructions.customInstructions = [
   {header: 'Inspect', description: 'Use WASD to move around the table.'},
 ];
 options.simulator.handPosePanel.enabled = false;
+```
+
+### Touch navigation
+
+In User mode, start a drag on an empty part of the scene. Drag with one finger
+to look around or with two fingers to walk. You can also walk with the joystick
+in the lower-left corner.
+
+On touchscreens, **Touch Joystick** and **Two-Finger Move** are on by default.
+You can turn either one off in the settings panel. To disable a control and
+hide its setting, set the corresponding option before calling `xb.init(options)`.
+
+```js
 options.simulator.touchJoystick.enabled = false;
 options.simulator.twoFingerWalk.enabled = false;
 ```
