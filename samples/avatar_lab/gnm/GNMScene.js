@@ -41,6 +41,10 @@ const TOUR_HOLD_SECONDS = 1.3;
 const MORPH_FADE_SECONDS = 1.6;
 const MORPH_HOLD_SECONDS = 0.9;
 
+// Gaze changes below this many radians are skipped. At the surface of an eye
+// they amount to a tenth of a micrometer.
+const MIN_GAZE_CHANGE = 1e-5;
+
 export class GNMScene extends xb.Script {
   constructor(model, samplers) {
     super();
@@ -109,16 +113,15 @@ export class GNMScene extends xb.Script {
     // GNM geometry. With UVs the mesh carries a few hundred extra vertices,
     // split off at the texture seams; without them it is the model 1:1.
     const geometry = new THREE.BufferGeometry();
-    this.positionAttribute = new THREE.BufferAttribute(
-      new Float32Array(model.numRenderVertices * 3),
+    this.positionAttribute = this._createStreamedAttribute();
+    this.normalAttribute = this._createStreamedAttribute();
+    geometry.setAttribute('position', this.positionAttribute);
+    geometry.setAttribute('normal', this.normalAttribute);
+    this._materialColors = new THREE.BufferAttribute(
+      this._buildMaterialColors(),
       3
     );
-    this.positionAttribute.setUsage(THREE.DynamicDrawUsage);
-    geometry.setAttribute('position', this.positionAttribute);
-    geometry.setAttribute(
-      'color',
-      new THREE.BufferAttribute(this._buildMaterialColors(), 3)
-    );
+    geometry.setAttribute('color', this._materialColors);
     if (model.hasUvs) {
       geometry.setAttribute(
         'uv',
@@ -186,9 +189,6 @@ export class GNMScene extends xb.Script {
     // Wireframe mode.
     const wireGeometry = new THREE.BufferGeometry();
     wireGeometry.setAttribute('position', this.positionAttribute);
-    wireGeometry.setIndex(
-      new THREE.BufferAttribute(this._buildQuadEdgeIndex(), 1)
-    );
     this.wireframe = new THREE.LineSegments(
       wireGeometry,
       new THREE.LineBasicMaterial({
@@ -276,6 +276,14 @@ export class GNMScene extends xb.Script {
     viewer.setContent(this.anchor);
     viewer.position.set(0, HEAD_Y_OFFSET, HEAD_Z_OFFSET);
     this._modelViewerHomeY = viewer.position.y;
+  }
+
+  /** Creates a per-vertex buffer that is rewritten while the face moves. */
+  _createStreamedAttribute() {
+    const values = new Float32Array(this.model.numRenderVertices * 3);
+    const attribute = new THREE.BufferAttribute(values, 3);
+    attribute.setUsage(THREE.DynamicDrawUsage);
+    return attribute;
   }
 
   /** Maps a render vertex back to the model vertex it was split from. */
@@ -377,31 +385,26 @@ export class GNMScene extends xb.Script {
    * Rebuilds the render buffers after UVs arrive from a sidecar.
    *
    * The seam splits make the mesh a few hundred vertices longer, so the
-   * position buffer is reallocated and the index, groups and vertex colors are
-   * rebuilt around it. The wireframe shares the position attribute and has to
-   * be repointed at the new one.
+   * position and normal buffers are reallocated and the index, groups and
+   * vertex colors are rebuilt around them. The wireframe shares the position
+   * attribute and has to be repointed at the new one.
    */
   _rebuildForUvs() {
     const model = this.model;
-    this.positionAttribute = new THREE.BufferAttribute(
-      new Float32Array(model.numRenderVertices * 3),
-      3
-    );
-    this.positionAttribute.setUsage(THREE.DynamicDrawUsage);
+    this.positionAttribute = this._createStreamedAttribute();
+    this.normalAttribute = this._createStreamedAttribute();
     this.geometry.setAttribute('position', this.positionAttribute);
+    this.geometry.setAttribute('normal', this.normalAttribute);
     this.wireframe.geometry.setAttribute('position', this.positionAttribute);
     this.geometry.setAttribute(
       'uv',
       new THREE.BufferAttribute(model.vertexUvs, 2)
     );
-    // computeVertexNormals() reuses an existing normal attribute rather than
-    // growing it, so the one sized for the pre-seam mesh would leave the new
-    // duplicate vertices with no normal at all - a black line down every seam.
-    this.geometry.deleteAttribute('normal');
-    this.geometry.setAttribute(
-      'color',
-      new THREE.BufferAttribute(this._buildMaterialColors(), 3)
+    this._materialColors = new THREE.BufferAttribute(
+      this._buildMaterialColors(),
+      3
     );
+    this.geometry.setAttribute('color', this._materialColors);
     this._regionColors = null;
     this.fullIndex = new THREE.BufferAttribute(this._buildIndex(), 1);
     this.geometry.setIndex(this.fullIndex);
@@ -557,10 +560,7 @@ export class GNMScene extends xb.Script {
     if (mode === 'regions') {
       this.geometry.setAttribute('color', this._regionColors);
     } else if (mode === 'studio' || mode === 'texture') {
-      this.geometry.setAttribute(
-        'color',
-        new THREE.BufferAttribute(this._buildMaterialColors(), 3)
-      );
+      this.geometry.setAttribute('color', this._materialColors);
     }
     // An array material makes three honour the draw groups, so only the skin
     // group samples the texture; a single material ignores them and covers the
@@ -572,6 +572,12 @@ export class GNMScene extends xb.Script {
   }
 
   setWireframeVisible(visible) {
+    const geometry = this.wireframe.geometry;
+    if (visible && !geometry.index) {
+      geometry.setIndex(
+        new THREE.BufferAttribute(this._buildQuadEdgeIndex(), 1)
+      );
+    }
     this.wireframe.visible = visible;
   }
 
@@ -964,6 +970,12 @@ export class GNMScene extends xb.Script {
       smoothed[o] += (targetRx - smoothed[o]) * blend;
       smoothed[o + 1] += (targetRy - smoothed[o + 1]) * blend;
       smoothed[o + 2] += (0 - smoothed[o + 2]) * blend;
+      const change = Math.max(
+        Math.abs(smoothed[o] - model.rotations[o]),
+        Math.abs(smoothed[o + 1] - model.rotations[o + 1]),
+        Math.abs(model.rotations[o + 2])
+      );
+      if (change < MIN_GAZE_CHANGE) return;
       model.setJointRotation(jointIndex, smoothed[o], smoothed[o + 1], 0);
     };
 
@@ -1015,20 +1027,20 @@ export class GNMScene extends xb.Script {
 
   _refreshGeometry() {
     const start = performance.now();
-    this.model.computeVertices(this.positionAttribute.array);
-    this.positionAttribute.needsUpdate = true;
-    // Guard the same trap as above: a normal attribute left over from a
-    // smaller mesh is silently kept by computeVertexNormals, and the vertices
-    // past its end render black.
-    const stale = this.geometry.getAttribute('normal');
-    if (stale && stale.count !== this.positionAttribute.count) {
-      this.geometry.deleteAttribute('normal');
+    const spans = this.model.updateMesh(
+      this.positionAttribute.array,
+      this.normalAttribute.array
+    );
+    if (spans.length) {
+      // Upload only what was rewritten; for a glance that is the two eyes.
+      for (const attribute of [this.positionAttribute, this.normalAttribute]) {
+        for (const span of spans) {
+          attribute.addUpdateRange(span.start, span.count);
+        }
+        attribute.needsUpdate = true;
+      }
+      this.geometry.boundingSphere = null;
     }
-    this.geometry.computeVertexNormals();
-    const normals = this.geometry.getAttribute('normal');
-    this.model.weldSeamNormals(normals.array);
-    normals.needsUpdate = true;
-    this.geometry.boundingSphere = null;
     if (this.landmarkMesh.visible) this._updateLandmarks();
     if (this.skeletonGroup.visible) this._updateSkeleton();
     this.lastComputeMs = performance.now() - start;
