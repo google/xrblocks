@@ -4,12 +4,13 @@ import type {WebGLRenderer} from 'three';
 import {installEmulatedHeadset} from '../drivers/webxr';
 
 const sample = 'samples/avatar_lab/gnm';
+const assetDir = new URL(`../../${sample}/assets/`, import.meta.url);
 const assets = ['gnm_head_web.bin', 'gnm_samplers_web.bin'];
 
 // Keep the XR entry overlay clear of the sample's import controls.
 test.use({viewport: {width: 1600, height: 900}});
 test.skip(
-  !assets.every((name) => existsSync(`${sample}/assets/${name}`)),
+  !assets.every((name) => existsSync(new URL(name, assetDir))),
   'Requires local GNM model and sampler binaries (see e2e/README.md).'
 );
 
