@@ -1,4 +1,4 @@
-import {Object3D, Vector3} from 'three';
+import {Mesh, Object3D, Vector3} from 'three';
 import {describe, expect, it} from 'vitest';
 
 import {PointingHistory} from './PointingHistory';
@@ -52,6 +52,18 @@ describe('PointingHistory', () => {
       status: 'match',
       object: table,
     });
+    expect(history.resolve(0, 200).status).toBe('ambiguous');
+  });
+
+  it('counts hits on sibling meshes separately even with a common parent', () => {
+    const history = new PointingHistory();
+    const shade = new Mesh();
+    const base = new Mesh();
+    new Object3D().add(shade, base);
+    const point = new Vector3();
+    history.record(0, {object: shade, point});
+    history.record(100, {object: base, point});
+    history.record(200, null);
     expect(history.resolve(0, 200).status).toBe('ambiguous');
   });
 

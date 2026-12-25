@@ -105,11 +105,17 @@ if (item.status === 'match' && source.status === 'match') {
 history.clear();
 ```
 
-Each `record()` call limits the history to the last 10 seconds. Call `clear()` when a command ends or the pointer changes. `resolve()` counts time between consecutive samples, skipping gaps over 100 ms. A match requires one object to cover at least two thirds of the interval. The result includes a copy of its world-space hit point nearest the midpoint in time. If hits cover less than two thirds, the result is `missing`. If several objects split the time without a winner, the result is `ambiguous`. Ask the user to point again in either case.
+Only `record()` advances the 10-second window. If you stop recording while you wait for a reply, the samples and their object references stay in memory. Call `clear()` to release them when the command ends or the pointer changes.
 
-In `samples/xr_interaction/pointing_history/`, hover over the lamp until the ring fills, then hover over the vase. The lamp turns turquoise. Practice mode needs no key or microphone.
+`resolve()` counts time between consecutive samples, skipping gaps over 100 ms. A match requires one object to cover at least two thirds of the interval. The result includes a copy of its world-space hit point nearest the midpoint in time. If hits cover less than two thirds, the result is `missing`. If several objects split the time without a winner, the result is `ambiguous`. Ask the user to point again in either case.
+
+`resolve()` counts time separately for each `hit.object`. If the ray moves from a lamp's shade to its base, the two leaf meshes can split the interval and produce `ambiguous` even though the user pointed at the same lamp. Use one hit mesh per model. The [Pointing History sample](../samples/39-Pointing-History.mdx) uses an invisible box as a hit proxy for each model and sets `pointerEvents: 'none'` on the group of decorative meshes.
+
+In practice mode, hover over the lamp until the ring fills, then hover over the vase. The lamp turns turquoise. You don't need a key or microphone.
 
 For voice control, select **Set up voice** before entering XR. Enter a Gemini API key with access to `gemini-transcribe-1` in the local prototype prompt, then select **Start mic**. Read "Make that the same colour as this" aloud. Point steadily at the lamp on "that" and the vase on "this". You don't need to keep pointing while you wait for the transcript.
+
+If you've measured a fixed delay from microphone capture and audio buffering, add it to the sample URL in milliseconds. For example, `?live=1&micLatencyMs=40` looks up both words 40 ms earlier. The sample accepts delays from 0 to 200 ms and defaults to 0. Speaker output latency doesn't measure this delay.
 
 After a pause, the sample sends the recorded phrase to Gemini Transcribe with `store: false` and requests [word timestamps](https://aistudio.google.com/docs/transcribe#word-timestamps). Camera frames and pointer history stay on the device.
 

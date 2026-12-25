@@ -1,0 +1,18 @@
+---
+title: Pointing History
+hide_title: true
+breadcrumbs: false
+pagination_next: null
+pagination_prev: null
+---
+
+import {SamplesIFrame} from './SamplesIFrame';
+
+Hover over the lamp until the ring fills, then hover over the vase. The lamp copies the vase's colour. Practice mode needs no microphone or API key.
+
+For [voice control](../manual/Interaction.md#match-a-cue-to-an-earlier-hit), the sample sends your phrase to Gemini Transcribe. It uses `xb.PointingHistory` to look up where you pointed when you said "that" and "this".
+
+<SamplesIFrame
+  sample="xr_interaction/pointing_history"
+  link="https://github.com/google/xrblocks/tree/main/samples/xr_interaction/pointing_history/"
+></SamplesIFrame>

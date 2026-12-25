@@ -14,6 +14,10 @@ const MIN_TARGET_COVERAGE = 2 / 3;
 /**
  * A short, application-owned history for one pointing source. Use the same
  * monotonic millisecond clock for samples and spoken or visual cues.
+ *
+ * Only `record()` advances the 10-second window. If you stop recording to
+ * wait for a reply, the history keeps references to hit objects. Call
+ * `clear()` when you're done with them.
  */
 export class PointingHistory {
   private readonly samples: Array<{time: number; hit: Hit | null}> = [];
@@ -51,6 +55,10 @@ export class PointingHistory {
    * Resolve a past interval. One object must cover at least two thirds of
    * its duration. Return that object's sampled point nearest the midpoint.
    * Misses and gaps above 100 ms count as unobserved time.
+   *
+   * Coverage is per `hit.object`. If the ray hits different leaf meshes of
+   * one model, the result can be `ambiguous`. Use a single hit mesh or a
+   * shared hit proxy for the model.
    */
   resolve(startMs: number, endMs: number): PointingResult {
     const duration = endMs - startMs;
