@@ -12,7 +12,9 @@ For local prototyping, the demo saves the key in your browser's local storage an
 
 The hands and orb stay where they first appear in the room. If they are out of view when you press **talk** (or **replay** without a key), they come back in front of you. To have them turn to face you as you move, set `FACE_USER` in `main.js` or turn on **face me** on the panel. To have them follow you instead of staying put, set `FOLLOW_USER` or turn on **follow me**; they face you while they follow.
 
-On Meta Quest, open the demo over HTTPS and press **talk** to enable audio and start listening. Each reply makes an extra Gemini text-to-speech request, so you may see the text before you hear the voice. If speech generation or playback fails, the panel shows a warning and the demo tries the browser voice.
+On Meta Quest, open the demo over HTTPS and press **talk** to enable audio and start listening. Each reply makes an extra Gemini text-to-speech request, so you may see the text before you hear the voice. The demo sets the speech volume when each clip starts. Changes during playback apply to the next clip.
+
+The speech request times out after 10 seconds. If it times out, fails, or returns audio that won't play, the panel shows a warning and the demo tries the browser voice. Quest Browser can accept a speech request without playing any sound. The scripted demo without a key shows gestures and text only.
 
 ## How it is put together
 
