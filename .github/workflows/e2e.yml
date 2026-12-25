@@ -93,8 +93,9 @@ jobs:
           for file in gnm_head_web.bin gnm_samplers_web.bin; do
             path="samples/avatar_lab/gnm/assets/$file"
             if [[ ! -s "$path" ]]; then
-              curl --fail --silent --show-error --retry 3 "$base/$file" -o "$path"
-              test -s "$path"
+              curl --fail --silent --show-error --retry 3 "$base/$file" -o "$path.tmp"
+              test -s "$path.tmp"
+              mv "$path.tmp" "$path"
             fi
           done
 
