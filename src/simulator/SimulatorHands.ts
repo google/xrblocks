@@ -196,6 +196,7 @@ export class SimulatorHands {
             this.rightHand = gltf.scene;
             this.rightController.add(this.rightHand);
           }
+          gltf.scene.visible = !this.input?.hasPlaceholderHandMeshes;
           HAND_JOINT_NAMES.forEach((jointName) => {
             const bone = gltf.scene.getObjectByName(jointName);
             bones.push(bone);
@@ -538,8 +539,11 @@ export class SimulatorHands {
   }
 
   showHands() {
+    const showRawMesh = !this.input?.hasPlaceholderHandMeshes;
     this.leftController.visible = true;
     this.rightController.visible = true;
+    if (this.leftHand) this.leftHand.visible = showRawMesh;
+    if (this.rightHand) this.rightHand.visible = showRawMesh;
     if (this.input?.hands) {
       for (const hand of this.input.hands) {
         if (hand) hand.visible = true;
