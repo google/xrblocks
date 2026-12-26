@@ -84,6 +84,28 @@ const SIZES = [
 ];
 
 describe('real UIKit mounting and layout', () => {
+  it('keeps the first panel mounted when its siblings swap places', async () => {
+    const [first, middle, last] = Array.from(
+      {length: 3},
+      () => new UIPanel({style: {width: 80, height: 80}})
+    );
+    const card = new UICard({
+      size: {width: 1, height: 1},
+      style: {flexDirection: 'row'},
+      children: [first, middle, last],
+    });
+    const view = mountUI(card);
+    const x = (panel: UIPanel) => panel.getWorldPosition(new THREE.Vector3()).x;
+    await layout(view, () => expect(x(middle)).toBeLessThan(x(last)));
+    const removed = vi.fn();
+    view.physical(first).addEventListener('removed', removed);
+
+    card.add(middle);
+    view.commit();
+    await layout(view, () => expect(x(last)).toBeLessThan(x(middle)));
+    expect(removed).not.toHaveBeenCalled();
+  });
+
   it('preserves an edited draft when its subtree moves to an earlier parent', () => {
     const onChange = vi.fn();
     const field = new UITextInput({

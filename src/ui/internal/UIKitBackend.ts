@@ -643,14 +643,19 @@ class UIKitNodeBinding {
       if (!next.has(element)) binding.dispose();
     }
     this.children.clear();
-    this.childOrder.length = 0;
-    for (const child of nextOrder) {
+    // Object3D.add() detaches even an existing child before appending it.
+    // Keep the common prefix mounted and append the suffix in order.
+    let appendSuffix = false;
+    for (let i = 0; i < nextOrder.length; i++) {
+      const child = nextOrder[i];
       const binding = next.get(child)!;
       this.children.set(child, binding);
-      this.childOrder.push(child);
-      content.add(binding.node);
+      appendSuffix ||= this.childOrder[i] !== child;
+      this.childOrder[i] = child;
+      if (appendSuffix) content.add(binding.node);
       binding.reconcileTree(context);
     }
+    this.childOrder.length = nextOrder.length;
     this.ensurePrivateNodes(context.theme);
     this.scrollView?.commit(this.contentProperties);
     this.textInput?.commit(context.theme);
