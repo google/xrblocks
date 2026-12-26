@@ -659,10 +659,8 @@ class UIKitNodeBinding {
     this.ensurePrivateNodes(context.theme);
     this.scrollView?.commit(this.contentProperties);
     this.textInput?.commit(context.theme);
-    if (this.edge) {
-      this.edge.removeFromParent();
-      this.node.add(this.edge);
-    }
+    // Only children appended to this card can move past its edge.
+    if (this.edge && appendSuffix) this.node.add(this.edge);
   }
 
   /** Returns whether physical hit mappings, layout content, or node instance changed. */
