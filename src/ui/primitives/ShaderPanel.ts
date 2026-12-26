@@ -40,6 +40,15 @@ export abstract class ShaderPanel<
     super(defaultProps, undefined, containerConfig);
   }
 
+  override dispose(): void {
+    for (const layer of this.panelLayers) {
+      layer.dispose();
+      layer.material.dispose();
+    }
+    this.panelLayers.length = 0;
+    super.dispose();
+  }
+
   override add(...objects: THREE.Object3D[]): this {
     for (const object of objects) {
       if (
