@@ -84,6 +84,28 @@ const SIZES = [
 ];
 
 describe('real UIKit mounting and layout', () => {
+  it('keeps the first panel mounted when its siblings swap places', async () => {
+    const [first, middle, last] = Array.from(
+      {length: 3},
+      () => new UIPanel({style: {width: 80, height: 80}})
+    );
+    const card = new UICard({
+      size: {width: 1, height: 1},
+      style: {flexDirection: 'row'},
+      children: [first, middle, last],
+    });
+    const view = mountUI(card);
+    const x = (panel: UIPanel) => panel.getWorldPosition(new THREE.Vector3()).x;
+    await layout(view, () => expect(x(middle)).toBeLessThan(x(last)));
+    const removed = vi.fn();
+    view.physical(first).addEventListener('removed', removed);
+
+    card.add(middle);
+    view.commit();
+    await layout(view, () => expect(x(last)).toBeLessThan(x(middle)));
+    expect(removed).not.toHaveBeenCalled();
+  });
+
   it('preserves an edited draft when its subtree moves to an earlier parent', () => {
     const onChange = vi.fn();
     const field = new UITextInput({
@@ -203,16 +225,24 @@ describe('real UIKit mounting and layout', () => {
     expect(measureUICardMinContentWidth(card)).toBeLessThan(0.25);
   });
 
-  it('routes actual ray and touch queries to resize corners or translation', async () => {
+  it('keeps the card edge mounted and hittable across nested updates', async () => {
+    const content = new UIPanel();
     const card = new UICard({
       size: {width: 0.4, height: 0.2},
       manipulation: true,
       edge: true,
+      children: [content],
     });
     const view = mountUI(card);
     const edge = view.mappings.find(
       (mapping) => mapping.physical instanceof UICardEdge
     )!.physical as UICardEdge;
+    const removed = vi.fn();
+    edge.addEventListener('removed', removed);
+
+    content.add(new UIPanel());
+    view.commit();
+    expect(removed).not.toHaveBeenCalled();
     await layout(view, () => expect(edge.size.peek()?.[0]).toBeGreaterThan(0));
     const depth = edge.getWorldPosition(new THREE.Vector3()).z;
     const corner = new THREE.Vector3(0.285, 0.17, depth);
