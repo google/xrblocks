@@ -44,6 +44,20 @@ async function bootEdgeCard(
     (distance) => window.__e2e.edgeCard!.place(distance),
     CARD_DISTANCE
   );
+
+  await expect
+    .poll(
+      async () => {
+        await driver.step(50);
+        return page.evaluate(() => window.__e2e.edgeCard!.hasLayout());
+      },
+      {
+        timeout: 20000,
+        message: 'Wait for the card edge layout',
+      }
+    )
+    .toBe(true);
+
   await driver.step(SETTLE_MS);
   return page.evaluate(() => window.__e2e.edgeCard!.layout());
 }
