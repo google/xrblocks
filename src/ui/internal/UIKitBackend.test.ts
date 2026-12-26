@@ -235,6 +235,23 @@ describe('real UIKit mounting and layout', () => {
     expect(registry.raycast(new THREE.Scene(), ray, [])[0]?.object).toBe(edge);
   });
 
+  it('releases the background layer and its material when a button is removed', () => {
+    const button = new UIButton({label: 'Inspect'});
+    const card = new UICard({size: {width: 1, height: 1}, children: [button]});
+    const view = mountUI(card);
+    const layer = view
+      .physical(button)
+      .getObjectByName('UnifiedPanelLayer') as UnifiedPanelLayer;
+    const disposed = vi.fn();
+    layer.material.addEventListener('dispose', disposed);
+
+    card.remove(button);
+    view.commit();
+
+    expect(layer.abortSignal.aborted).toBe(true);
+    expect(disposed).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps the current image until replacement bytes are available without disposing caller textures', async () => {
     let resolve!: (value: THREE.Texture) => void;
     vi.spyOn(THREE.TextureLoader.prototype, 'loadAsync').mockReturnValue(
