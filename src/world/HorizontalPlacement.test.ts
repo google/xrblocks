@@ -79,6 +79,41 @@ it('places a hidden group in world space facing a parented camera without reveal
   expect(object.getWorldDirection(new THREE.Vector3()).z).toBeCloseTo(-1);
 });
 
+it('places a parented object at the point where a controller hits a surface', async () => {
+  const {scene, world, parent} = await placementScene();
+  parent.scale.set(1, 2, 3);
+  const object = new THREE.Group();
+  parent.add(object);
+  const controller = new THREE.Group();
+  controller.position.y = 1.6;
+  controller.rotation.x = -Math.PI / 4;
+  scene.add(controller);
+  scene.updateMatrixWorld();
+
+  expect(world.placeOnSurface(object, controller)).toBe(true);
+  const position = object.getWorldPosition(new THREE.Vector3());
+  expect(position.distanceTo(new THREE.Vector3(0, 0.7, -0.9))).toBeCloseTo(0);
+  const up = object.localToWorld(new THREE.Vector3(0, 1, 0)).sub(position);
+  expect(up.normalize().y).toBeCloseTo(1);
+  const forward = object.getWorldDirection(new THREE.Vector3()).setY(0);
+  expect(forward.normalize().z).toBeCloseTo(1);
+});
+
+it('keeps a finite position when the parent is scaled to zero', async () => {
+  const {scene, world, parent} = await placementScene();
+  parent.scale.setScalar(0);
+  const object = new THREE.Group();
+  parent.add(object);
+  const controller = new THREE.Group();
+  controller.position.y = 1.6;
+  controller.rotation.x = -Math.PI / 4;
+  scene.add(controller);
+  scene.updateMatrixWorld();
+
+  expect(world.placeOnSurface(object, controller)).toBe(true);
+  expect(Number.isFinite(object.position.lengthSq())).toBe(true);
+});
+
 it('rests the base flush on a slightly tilted tabletop', async () => {
   const {scene, world, plane} = await placementScene(0.4, 0.4);
   plane.rotation.x = 0.05;
