@@ -30,7 +30,7 @@ concurrency:
 jobs:
   e2e:
     name: e2e (${{ matrix.group }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
     timeout-minutes: 30
     # Groups are balanced by measured runtime rather than Playwright's
     # count-based --shard, because most sim-webgpu cases are skipped. New xr-*
@@ -47,6 +47,11 @@ jobs:
           - group: webxr
             id: webxr
             args: --project=xr-iwer
+          # Checks that the emulator scripts load from Windows file paths.
+          - group: webxr, Windows
+            id: webxr-windows
+            os: windows-latest
+            args: --project=xr-iwer --grep 'plane detection'
           - group: 'simulator: companion, lifecycle, card edge'
             id: simulator-companion
             args: --project=sim-webgl --project=sim-webgpu 'scenarios/(phone-companion(-ui)?|lifecycle|ui-card-edge)\.spec\.ts'
