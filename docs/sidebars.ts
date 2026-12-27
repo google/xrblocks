@@ -45,6 +45,7 @@ const sidebars: SidebarsConfig = {
     'templates/TypeScript-Vite',
     'templates/Simulator-Setup',
     'templates/System-Keyboard',
+    'templates/Pointer-Lock',
   ],
 
   samplesSidebar: [

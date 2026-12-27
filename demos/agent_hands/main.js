@@ -16,7 +16,7 @@ import * as xb from 'xrblocks';
 // AgentHands demo: a free-standing pair of agent hands that gesture as the
 // agent speaks.
 //
-// Without a Gemini key it plays a scripted monologue. Provide a key (?key=...)
+// Without a Gemini key it plays a scripted monologue. Enter a key at the prompt
 // to talk to the agent: it replies with [gesture:...] markup, which is parsed
 // into hand gestures played in sync with spoken (TTS) text.
 
@@ -32,6 +32,7 @@ const REST_ROLL_Z = 0;
 // Silence (ms) after the user stops talking before we send their speech, so a
 // pause mid-sentence doesn't cut them off.
 const SPEECH_SILENCE_MS = 1000;
+const CAMERA_WAIT_S = 5;
 
 // localStorage key the World Understanding module persists grounded objects to,
 // so the agent has something to point at immediately on reload (a fresh scan
@@ -107,6 +108,7 @@ class AgentHandsDemo extends xb.Script {
     // Modules (World Understanding / Gesture Animator / TTS conductor) are wired
     // in init() once core subsystems exist.
     this.world = null;
+    this.scanPending = false;
     this.animator = null;
     this.conductor = null;
     this.busy = false;
@@ -173,15 +175,26 @@ class AgentHandsDemo extends xb.Script {
     // World Understanding: detects objects, grounds them to 3D points against
     // the depth mesh, caches + persists them, and re-scans as the user moves.
     this.world = new AgentWorld({
-      getDetector: () => xb.core.world?.objects,
-      getCamera: () => xb.core.camera,
-      getDepthMesh: () => xb.core.depth?.depthMesh,
-      getSnapshotAspect: async () => {
-        const probe = await xb.core.deviceCamera?.getSnapshot({
-          outputFormat: 'imageData',
-        });
-        return probe?.width ? probe.width / probe.height : undefined;
+      getDetector: () => {
+        const detector = xb.core.world?.objects;
+        const camera = xb.core.deviceCamera;
+        if (!camera?.isUsingXRCameraAccess || !detector) return detector;
+        // Cache the pixels during the XR frame. Detection freezes pose and
+        // depth before Gemini starts encoding that image to base64.
+        return {
+          runDetection: async () => {
+            const image = await camera.captureSnapshot({
+              outputFormat: 'imageData',
+            });
+            if (!image) throw new Error('No XR camera frame available.');
+            return detector.runDetection();
+          },
+        };
       },
+      getCamera: () => xb.core.camera,
+      // The SDK already used the RGB camera pose and depth from the scan.
+      // Don't project its boxes again through the viewer onto a newer mesh.
+      getDepthMesh: () => null,
       storageKey: STORAGE_KEY,
     });
 
@@ -198,11 +211,13 @@ class AgentHandsDemo extends xb.Script {
 
     if (this.interactive) {
       this.startInteractive_();
-      // Scan the room once up front (in the background) so questions never
-      // wait on detection. The user can re-scan from the panel.
-      this.scan_();
+      if (xb.core.simulatorRunning || xb.core.renderer.xr.isPresenting) {
+        this.scan_();
+      }
     } else {
-      this.setStatus_('no key, playing a scripted demo. add ?key= to talk.');
+      this.setStatus_(
+        'no key, playing a scripted demo. reload to enter a key.'
+      );
       this.playLine_(0);
     }
   }
@@ -325,14 +340,17 @@ class AgentHandsDemo extends xb.Script {
   // place the agent in front of the user again on the next frame.
   onXRSessionStarted() {
     this.anchor.reset();
+    if (this.interactive) this.scan_();
   }
 
   onXRSessionEnded() {
     this.anchor.reset();
+    this.scanPending = false;
   }
 
   onSimulatorStarted() {
     this.anchor.reset();
+    if (this.interactive) this.scan_();
   }
 
   // Updates the pointer ray + ring while pointing; hides it otherwise.
@@ -546,6 +564,9 @@ class AgentHandsDemo extends xb.Script {
 
   startInteractive_() {
     const button = document.getElementById('talk');
+    const scan = document.getElementById('scan');
+    scan.style.display = 'block';
+    scan.addEventListener('click', () => this.scan_());
     const recognizer = xb.core.sound?.speechRecognizer;
     if (button) {
       button.style.display = 'block';
@@ -611,12 +632,15 @@ class AgentHandsDemo extends xb.Script {
       // Only offer objects from a scan completed this session; a cache restored
       // from local storage may be from another room, so we do not point at it
       // until a fresh scan confirms what is actually here.
-      const labels = this.world.scanned
-        ? this.world.objects.map((o) => o.label)
-        : [];
+      const labels =
+        this.world.scanned && !this.scanPending
+          ? this.world.objects.map((o) => o.label)
+          : [];
       const seen = labels.length
         ? `Visible objects you can point at: ${labels.join(', ')}.`
-        : 'You have not scanned the room yet, so avoid pointing.';
+        : this.scanPending
+          ? 'A room scan is pending, so avoid pointing.'
+          : 'No objects are confirmed, so avoid pointing.';
       const result = await xb.core.ai.query({
         prompt: `${META_INSTRUCTION}\n\n${seen}\n\nUser: ${userText}\nAssistant:`,
       });
@@ -634,20 +658,68 @@ class AgentHandsDemo extends xb.Script {
     }
   }
 
-  // Scans the room for objects (via the World Understanding module), updating
-  // the status so the user knows what happened. Detection is a Gemini vision
-  // call, so it runs off the conversation's critical path.
   scan_() {
-    // Never scan during a chat turn: detection mutates the shared Gemini
-    // config, which would corrupt an in-flight reply.
+    this.scanPending = true;
+    this.cameraWait = 0;
+    if (!xb.core.renderer.xr.isPresenting && !xb.core.simulatorRunning) {
+      this.setStatus_('enter XR or the simulator to scan.');
+    } else if (this.busy || this.world.scanning) {
+      this.setStatus_('scan queued...');
+    } else {
+      this.setStatus_('waiting for the camera...');
+    }
+  }
+
+  updateScan_(dt) {
+    // Detection changes the shared Gemini config, so wait for chat to finish.
     if (this.busy || this.world.scanning) return;
+    const xr = xb.core.renderer.xr;
+    if (xr.isPresenting) {
+      const camera = xb.core.deviceCamera;
+      if (
+        !camera?.loaded ||
+        !xb.isDeviceCameraPoseAvailable(camera, xr.getCamera()) ||
+        (!camera.isUsingXRCameraAccess &&
+          camera.video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA)
+      ) {
+        if (!this.scanPending) return;
+        this.cameraWait += dt;
+        if (
+          this.cameraWait >= CAMERA_WAIT_S ||
+          camera?.state === xb.StreamState.ERROR ||
+          camera?.state === xb.StreamState.NO_DEVICES_FOUND
+        ) {
+          this.scanPending = false;
+          this.world.scanned = false;
+          this.setStatus_(
+            'camera unavailable. check camera access and press scan.'
+          );
+        }
+        return;
+      }
+    } else if (!xb.core.simulatorRunning) {
+      return;
+    }
+    if (!this.scanPending) {
+      this.world.maybeAutoScan();
+      return;
+    }
+    this.scanPending = false;
+    // AgentWorld keeps its cached objects on failure. Only a successful
+    // detection should confirm them for this request.
+    this.world.scanned = false;
     this.setStatus_('scanning the room for objects...');
     this.world.scan().then(() => {
+      if (this.scanPending || this.busy) return;
+      if (!this.world.scanned) {
+        this.setStatus_('scan failed. press scan to try again.');
+        return;
+      }
       const n = this.world.objects.length;
       this.setStatus_(
         n
           ? `found ${n} things i can point at. press talk.`
-          : 'press talk and say something to the agent.'
+          : 'no objects found. look at the room and press scan again.'
       );
     });
   }
@@ -659,7 +731,9 @@ class AgentHandsDemo extends xb.Script {
     this.setStatus_(`agent: "${text}"`);
     const duration = estimateSpeechDuration(text);
     const steps = buildGestureSteps(text, gestures, duration, (label) =>
-      this.world.pointFor(label)
+      this.world.scanned && !this.scanPending
+        ? this.world.pointFor(label)
+        : null
     );
     this.conductor.speak(text, steps, duration);
   }
@@ -702,7 +776,7 @@ class AgentHandsDemo extends xb.Script {
     this.head.setSpeaking(this.conductor.speaking ? 1 : 0);
     this.head.update(dt);
     this.updatePointerViz_();
-    if (this.interactive && !this.busy) this.world.maybeAutoScan();
+    if (this.interactive) this.updateScan_(dt);
     this.ensureDepthMeshNonInteractive_();
   }
 
@@ -710,11 +784,10 @@ class AgentHandsDemo extends xb.Script {
   // the SDK reticle and the spatial-UI hover raycast hit it; standing close to a
   // wall it steals hover from the control panel. No-op its raycast so every
   // raycaster skips it (ignoreReticleRaycast only covers the reticle, not the UI
-  // hover). AgentWorld restores it briefly for object grounding.
+  // hover). The detector raycasts against its own snapshot.
   ensureDepthMeshNonInteractive_() {
     const mesh = xb.core.depth?.depthMesh;
     if (!mesh || mesh.__reticleNooped) return;
-    mesh.__origRaycast = mesh.raycast;
     mesh.raycast = () => {};
     mesh.__reticleNooped = true;
   }
@@ -730,9 +803,73 @@ class AgentHandsDemo extends xb.Script {
   }
 }
 
-function start() {
+async function resolveApiKey() {
+  const storageKey = 'gemini-api-key';
+  function saveApiKey(key) {
+    try {
+      localStorage.setItem(storageKey, key);
+      return true;
+    } catch {
+      console.warn('[agent_hands] Could not save the key in this browser.');
+      return false;
+    }
+  }
+
+  const urlKey = new URLSearchParams(window.location.search).get('key');
+  if (urlKey !== null) {
+    saveApiKey(urlKey);
+    return urlKey;
+  }
+  let storageBlocked = false;
+  try {
+    const stored = localStorage.getItem(storageKey);
+    if (stored) return stored;
+  } catch {
+    console.warn('[agent_hands] Browser storage is unavailable.');
+    storageBlocked = true;
+  }
+  try {
+    const res = await fetch('./keys.json', {cache: 'no-store'});
+    if (res.ok) {
+      const {key} = await res.json();
+      if (typeof key === 'string' && key) {
+        if (!storageBlocked) saveApiKey(key);
+        return key;
+      }
+    }
+  } catch {
+    // The local keys.json file is optional.
+  }
+  if (storageBlocked) return '';
+
+  const overlay = document.getElementById('keyOverlay');
+  const input = document.getElementById('keyInput');
+  overlay.style.display = 'flex';
+  const submit = () => {
+    const key = input.value.trim();
+    if (!key) return;
+    if (saveApiKey(key)) {
+      window.location.reload();
+    } else {
+      input.setCustomValidity('Enable browser storage to save the key.');
+      input.reportValidity();
+    }
+  };
+  document.getElementById('keySave').addEventListener('click', submit);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') submit();
+  });
+  document.getElementById('keySkip').addEventListener('click', () => {
+    overlay.style.display = 'none';
+  });
+  input.focus();
+  return '';
+}
+
+async function start() {
   const options = new xb.Options();
   options.enableAI();
+  options.ai.gemini.apiKey = await resolveApiKey();
   // Spatial UI (the control panel) + reticle for pointing at it.
   options.reticles.enabled = true;
   options.sound.speechSynthesizer.enabled = true;
@@ -761,8 +898,7 @@ function start() {
   options.depth.depthMesh.enabled = true;
   options.setAppTitle('Agent Hands');
   options.setAppDescription(
-    'A pair of agent hands that gesture as the agent speaks. Add ?key=... to ' +
-      'talk to it.'
+    'A pair of agent hands that gesture as the agent speaks. Enter a Gemini key to talk to it.'
   );
   options.xrButton.showEnterSimulatorButton = true;
 

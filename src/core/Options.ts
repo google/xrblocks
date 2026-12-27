@@ -7,7 +7,10 @@ import {
 } from '../camera/CameraOptions.js';
 import {ContextOptions} from '../context/ContextOptions';
 import {DepthOptions, xrDepthMeshOptions} from '../depth/DepthOptions.js';
-import {HandsOptions} from '../input/HandsOptions.js';
+import {
+  type HandMeshVisualizationOptions,
+  HandsOptions,
+} from '../input/HandsOptions.js';
 import {LayersOptions} from '../layers/LayersOptions.js';
 import {GestureRecognitionOptions} from '../input/gestures/GestureRecognitionOptions.js';
 import {HeadGestureRecognitionOptions} from '../input/headGestures/HeadGestureRecognitionOptions.js';
@@ -677,6 +680,18 @@ export class Options {
    */
   enableHands() {
     this.hands.enabled = true;
+    return this;
+  }
+
+  /**
+   * Enables hand tracking and stylized hand mesh visualization.
+   * @param meshOptions - Optional overrides for hand mesh appearance.
+   * @returns The instance for chaining.
+   */
+  enableHandsVisualization(
+    meshOptions?: DeepReadonly<DeepPartial<HandMeshVisualizationOptions>>
+  ) {
+    this.hands.enableHandsVisualization(meshOptions);
     return this;
   }
 

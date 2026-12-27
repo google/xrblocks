@@ -57,6 +57,8 @@ AI requests through a server that you control.
   with the live depth mesh.
 - [`14_simulator_setup`](14_simulator_setup): Start the desktop simulator with
   its interface, control modes, and common debug visualizations enabled.
+- [`17_pointer_lock`](17_pointer_lock): First-person pointer-lock camera
+  controls and spatial UI selection in the desktop simulator.
 
 Each folder includes its own controls, requirements, device behavior, and next
 customization steps in `README.md`.

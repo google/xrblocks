@@ -1,0 +1,30 @@
+---
+title: Pointer Lock
+---
+
+Demonstrates first-person pointer-lock camera look and center-ray spatial UI
+selection in the desktop simulator using `SimulatorMode.POINTER_LOCK`, with a
+`UICard` button that toggles `requestPointerLock()` and `exitPointerLock()`
+and updates with `pointerlockchange` events.
+
+:::note[Simulator-only template]
+This template sets `options.formFactor = 'desktop'` so the desktop simulator
+always autostarts in `SimulatorMode.POINTER_LOCK`.
+:::
+
+### Desktop Controls
+
+- **Lock Pointer:** Click the canvas or **Lock Pointer** to capture mouse
+  movement.
+- **Look Around:** Move the mouse while pointer lock is active.
+- **Move Camera:** Use <kbd>W</kbd>, <kbd>A</kbd>, <kbd>S</kbd>, <kbd>D</kbd> to
+  move horizontally and <kbd>Q</kbd>, <kbd>E</kbd> to move down and up.
+- **Select:** Left-click while locked to activate the center-ray target (such as
+  **Unlock Pointer**).
+- **Unlock Pointer:** Press <kbd>Esc</kbd> or select **Unlock Pointer**.
+
+import {DocsIFrame} from '../DocsIFrame.jsx';
+import {DocsSource} from '../DocsSource.jsx';
+
+<DocsIFrame template="17_pointer_lock" />
+<DocsSource template="17_pointer_lock" />

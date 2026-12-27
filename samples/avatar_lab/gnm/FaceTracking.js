@@ -2,10 +2,11 @@
  * FaceTracking.js — MediaPipe FaceLandmarker, wrapped so the rest of the demo
  * never sees the SDK.
  *
- * One landmarker serves both entry points, switching running mode on demand:
- * a dropped still image is a one-shot `IMAGE` detect, the webcam is a `VIDEO`
- * stream. Loading two would mean two copies of a 3.7 MB model in memory for no
- * benefit.
+ * The landmarker runs in FaceTrackingWorker.js, given one detection takes ~2
+ * rendered frames. One landmarker serves both entry points, switching
+ * running mode on demand: a dropped still image is a one-shot `IMAGE` detect,
+ * the webcam is a `VIDEO` stream. Loading two would mean two copies of a 3.7 MB
+ * model in memory for no benefit.
  *
  * All three outputs are requested, because they fail in different ways:
  *
@@ -17,13 +18,11 @@
  *   transform    a 4x4 head pose, reported here for the readout only — the
  *                retargeter derives its own from the rigid landmarks, which
  *                stays consistent with the cloud it fits.
+ *
+ * The GNM Body demo (../gnm_body) uses this module as well.
  */
 
-const WASM_BASE =
-  'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.34/wasm';
-const MODEL_URL =
-  'https://storage.googleapis.com/mediapipe-models/face_landmarker/' +
-  'face_landmarker/float16/1/face_landmarker.task';
+import {WorkerClient} from './WorkerClient.js';
 
 /** Landmark indices of the two iris rings and the eye corners they sit in. */
 export const EYE_LANDMARKS = {
@@ -86,9 +85,9 @@ function toFrame(result, width, height) {
 }
 
 export class FaceTracker {
-  constructor(landmarker) {
-    this._landmarker = landmarker;
-    this._mode = 'IMAGE';
+  /** Use `FaceTracker.create`; `worker` has to know its model already. */
+  constructor(worker) {
+    this._worker = worker;
     this._lastTimestamp = -1;
   }
 
@@ -99,27 +98,8 @@ export class FaceTracker {
    * @return {!Promise<!FaceTracker>} The ready tracker.
    */
   static async create(onProgress) {
-    onProgress?.('Loading MediaPipe runtime…');
-    const {FaceLandmarker, FilesetResolver} = await import(
-      '@mediapipe/tasks-vision'
-    );
-    const fileset = await FilesetResolver.forVisionTasks(WASM_BASE);
-    onProgress?.('Loading face landmarker (3.7 MB)…');
-    const landmarker = await FaceLandmarker.createFromOptions(fileset, {
-      baseOptions: {modelAssetPath: MODEL_URL, delegate: 'GPU'},
-      runningMode: 'IMAGE',
-      numFaces: 1,
-      outputFaceBlendshapes: true,
-      outputFacialTransformationMatrixes: true,
-    });
-    return new FaceTracker(landmarker);
-  }
-
-  async _setMode(mode) {
-    if (this._mode === mode) return;
-    await this._landmarker.setOptions({runningMode: mode});
-    this._mode = mode;
-    this._lastTimestamp = -1;
+    const url = new URL('./FaceTrackingWorker.js', import.meta.url);
+    return new FaceTracker(await WorkerClient.load(url, onProgress));
   }
 
   /**
@@ -131,40 +111,39 @@ export class FaceTracker {
    * @return {!Promise<?Object>} The frame, or null if no face was found.
    */
   async detectImage(source, width, height) {
-    await this._setMode('IMAGE');
-    return toFrame(this._landmarker.detect(source), width, height);
+    return toFrame(await this._detect('IMAGE', source), width, height);
   }
 
   /**
-   * Detects a face in the current video frame.
+   * Detects a face in the next picture of a video. Wait for one call to finish
+   * before the next, or the pictures pile up.
    *
-   * @param {!HTMLVideoElement} video A playing video element.
+   * @param {!HTMLVideoElement|!HTMLCanvasElement} source A playing video, or a
+   *     canvas with its current picture.
    * @param {number} timestampMs Monotonically increasing frame timestamp.
-   * @return {?Object} The frame, or null if none was found or the timestamp did
-   *     not advance.
+   * @return {!Promise<?Object>} The frame, or null if none was found or the
+   *     timestamp did not advance.
    */
-  detectVideo(video, timestampMs) {
-    // MediaPipe's video mode rejects a timestamp that does not advance, which
-    // happens whenever the render loop outruns the camera's frame rate.
-    if (this._mode !== 'VIDEO' || timestampMs <= this._lastTimestamp) {
-      return null;
-    }
+  async detectVideo(source, timestampMs) {
+    // MediaPipe's video mode rejects a timestamp that does not advance.
+    if (timestampMs <= this._lastTimestamp) return null;
     this._lastTimestamp = timestampMs;
-    return toFrame(
-      this._landmarker.detectForVideo(video, timestampMs),
-      video.videoWidth,
-      video.videoHeight
-    );
-  }
-
-  /** Switches to video mode; await before the first `detectVideo` call. */
-  async beginVideo() {
-    await this._setMode('VIDEO');
+    const width = source.videoWidth ?? source.width;
+    const height = source.videoHeight ?? source.height;
+    const result = await this._detect('VIDEO', source, timestampMs);
+    return toFrame(result, width, height);
   }
 
   close() {
-    this._landmarker?.close();
-    this._landmarker = null;
+    this._worker.close();
+  }
+
+  async _detect(mode, source, timestamp) {
+    const bitmap = await createImageBitmap(source);
+    return await this._worker.request(
+      {type: 'detect', mode, bitmap, timestamp},
+      [bitmap]
+    );
   }
 }
 

@@ -1269,7 +1269,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
   options.hands.enabled = true;
   options.hands.visualization = false;
-  options.hands.visualizeJoints = false;
   options.hands.visualizeMeshes = false;
 
   xb.add(new XRCircleToSearchScript());
