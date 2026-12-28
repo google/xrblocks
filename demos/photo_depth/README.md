@@ -59,12 +59,18 @@ checked in.
    history is recorded every frame, as the objects3d addon does).
 2. Depth Anything V2 Metric (Hypersim Small) predicts planar depth directly in
    metres (`max_depth = 20`, indoor scenes) on the letterboxed 518² model grid.
+   Because Hypersim uses a fixed 60° horizontal FOV, predicted depths are
+   rescaled by `f_cam / f_canon` (`canonicalDepthScale`) to remove the
+   focal-length scale bias on wider-FOV cameras (e.g. 75° in the simulator,
+   ~77° on Galaxy XR / Quest 3; pass `?fovScale=0` to disable).
 3. Each pixel's depth is unprojected along the **real camera's** ray (camera
    model intrinsics mapped through the letterbox) and placed with the camera's
    world pose, so the points line up with the photo from the capture viewpoint
    by construction; errors show up when viewed from elsewhere.
 4. Floor surfaces for **Snap floor** and **Floor plane** are detected directly
-   from finite-difference surface normals of the unprojected depth map.
+   from finite-difference surface normals of the unprojected depth map (using
+   the median of the lowest horizontal band to avoid desk surfaces and
+   low-tail noise).
 
 The status panel reports the pieces: inference time, the camera model in use and
 the pose-to-frame time match, the horizontal field of view, the scale factor,
@@ -101,6 +107,7 @@ extrinsics transfer; the calibration's range scale is not applied.
 | `?markerId=<n>`     | ArUco marker ID for calibration (default 0).                                                               |
 | `?markerSize=<m>`   | Printed black-square width in meters (default 0.15).                                                       |
 | `?fov=<deg>`        | Override the camera's horizontal field of view (default `60` for `?img=` without a camera).                |
+| `?fovScale=0`       | Disable Hypersim canonical focal-length rescaling (`f_cam / f_canon`, enabled by default).                 |
 | `?autoScale=`       | `sensed` or `floor`: apply Fit to sensed / Snap floor after every capture.                                 |
 | `?floorY=<m>`       | Floor height for Snap floor (default `0`, matching headset `local-floor` and the desktop simulator rooms). |
 | `?stride=<n>`       | Keep every n-th pixel in the cloud (default 1: all 518² pixels).                                           |
@@ -109,12 +116,24 @@ extrinsics transfer; the calibration's range scale is not applied.
 | `?maxRelJump=<r>`   | Drop triangles whose corner depths differ by more than this ratio (default 0.1).                           |
 | `?tap=<mode>`       | Start with taps in `pins` (default), `draw` or `balls` mode.                                               |
 | `?floorPlane=1`     | Start with the ball floor plane on.                                                                        |
-| `?minFloorDrop=<m>` | How far below the camera the photo floor must be (default 1.2).                                            |
+| `?minFloorDrop=<m>` | How far below the camera the photo floor must be (default 1.05).                                           |
 | `?inkWidth=<m>`     | Width of drawn strokes (default 0.01).                                                                     |
 | `?ballRadius=<m>`   | Ball radius (default 0.05).                                                                                |
 | `?ballLifeMs=<n>`   | How long a ball lives before it deflates (default 6000).                                                   |
 | `?img=<url>`        | Run on that image at start-up (default 60° FOV unless `?fov=` is set; placed in front of the camera).      |
 | `?backend=wasm`     | Force the wasm build even when WebGPU is available.                                                        |
+
+## Simulator benchmark
+
+12-view sweep (4 headings × 3 pitches: `0`, `−0.35`, `−0.70` rad) of the
+default desktop simulator room (`512²` camera, `75°` FOV, floor at `y = 0`),
+scored against the simulator's rendered depth:
+
+| Metric                            | Raw (`?fovScale=0`) | With canonical-FOV scale (default) | After Snap floor | After optimal scale fit |
+| --------------------------------- | ------------------- | ---------------------------------- | ---------------- | ----------------------- |
+| Straight ahead (`yaw 0, pitch 0`) | 35.2% (132 cm)      | **2.4% (8 cm)**                    | 3.7%             | 2.5%                    |
+| 12-view median error              | 47.3% (91 cm)       | **19.0% (24 cm)**                  | **10.2%**        | 6.9%                    |
+| 12-view median `scaleFit`         | 0.722               | **0.960**                          | —                | 1.000                   |
 
 ## Notes
 
@@ -136,11 +155,10 @@ extrinsics transfer; the calibration's range scale is not applied.
   when **Floor plane** is on, a plane at the photo's own floor height: one
   photo has no floor behind or under what stands on it, so balls otherwise
   fall through those holes. The photo floor is the lowest upward-facing
-  surface, and only counts when it is at least 1.2 m below the camera
-  (`?minFloorDrop=`), so a desk-only photo gets no plane at desk height. The
-  status line shows it (`photo floor y ... m` or `none`). The desktop
-  simulator's camera is only 1.19 m above its room floor; use
-  `?minFloorDrop=0.9` there.
+  surface, and only counts when it is at least 1.05 m below the camera
+  (`?minFloorDrop=`), so a desk-only photo gets no plane at desk height while
+  the desktop simulator's 1.20 m camera detects its floor out of the box. The
+  status line shows it (`photo floor y ... m` or `none`).
 - Drawing turns the ray's hits on the photo mesh into strokes: a One Euro
   filter smooths them, points closer than 5 mm to the last one are skipped, a
   point that only continues a straight run moves the run's end instead of

@@ -13,6 +13,27 @@ import * as THREE from 'three';
 import {DEPTH_SIZE} from './depthmodel.js';
 
 /**
+ * Canonical horizontal field of view (degrees) of Hypersim (1024×768,
+ * fx = 886.81 → 60°), which Depth Anything V2 Metric Hypersim was trained on.
+ * Multiplying predicted depth by `f_cam / f_canon` corrects the systematic
+ * focal-length scale bias on wider-FOV cameras (e.g. 75° simulator, ~77°
+ * Galaxy XR / Quest 3).
+ */
+export const HYPERSIM_HFOV_DEG = 60;
+const HYPERSIM_FOCAL_NORM =
+  0.5 / Math.tan(THREE.MathUtils.degToRad(HYPERSIM_HFOV_DEG) / 2);
+
+/**
+ * Scale factor `f_cam / f_canon` converting Hypersim-canonical depth to the
+ * capturing camera's intrinsics `K` on the `gridWidth` model grid.
+ */
+export function canonicalDepthScale(K, gridWidth = DEPTH_SIZE) {
+  const fModel = (K.fx + K.fy) / 2;
+  const fCanon = gridWidth * HYPERSIM_FOCAL_NORM;
+  return fModel / fCanon;
+}
+
+/**
  * Pinhole intrinsics (pixels) of a `width`×`height` image from an OpenGL
  * projection matrix, the inverse of `xb.intrinsicsToProjectionMatrix`.
  */

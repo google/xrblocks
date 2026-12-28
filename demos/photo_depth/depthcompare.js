@@ -141,6 +141,7 @@ export function photoFloorHeight(
     maxRelJump = 0.15,
     minCos = 0.9,
     minSamples = 200,
+    bandMeters = 0.25,
   } = {}
 ) {
   const camera = new THREE.Vector3().setFromMatrixPosition(worldFromView);
@@ -186,8 +187,14 @@ export function photoFloorHeight(
   }
   if (ys.length < minSamples) return null;
   const sorted = Float64Array.from(ys).sort();
-  // Low percentile, not the minimum: the floor band, robust to stray points.
-  return {y: sorted[Math.floor(sorted.length * 0.1)], n: ys.length};
+  // Lowest horizontal cluster: anchor at the 10th percentile (excludes desks
+  // when the floor is in view), then take the median within `bandMeters`
+  // above it so low-tail depth noise does not pull the floor downward.
+  const p10 = sorted[Math.floor(sorted.length * 0.1)];
+  const ceiling = p10 + bandMeters;
+  let bandEnd = 0;
+  while (bandEnd < sorted.length && sorted[bandEnd] <= ceiling) bandEnd++;
+  return {y: sorted[bandEnd >> 1], n: bandEnd};
 }
 
 /**

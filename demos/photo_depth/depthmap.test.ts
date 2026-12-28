@@ -3,7 +3,9 @@ import {describe, expect, it} from 'vitest';
 
 import {intrinsicsToProjectionMatrix} from '../../src/camera/CameraParameterUtils';
 import {
+  HYPERSIM_HFOV_DEG,
   buildDepthMap,
+  canonicalDepthScale,
   depthMapToCloud,
   depthRange,
   disposeObject,
@@ -88,6 +90,25 @@ describe('intrinsics', () => {
     const K = intrinsicsFromFov(90, 518, 518);
     expect(K.fx).toBeCloseTo(259, 6);
     expect(K.cx).toBe(259);
+  });
+
+  it('scales Hypersim-canonical depth to the capturing camera focal length', () => {
+    const k60 = intrinsicsFromFov(HYPERSIM_HFOV_DEG, DEPTH_SIZE, DEPTH_SIZE);
+    const k75 = intrinsicsFromFov(75, DEPTH_SIZE, DEPTH_SIZE);
+    const k90 = intrinsicsFromFov(90, DEPTH_SIZE, DEPTH_SIZE);
+    expect(canonicalDepthScale(k60)).toBeCloseTo(1, 6);
+    expect(canonicalDepthScale(k75)).toBeCloseTo(
+      Math.tan(THREE.MathUtils.degToRad(30)) /
+        Math.tan(THREE.MathUtils.degToRad(37.5)),
+      5
+    );
+    expect(canonicalDepthScale(k90)).toBeCloseTo(
+      Math.tan(THREE.MathUtils.degToRad(30)) /
+        Math.tan(THREE.MathUtils.degToRad(45)),
+      5
+    );
+    // 16:9 headset camera (~77.3 deg hFOV) scales down proportionally.
+    expect(canonicalDepthScale(K518)).toBeCloseTo(0.721, 3);
   });
 });
 

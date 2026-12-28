@@ -141,6 +141,18 @@ describe('floorScale', () => {
     expect(result.n).toBeGreaterThan(200);
   });
 
+  it('picks the floor band median even when a higher desk is also visible', () => {
+    const desk = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.75);
+    const floorAt = planeDepth(K, pose, floor);
+    const deskAt = planeDepth(K, pose, desk);
+    // Upper half of the image shows a desk at y = 0.75 m, lower half the floor at y = 0.
+    const map = depthMapFrom((px, py) =>
+      py < DEPTH_SIZE / 2 ? deskAt(px, py) : floorAt(px, py)
+    );
+    const result = photoFloorHeight(map, pose)!;
+    expect(result.y).toBeCloseTo(0, 2);
+  });
+
   it('gives up without a horizontal surface below the camera', () => {
     const wallMap = depthMapFrom(planeDepth(K, pose, wall));
     expect(floorScale(wallMap, pose)).toBeNull();

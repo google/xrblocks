@@ -20,6 +20,7 @@ import {
 } from './depthcompare.js';
 import {
   buildDepthMap,
+  canonicalDepthScale,
   depthMapToCloud,
   depthRange,
   disposeObject,
@@ -76,9 +77,9 @@ const BALL_SPEED = 4; // m/s
 /**
  * The photo's lowest upward-facing surface counts as its floor only this far
  * below the camera: a desk-only photo reports the desk (0.9 m still picked
- * up a desk on a headset).
+ * up a desk on a headset, while the desktop simulator sits at y = 1.2 m).
  */
-const MIN_FLOOR_DROP = xb.getUrlParamFloat('minFloorDrop', 1.2);
+const MIN_FLOOR_DROP = xb.getUrlParamFloat('minFloorDrop', 1.05);
 
 const percent = (value) => `${(value * 100).toFixed(1)}%`;
 /** Manual depth-scale steps; nearer and farther undo each other. */
@@ -739,6 +740,9 @@ export class PhotoDepth extends xb.Script {
         intrinsicsSource = `default ${DEFAULT_HFOV_DEG} deg`;
       }
       const K = intrinsicsToLetterbox(photoK, letterbox);
+      const fovScale = xb.getUrlParamBool('fovScale', true)
+        ? canonicalDepthScale(K)
+        : 1;
 
       if (!camera) throw new Error('no camera pose to place the photo at');
       this.result = {
@@ -746,6 +750,7 @@ export class PhotoDepth extends xb.Script {
         valid,
         rgba,
         K,
+        fovScale,
         elapsed,
         intrinsicsSource,
         knownIntrinsics,
@@ -781,7 +786,7 @@ export class PhotoDepth extends xb.Script {
   rebuild() {
     const r = this.result;
     if (!r) return;
-    this.depthMap = buildDepthMap(r, r.K, this.userScale);
+    this.depthMap = buildDepthMap(r, r.K, r.fovScale * this.userScale);
     const cloud = depthMapToCloud(this.depthMap, r.rgba, {
       stride: Math.max(1, xb.getUrlParamInt('stride', 1)),
     });
@@ -818,13 +823,15 @@ export class PhotoDepth extends xb.Script {
     const range = depthRange(this.depthMap);
     const pose =
       r.poseMatchMs == null ? '' : ` | pose ${r.poseMatchMs.toFixed(0)} ms`;
+    const fovScaleText =
+      Math.abs(r.fovScale - 1) > 1e-3 ? `fov x${r.fovScale.toFixed(3)} x ` : '';
     const lines = [
       `Aligned | ${r.elapsed.toFixed(0)} ms | ${(this.cloud.userData.count / 1000).toFixed(0)}k pts` +
         ` | ${(this.mesh.geometry.userData.triangles / 1000).toFixed(1)}k tris` +
         ` | depth ${range.near.toFixed(2)}-${range.far.toFixed(2)} m`,
       r.cameraLabel + pose,
       `hFOV: ${r.photoFov.toFixed(0)} deg (${r.intrinsicsSource})` +
-        ` | scale x${this.userScale.toFixed(3)}${this.scaleNote}` +
+        ` | scale ${fovScaleText}user x${this.userScale.toFixed(3)}${this.scaleNote}` +
         ` | photo floor ${this.photoFloorY == null ? 'none' : `y ${this.photoFloorY.toFixed(2)} m`}`,
     ];
     const c = this.comparison;
