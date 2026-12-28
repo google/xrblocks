@@ -276,23 +276,21 @@ export function reconstructBuffersFromSliced(
 
   const [halfX, halfY, halfZ] = sliced.halfExtents;
   const maxExtent = Math.max(halfX, halfY, halfZ) * 2;
+  const minExtent = Math.min(halfX, halfY, halfZ) * 2;
+  const maxAspect = maxExtent / Math.max(1e-6, minExtent);
   const targetRes = clamp(
     Math.round(options.voxelResolution ?? DEFAULT_VOXEL_RESOLUTION),
     24,
     128
   );
-  // Adapt isotropic voxel resolution upward on elongated/flat shapes so thin
-  // axes retain crisp geometry while keeping total voxel count bounded by
-  // ~1.15 * (targetRes + 4)^3 (near-cubic objects stay unchanged at targetRes).
-  const volRatio =
-    (2 * halfX * (2 * halfY) * (2 * halfZ)) /
-    Math.max(1e-6, maxExtent * maxExtent * maxExtent);
+  // Scale isotropic voxel resolution proportionally once maxAspect > 3.0 so
+  // thin axes stay crisp (~30+ voxels) with no discontinuity at 3:1, while
+  // keeping everyday <= 3:1 shapes unchanged at targetRes and bounding total
+  // voxels to ~1.15 * (targetRes + 4)^3.
   let effectiveRes = targetRes;
-  if (volRatio < 0.85) {
+  if (maxAspect > 3.0) {
     const maxBoostRes = Math.min(200, Math.round(targetRes * 2.2));
-    const rawBoost = Math.round(
-      targetRes / Math.cbrt(Math.max(volRatio, 0.05))
-    );
+    const rawBoost = Math.round(targetRes * (maxAspect / 3.0));
     effectiveRes = clamp(rawBoost, targetRes, maxBoostRes);
     const maxVoxelBudget = Math.round(
       1.15 * (targetRes + 4) * (targetRes + 4) * (targetRes + 4)

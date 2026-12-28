@@ -924,14 +924,18 @@ function alignViewTriples(
   const halfY = 0.5;
   const halfZ = clamp(avgZ * 0.5, 0.12, 4.0);
   const orthoHalfSpan = Math.max(halfX, halfY, halfZ) * 1.1;
+  const maxAspect =
+    Math.max(halfX, halfY, halfZ) /
+    Math.max(1e-6, Math.min(halfX, halfY, halfZ));
 
-  // Scale up the canonical square working grid on elongated shapes (e.g.
-  // 5:1–6:1 alligators or swords) so thin axes retain >= ~48 silhouette/depth
-  // pixels instead of collapsing to < 25px inside a fixed 160px grid.
+  // Scale up the canonical square working grid once maxAspect > 3.0 (both
+  // horizontally wide shapes like alligators and tall narrow shapes like
+  // upright swords) so thin axes stay near ~48 silhouette/depth pixels while
+  // everyday <= 3:1 shapes stay unchanged at baseWorkingSize.
   const workingSize =
-    options.workingSize === undefined && orthoHalfSpan > 0.85
+    options.workingSize === undefined && maxAspect > 3.0
       ? clamp(
-          Math.round(baseWorkingSize * (orthoHalfSpan / 0.85)),
+          Math.round(baseWorkingSize * (maxAspect / 3.0)),
           baseWorkingSize,
           Math.min(320, Math.max(baseWorkingSize, minTileDim))
         )

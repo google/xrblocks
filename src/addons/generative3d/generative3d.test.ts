@@ -15,8 +15,10 @@ import {
   disposeReconstructionWorker,
   reconstructMultiViewMesh,
   reconstructMultiViewMeshAsync,
+  reconstructMultiViewStrips,
   type RgbaBuffer,
 } from './index.js';
+import {sliceMultiViewStrips} from './MultiViewSlicer.js';
 
 function splitSheetToTransparentStrips(sheet: RgbaBuffer) {
   const rowH = sheet.height / 3;
@@ -216,8 +218,8 @@ describe('generative3d', () => {
     }
   });
 
-  it('preserves high aspect ratios (e.g. 6:1 elongated horizontal shape) with adaptive vertical voxel resolution while keeping near-cubic meshes unchanged', () => {
-    const createElongatedStrips = (
+  it('preserves high aspect ratios (> 3:1 horizontal & vertical) with proportional workingSize & voxel boost while keeping <= 3:1 non-cubic meshes unchanged', () => {
+    const createBoxStrips = (
       widthRatio: number,
       lengthRatio: number,
       tileSize = 256
@@ -274,44 +276,77 @@ describe('generative3d', () => {
       };
     };
 
-    const gatorStrips = createElongatedStrips(1.4, 6.0, 256);
-    const gator = reconstructMultiViewMesh(
-      // Pass via reconstructMultiViewStrips-compatible strips path:
-      (() => {
-        const w = gatorStrips.albedo.width;
-        const h = gatorStrips.albedo.height;
-        const sheet = new Uint8ClampedArray(w * h * 3 * 4);
-        sheet.set(gatorStrips.albedo.data, 0);
-        sheet.set(gatorStrips.depth.data, w * h * 4);
-        sheet.set(gatorStrips.normal.data, w * h * 8);
-        return {data: sheet, width: w, height: h * 3};
-      })(),
-      {
-        voxelResolution: 92,
-        textureSize: 256,
-        atlasTileSize: 128,
-        targetSize: 0.42,
-      }
-    );
+    // 1. Horizontal elongated 6:1 shape (alligator): preserves L/H ~ 6.0 and
+    //    boosts workingSize + thin-axis voxels (ny >= 30) within voxel budget.
+    const gatorStrips = createBoxStrips(1.4, 6.0, 256);
+    const gatorSliced = sliceMultiViewStrips(gatorStrips, {textureSize: 64});
+    expect(gatorSliced.views[0].gridSize).toBeGreaterThan(160);
 
+    const gator = reconstructMultiViewStrips(gatorStrips, {
+      voxelResolution: 92,
+      textureSize: 64,
+      bakeTextures: false,
+      targetSize: 0.42,
+    });
     const size = gator.geometry.boundingBox!.getSize(new THREE.Vector3());
     const lengthToHeight = size.z / Math.max(size.y, 1e-6);
     const widthToHeight = size.x / Math.max(size.y, 1e-6);
     expect(Math.max(size.x, size.y, size.z)).toBeCloseTo(0.42, 2);
-    // Must preserve ~6:1 aspect ratio instead of being squished to 3:1!
     expect(lengthToHeight).toBeGreaterThan(5.4);
     expect(lengthToHeight).toBeLessThan(6.6);
     expect(widthToHeight).toBeGreaterThan(1.15);
     expect(widthToHeight).toBeLessThan(1.65);
 
-    // Adaptive voxel budget keeps vertical axis crisp (>= 28 voxels) while
-    // bounding total voxel count within 1.15 * (92 + 4)^3.
     const [nx, ny, nz] = gator.stats.voxelGrid;
-    expect(ny).toBeGreaterThanOrEqual(28);
+    expect(ny).toBeGreaterThanOrEqual(30);
     expect(nx * ny * nz).toBeLessThanOrEqual(Math.round(1.15 * 96 * 96 * 96));
     gator.dispose();
 
-    // Near-cubic 1:1:1 sphere stays unchanged at targetRes (no spurious boost).
+    // 2. Vertical elongated > 3:1 shape (upright sword, 0.24 x 1.0 x 0.24,
+    //    maxAspect ~ 4.17, orthoHalfSpan = 0.55): boosts BOTH workingSize
+    //    (~222px, thin axis ~48px) AND effectiveRes (> targetRes).
+    const swordStrips = createBoxStrips(0.24, 0.24, 256);
+    const swordSliced = sliceMultiViewStrips(swordStrips, {textureSize: 64});
+    expect(swordSliced.orthoHalfSpan).toBeCloseTo(0.55, 2);
+    expect(swordSliced.views[0].gridSize).toBeGreaterThanOrEqual(215);
+    expect(swordSliced.views[0].gridSize).toBeLessThanOrEqual(230);
+
+    const sword = reconstructMultiViewStrips(swordStrips, {
+      voxelResolution: 92,
+      textureSize: 64,
+      bakeTextures: false,
+      targetSize: 0.42,
+    });
+    const [swX, swY, swZ] = sword.stats.voxelGrid;
+    expect(swY).toBeGreaterThan(120);
+    expect(swX).toBeGreaterThanOrEqual(30);
+    expect(swZ).toBeGreaterThanOrEqual(30);
+    expect(swX * swY * swZ).toBeLessThanOrEqual(
+      Math.round(1.15 * 96 * 96 * 96)
+    );
+    sword.dispose();
+
+    // 3. Non-cubic <= 3:1 shape (humanoid 0.55 x 1.0 x 0.35, maxAspect ~ 2.86):
+    //    stays at exact default 160px workingSize and unboosted targetRes (0 inflation).
+    const humanoidStrips = createBoxStrips(0.55, 0.35, 256);
+    const humanoidSliced = sliceMultiViewStrips(humanoidStrips, {
+      textureSize: 64,
+    });
+    expect(humanoidSliced.views[0].gridSize).toBe(160);
+
+    const humanoid = reconstructMultiViewStrips(humanoidStrips, {
+      voxelResolution: 92,
+      textureSize: 64,
+      bakeTextures: false,
+    });
+    const [hx, hy, hz] = humanoid.stats.voxelGrid;
+    // Unboosted targetRes=92 produces max grid dim = ceil((1 + 5*(1/88))*88) + 1 = 94.
+    expect(Math.max(hx, hy, hz)).toBe(94);
+    expect(hx).toBeLessThan(hy);
+    expect(hz).toBeLessThan(hx);
+    humanoid.dispose();
+
+    // 4. Near-cubic 1:1:1 sphere also stays unchanged at targetRes.
     const sphereSheet = createSyntheticMultiViewSheet({
       shape: 'sphere',
       tileSize: 96,
@@ -319,8 +354,7 @@ describe('generative3d', () => {
     const sphere = reconstructMultiViewMesh(sphereSheet, {
       voxelResolution: 40,
       workingSize: 80,
-      textureSize: 96,
-      atlasTileSize: 128,
+      textureSize: 64,
       bakeTextures: false,
     });
     const [sx, sy, sz] = sphere.stats.voxelGrid;
