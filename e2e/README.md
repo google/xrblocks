@@ -39,6 +39,16 @@ Useful knobs:
   verification digits. Exercises touchpad pointing, button selection, slider
   dragging, native text editing and pointer recovery after Done, without a broker.
 
+### GNM Head Explorer
+
+The Quest 3 tests import a face preset and check that it survives entry into immersive AR and VR. They turn off **Eyes follow camera** so gaze tracking doesn't overwrite the imported eye rotations.
+
+The WebXR CI job downloads and caches the [sample's pinned model files](https://github.com/xrblocks/assets-gnm/tree/35ab2adcfd38ebc8741b89c8fa96b19e39076cf8). To run the tests locally, put `gnm_head_web.bin` and `gnm_samplers_web.bin` in `samples/avatar_lab/gnm/assets/`. The tests skip if either file is missing. The sample still loads JavaScript dependencies from CDNs.
+
+```bash
+npm run test:e2e -- --project=xr-iwer xr-gnm-preset-persistence.spec.ts
+```
+
 ## How the simulator driver works
 
 The harness app is booted with `?debug=1` (exposes `window.xb`) and
