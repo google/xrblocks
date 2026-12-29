@@ -17,7 +17,7 @@ const MODEL_FILES = [
 ];
 
 describe('translation manifest', () => {
-  it('offers Spanish, French, German and Mandarin Opus-MT models', () => {
+  it('offers Spanish, French, German, Mandarin and Arabic Opus-MT models', () => {
     expect(
       LANGUAGES.map(({code, label, model}) => [code, label, model])
     ).toEqual([
@@ -25,10 +25,11 @@ describe('translation manifest', () => {
       ['fr', 'French', 'Xenova/opus-mt-en-fr'],
       ['de', 'German', 'Xenova/opus-mt-en-de'],
       ['zh', 'Mandarin', 'Xenova/opus-mt-en-zh'],
+      ['ar', 'Arabic', 'Xenova/opus-mt-en-ar'],
     ]);
     // en-zh is multi-target; Simplified Mandarin needs its target token.
     expect(getLanguage('zh').targetToken).toBe('>>cmn_Hans<<');
-    for (const code of ['es', 'fr', 'de']) {
+    for (const code of ['es', 'fr', 'de', 'ar']) {
       expect(getLanguage(code).targetToken).toBeUndefined();
     }
     expect(TRANSLATION_DTYPE).toBe('q8');
@@ -69,6 +70,7 @@ describe('translation manifest', () => {
       'Download French (~113 MB)',
       'Download German (~112 MB)',
       'Download Mandarin (~119 MB)',
+      'Download Arabic (~118 MB)',
     ]);
     expect(getLanguage('de').cachedLabel).toBe('Load cached German');
     expect(getLanguage('de').loadedLabel).toBe('German ready');

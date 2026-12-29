@@ -470,6 +470,7 @@ describe('CaptionsDemo', () => {
       'Translate: French',
       'Translate: German',
       'Translate: Mandarin',
+      'Translate: Arabic',
     ]);
     await demo.languageDropdown.onChange('zh');
     expect([demo.language, demo.languageDropdown.value]).toEqual(['zh', 'zh']);

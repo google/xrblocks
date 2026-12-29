@@ -60,6 +60,12 @@ export * from './depth/occlusion/OcclusionUtils';
 export * from './generative/BackgroundKeyer';
 export * from './generative/GenerativeObjectUtils';
 export * from './input/components/HandJointNames';
+export {
+  applyStylizedHandAppearance,
+  type HandMeshMaterialFactory,
+  type HandMeshMaterialSet,
+  type HandMeshVisualHandle,
+} from './input/components/HandMeshVisual';
 export * from './input/GamepadController';
 export * from './input/GamepadBindings';
 export * from './input/GazeController';
