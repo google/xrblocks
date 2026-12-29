@@ -181,6 +181,10 @@
         edge() {
           return xb.core.scene.getObjectByName('UICardEdge');
         }
+        hasLayout() {
+          const size = this.edge()?.size?.value;
+          return Boolean(size && size[0] > 0 && size[1] > 0);
+        }
         layout() {
           const edge = this.edge();
           const [width, height] = edge.size.value;

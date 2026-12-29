@@ -78,6 +78,8 @@ export type EdgeCardLayout = {
  * from the edge's center, with y up.
  */
 export type EdgeCardHarness = {
+  /** Whether the card edge has valid layout dimensions. */
+  hasLayout(): boolean;
   /** Places the card straight in front of the camera. */
   place(distance: number): void;
   layout(): EdgeCardLayout;
