@@ -50,6 +50,22 @@ export type {
   CalibratedCaptureResult,
   CameraViewInput,
   CapturedCalibratedView,
+  GenerateMotionOptions,
+  GroundContactMode,
+  GroundContactOptions,
+  GroundContactResult,
+  MotionGenerationMetrics,
+  MotionGenerationOptions,
+  MotionGenerationResult,
+  MotionGroundContactChoice,
+  MotionIdeaCaller,
+  MotionIdeaOptions,
+  MotionIdeaResult,
+  MotionModelCaller,
+  MotionReferenceImageInput,
+  MotionRepresentation,
+  MotionRepresentationChoice,
+  NormalizedReferenceImage,
   OrthoCalibrationOptions,
   OrthographicCameraCalibration,
   PerspectiveCameraCalibration,
@@ -71,5 +87,13 @@ export {
   captureCalibratedViews,
 } from './MultiViewCalibration.js';
 export {autoSkinMesh} from './AutoSkinner.js';
+export {enforceClipGroundContact} from './GroundContact.js';
+export {selectMotionRepresentation} from './MotionDescriptor.js';
+export {
+  DEFAULT_MOTION_IDEA_MODEL,
+  DEFAULT_MOTION_MODEL,
+  generateMotion,
+  suggestMotionIdea,
+} from './MotionGenerator.js';
 export {createXRaySkeletonOverlay} from './SkeletonOverlay.js';
 export {AutoRigPipeline, autoRigGeneratedMesh} from './AutoRigPipeline.js';
