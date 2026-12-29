@@ -14,6 +14,7 @@ export class AudioPlayer extends Script {
   private options: AudioPlayerOptions = {};
   private audioContext?: AudioContext;
   private audioQueue: AudioBuffer[] = [];
+  private queuedSourceNodes = new Set<AudioBufferSourceNode>();
   private nextStartTime = 0;
   private gainNode?: GainNode;
   private categoryVolumes?: CategoryVolumes;
@@ -84,7 +85,10 @@ export class AudioPlayer extends Script {
   async playAudioChunk(base64AudioData: string) {
     if (!base64AudioData) return;
 
+    const queueOnArrival = this.audioQueue;
     await this.initializeAudioContext();
+    if (this.audioQueue !== queueOnArrival) return;
+
     const arrayBuffer = this.base64ToArrayBuffer(base64AudioData);
     const audioBuffer = this.audioContext!.createBuffer(
       this.options.channelCount!,
@@ -118,7 +122,11 @@ export class AudioPlayer extends Script {
 
       // Connect through gain node for volume control
       source.connect(this.gainNode || this.audioContext!.destination);
-      source.onended = () => this.scheduleAudioBuffers();
+      source.onended = () => {
+        this.queuedSourceNodes.delete(source);
+        this.scheduleAudioBuffers();
+      };
+      this.queuedSourceNodes.add(source);
 
       // Start playback
       source.start(startTime);
@@ -129,6 +137,9 @@ export class AudioPlayer extends Script {
 
   clearQueue() {
     this.audioQueue = [];
+    for (const source of this.queuedSourceNodes) source.stop();
+    this.queuedSourceNodes.clear();
+    this.nextStartTime = 0;
   }
 
   getIsPlaying() {
@@ -154,7 +165,6 @@ export class AudioPlayer extends Script {
       this.audioContext.close();
       this.audioContext = undefined;
       this.gainNode = undefined;
-      this.nextStartTime = 0; // Reset timing
     }
   }
 
