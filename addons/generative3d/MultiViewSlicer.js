@@ -513,7 +513,7 @@ function decodeCameraNormalGrid(normalRgba, mask) {
 }
 /** Shared segmentation, cross-row registration, and canonical alignment across view triples. */
 function alignViewTriples(triples, options) {
-	const workingSize = options.workingSize ?? DEFAULT_WORKING_SIZE;
+	const baseWorkingSize = options.workingSize ?? DEFAULT_WORKING_SIZE;
 	const depthThreshold = options.depthThreshold ?? DEFAULT_DEPTH_THRESHOLD;
 	const colorTolerance = options.colorTolerance ?? DEFAULT_COLOR_TOLERANCE;
 	const dilationRadius = options.dilationRadius ?? DEFAULT_DILATION_RADIUS;
@@ -555,8 +555,8 @@ function alignViewTriples(triples, options) {
 			}
 			const depthFrac = depthCount / totalPixels;
 			const colorFrac = colorCount / totalPixels;
-			const useDepth = depthFrac > .02 && depthFrac < .92;
-			const useColor = colorFrac > .02 && colorFrac < .92;
+			const useDepth = depthFrac > .005 && depthFrac < .92;
+			const useColor = colorFrac > .005 && colorFrac < .92;
 			const combined = new Uint8Array(totalPixels);
 			if (useDepth && useColor) {
 				let inter = 0;
@@ -620,10 +620,12 @@ function alignViewTriples(triples, options) {
 	const leftW = widthOf("left");
 	const avgX = frontW !== void 0 && backW !== void 0 ? (frontW + backW) * .5 : frontW ?? backW ?? 1;
 	const avgZ = rightW !== void 0 && leftW !== void 0 ? (rightW + leftW) * .5 : rightW ?? leftW ?? 1;
-	const halfX = clamp(avgX * .5, .12, 1.5);
+	const halfX = clamp(avgX * .5, .12, 4);
 	const halfY = .5;
-	const halfZ = clamp(avgZ * .5, .12, 1.5);
+	const halfZ = clamp(avgZ * .5, .12, 4);
 	const orthoHalfSpan = Math.max(halfX, halfY, halfZ) * 1.1;
+	const maxAspect = Math.max(halfX, halfY, halfZ) / Math.max(1e-6, Math.min(halfX, halfY, halfZ));
+	const workingSize = options.workingSize === void 0 && maxAspect > 3 ? clamp(Math.round(baseWorkingSize * (maxAspect / 3)), baseWorkingSize, Math.min(320, Math.max(baseWorkingSize, minTileDim))) : baseWorkingSize;
 	return {
 		views: rawColumns.map((col) => {
 			const viewHalfWidth = Math.abs(col.basis.rightDir[0]) > .5 ? halfX : halfZ;

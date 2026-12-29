@@ -166,7 +166,26 @@ function reconstructBuffersFromSliced(sliced, sourceDims, slicingMs, options = {
 	for (const view of sliced.views) refineDepthWithNormals(view, sliced.orthoHalfSpan, normalWeight);
 	const silSdfs = sliced.views.map((view) => computeSignedMaskDistanceField(view.mask, view.gridSize, sliced.orthoHalfSpan));
 	const [halfX, halfY, halfZ] = sliced.halfExtents;
-	const voxelSize = Math.max(halfX, halfY, halfZ) * 2 / (clamp(Math.round(options.voxelResolution ?? DEFAULT_VOXEL_RESOLUTION), 24, 128) - 4);
+	const maxExtent = Math.max(halfX, halfY, halfZ) * 2;
+	const minExtent = Math.min(halfX, halfY, halfZ) * 2;
+	const maxAspect = maxExtent / Math.max(1e-6, minExtent);
+	const targetRes = clamp(Math.round(options.voxelResolution ?? DEFAULT_VOXEL_RESOLUTION), 24, 128);
+	let effectiveRes = targetRes;
+	if (maxAspect > 3) {
+		const maxBoostRes = Math.min(200, Math.round(targetRes * 2.2));
+		effectiveRes = clamp(Math.round(targetRes * (maxAspect / 3)), targetRes, maxBoostRes);
+		const maxVoxelBudget = Math.round(1.15 * (targetRes + 4) * (targetRes + 4) * (targetRes + 4));
+		while (effectiveRes > targetRes) {
+			const vs = maxExtent / (effectiveRes - 4);
+			const p = 2.5 * vs;
+			const tx = Math.max(12, Math.ceil(2 * (halfX + p) / vs) + 1);
+			const ty = Math.max(12, Math.ceil(2 * (halfY + p) / vs) + 1);
+			const tz = Math.max(12, Math.ceil(2 * (halfZ + p) / vs) + 1);
+			if (tx * ty * tz <= maxVoxelBudget) break;
+			effectiveRes--;
+		}
+	}
+	const voxelSize = maxExtent / (effectiveRes - 4);
 	const pad = 2.5 * voxelSize;
 	const nx = Math.max(12, Math.ceil(2 * (halfX + pad) / voxelSize) + 1);
 	const ny = Math.max(12, Math.ceil(2 * (halfY + pad) / voxelSize) + 1);
