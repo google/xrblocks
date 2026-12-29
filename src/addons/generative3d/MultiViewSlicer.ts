@@ -672,7 +672,7 @@ function alignViewTriples(
   triples: RawTileTriple[],
   options: SliceMultiViewOptions
 ): SlicedMultiViewSheet {
-  const workingSize = options.workingSize ?? DEFAULT_WORKING_SIZE;
+  const baseWorkingSize = options.workingSize ?? DEFAULT_WORKING_SIZE;
   const depthThreshold = options.depthThreshold ?? DEFAULT_DEPTH_THRESHOLD;
   const colorTolerance = options.colorTolerance ?? DEFAULT_COLOR_TOLERANCE;
   const dilationRadius = options.dilationRadius ?? DEFAULT_DILATION_RADIUS;
@@ -781,8 +781,8 @@ function alignViewTriples(
       }
       const depthFrac = depthCount / totalPixels;
       const colorFrac = colorCount / totalPixels;
-      const useDepth = depthFrac > 0.02 && depthFrac < 0.92;
-      const useColor = colorFrac > 0.02 && colorFrac < 0.92;
+      const useDepth = depthFrac > 0.005 && depthFrac < 0.92;
+      const useColor = colorFrac > 0.005 && colorFrac < 0.92;
 
       const combined = new Uint8Array(totalPixels);
       if (useDepth && useColor) {
@@ -920,10 +920,26 @@ function alignViewTriples(
       ? (rightW + leftW) * 0.5
       : (rightW ?? leftW ?? 1);
 
-  const halfX = clamp(avgX * 0.5, 0.12, 1.5);
+  const halfX = clamp(avgX * 0.5, 0.12, 4.0);
   const halfY = 0.5;
-  const halfZ = clamp(avgZ * 0.5, 0.12, 1.5);
+  const halfZ = clamp(avgZ * 0.5, 0.12, 4.0);
   const orthoHalfSpan = Math.max(halfX, halfY, halfZ) * 1.1;
+  const maxAspect =
+    Math.max(halfX, halfY, halfZ) /
+    Math.max(1e-6, Math.min(halfX, halfY, halfZ));
+
+  // Scale up the canonical square working grid once maxAspect > 3.0 (both
+  // horizontally wide shapes like alligators and tall narrow shapes like
+  // upright swords) so thin axes stay near ~48 silhouette/depth pixels while
+  // everyday <= 3:1 shapes stay unchanged at baseWorkingSize.
+  const workingSize =
+    options.workingSize === undefined && maxAspect > 3.0
+      ? clamp(
+          Math.round(baseWorkingSize * (maxAspect / 3.0)),
+          baseWorkingSize,
+          Math.min(320, Math.max(baseWorkingSize, minTileDim))
+        )
+      : baseWorkingSize;
 
   const views: AlignedOrthographicView[] = rawColumns.map((col) => {
     const viewHalfWidth = Math.abs(col.basis.rightDir[0]) > 0.5 ? halfX : halfZ;
