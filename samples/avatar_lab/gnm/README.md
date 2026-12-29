@@ -55,7 +55,7 @@ graph TD
 
     subgraph Interaction ["UI & Control Layers"]
         GNMControls["GNMControls (2D DOM Panel)\nPCA Sliders, Semantic Tabs, Presets, Fit Controls"]
-        GNMSpatialUI["GNMSpatialUI (3D XR Cards)\nSample, Motion, View Manipulation Cards"]
+        GNMSpatialUI["GNMSpatialUI (3D XR Cards)\nSample, Motion, View, Saved faces"]
     end
 
     GNMW --> GNMHeadModel
@@ -343,6 +343,7 @@ http://localhost:8080/samples/avatar_lab/gnm/?localAssets=1
 
 - **ModelViewer Integration:** Anchored via `xb.ModelViewer` with customizable platform margins, ray interaction exclusion (`xb.pointerEvents = 'none'`), and pedestal rotation.
 - **Spatial UI Cards:** Three floating volumetric cards (`Sample`, `Motion`, `View`) built with `xb.UICard` and flexbox-based `xb.UIPanel`, in the style of the [Spatial UI sample](../../spatial_ui/ui/). They stand on both sides of the head, turned toward the viewer, and each side is centered slightly below eye level.
+- **Saved faces:** Before entering XR, open the **Save** tab and select **Save to browser**. In XR, use **Previous** and **Next** on the card below the head to browse faces saved in the same browser, newest first. Select **Load** to apply the displayed face.
 - **Exit Button:** In a headset session, `xb.UIExitButton` shows "Exit app" at the bottom of the left card, which leads back to the page. On a desktop there is no session to leave, so the button is hidden.
 - **2D Panel:** The DOM panel holds every slider and tool. In a wide window it starts folded, because it would cover two of the cards; the + button opens it.
 - **XR Session Compatibility:** Face tracking, retargeting, and animation loops run inside `GNMScene.update(delta, time)` within Three.js's WebXR frame loop, ensuring seamless operation when transitioning between desktop 2D and immersive XR headset sessions.

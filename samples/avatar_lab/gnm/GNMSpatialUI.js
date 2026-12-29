@@ -1,5 +1,7 @@
 import * as xb from 'xrblocks';
 
+import {getLocalPreset, listLocalPresets, parsePreset} from './GNMPresets.js';
+
 const CHIPS_PER_PAGE = 8;
 
 // The palette of the Spatial UI sample (samples/spatial_ui/ui): quiet buttons
@@ -22,8 +24,7 @@ const SELECTED_LOOK = {
   ':active': {backgroundColor: '#d0d2da'},
 };
 
-// Uniform trim applied to every card in `card()`, so the three stay consistent
-// and there is one number to nudge rather than six.
+// Apply the same scale and offset to all cards in `card()`.
 //
 // UICard divides its metric size by `pixelSize` to get the layout box, so
 // scaling the two together leaves the pixel layout (every font size, gap and
@@ -43,7 +44,7 @@ function prettify(name) {
     .replace(/^./, (character) => character.toUpperCase());
 }
 
-/** A direct modern-UI recreation of the original three GNM XR cards. */
+/** Spatial controls for the GNM head. */
 export class GNMSpatialUI {
   constructor(scene) {
     this.scene = scene;
@@ -347,6 +348,83 @@ export class GNMSpatialUI {
     });
     card.add(this.statusText);
     card.add(new xb.UIExitButton());
+  }
+
+  showPresets() {
+    this.presets = listLocalPresets();
+    if (!this.presetCard) {
+      const card = this.card('GNMPresets', 0.5, 0, -0.37);
+      card.visible = false;
+      card.position.z = -0.62;
+      card.rotation.x = -0.5;
+      this.presetCard = card;
+      this.presetTitle = new xb.UIText({
+        text: 'Saved faces',
+        style: {fontSize: 22, color: TEXT},
+      });
+      this.presetName = new xb.UIText({
+        text: ' ',
+        style: {
+          width: '100%',
+          fontSize: 28,
+          color: TEXT,
+          fontWeight: 'bold',
+          whiteSpace: 'nowrap',
+          textOverflow: 'ellipsis',
+        },
+      });
+      card.add(this.presetTitle, this.presetName);
+      [this.previousPreset, this.loadPreset, this.nextPreset] = this.buttonGrid(
+        card,
+        3,
+        [
+          ['Previous', () => this.renderPreset(this.presetIndex - 1)],
+          ['Load', () => this.loadSelectedPreset()],
+          ['Next', () => this.renderPreset(this.presetIndex + 1)],
+        ]
+      );
+    }
+    this.renderPreset(0);
+    this.presetCard.visible = true;
+  }
+
+  hidePresets() {
+    if (this.presetCard) this.presetCard.visible = false;
+  }
+
+  renderPreset(index) {
+    const count = this.presets.length;
+    this.presetIndex = count ? (index + count) % count : 0;
+    this.previousPreset.button.disabled = count < 2;
+    this.nextPreset.button.disabled = count < 2;
+    this.loadPreset.button.disabled = !count;
+    this.presetTitle.text = count
+      ? `Saved faces ${this.presetIndex + 1} / ${count}`
+      : 'Use Save to browser before entering XR.';
+    this.presetName.text =
+      this.presets[this.presetIndex]?.name ?? 'No saved faces';
+  }
+
+  loadSelectedPreset() {
+    const {name} = this.presets[this.presetIndex];
+    const doc = getLocalPreset(name);
+    if (!doc) {
+      this.showPresets();
+      this.presetTitle.text = 'Saved face no longer available.';
+      return;
+    }
+    let parsed;
+    try {
+      parsed = parsePreset(doc, this.model.meta);
+    } catch (error) {
+      this.presetTitle.text = "Can't load saved face";
+      this.scene._emitStatus(error.message);
+      return;
+    }
+    if (this.scene.faceFitter?.tracking) this.scene.faceFitter.stopCamera();
+    this.scene.applyPreset(parsed.state);
+    this.presetTitle.text = 'Loaded face';
+    this.scene._emitStatus(`loaded "${name}"`);
   }
 
   buildMotionCard() {

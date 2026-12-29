@@ -266,6 +266,14 @@ export class GNMScene extends xb.Script {
     this.spatialUI?.build();
   }
 
+  onXRSessionStarted() {
+    this.spatialUI?.showPresets();
+  }
+
+  onXRSessionEnded() {
+    this.spatialUI?.hidePresets();
+  }
+
   /**
    * Presents the generated head through ModelViewer, then places its centered
    * origin at the intended stage-local offset. ModelViewer creates its current
