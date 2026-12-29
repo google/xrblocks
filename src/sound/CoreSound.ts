@@ -87,6 +87,7 @@ export class CoreSound extends Script {
         0.0,
         1.0
       );
+      this.audioPlayer?.updateGainNodeVolume();
     }
   }
 
@@ -220,10 +221,12 @@ export class CoreSound extends Script {
 
   muteAll() {
     this.categoryVolumes.isMuted = true;
+    this.audioPlayer?.updateGainNodeVolume();
   }
 
   unmuteAll() {
     this.categoryVolumes.isMuted = false;
+    this.audioPlayer?.updateGainNodeVolume();
   }
 
   destroy() {
