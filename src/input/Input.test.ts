@@ -817,4 +817,54 @@ describe('Input stylized hand mesh visualization', () => {
     expect(input.hands[0].parent).toBeNull();
     expect(input.hands[0].children).toHaveLength(0);
   });
+
+  it('tracks visible stylized hands via hasVisibleStylizedHands', () => {
+    const fakeGltf = createFakeHandGltf();
+    vi.spyOn(GLTFLoader.prototype, 'load').mockImplementation(function (
+      this: GLTFLoader,
+      _url,
+      onLoad
+    ) {
+      onLoad(fakeGltf);
+    });
+
+    const input = new Input();
+    inputs.push(input);
+    const spaces = Array.from({length: 4}, () => new WebXRController());
+    const options = new Options().enableHandsVisualization({
+      compositeMode: 'feathered',
+    });
+
+    input.init({
+      systemsGroup: new XRSystems(),
+      options,
+      renderer: {
+        xr: {
+          getController: (index: number) => spaces[index].getTargetRaySpace(),
+          getHand: (index: number) => spaces[index].getHandSpace(),
+        },
+      } as unknown as THREE.WebGLRenderer,
+    });
+
+    expect(input.hasVisibleStylizedHands()).toBe(false);
+
+    const xrInputSource = {
+      handedness: 'left',
+      targetRayMode: 'tracked-pointer',
+      hand: new Map(),
+    } as unknown as XRInputSource;
+    input.hands[0].dispatchEvent({type: 'connected', data: xrInputSource});
+
+    // Loaded on hidden placeholder hand -> still not visible.
+    expect(input.hands[0].visible).toBe(false);
+    expect(input.hasVisibleStylizedHands()).toBe(false);
+
+    // Showing the hand space makes stylized hands visible.
+    input.hands[0].visible = true;
+    expect(input.hasVisibleStylizedHands()).toBe(true);
+
+    // Hiding or disconnecting returns false.
+    input.hands[0].visible = false;
+    expect(input.hasVisibleStylizedHands()).toBe(false);
+  });
 });

@@ -13,6 +13,10 @@ import {ContextOptions} from '../context/ContextOptions';
 import {SceneOptions} from '../context/scene/SceneOptions';
 import {Depth} from '../depth/Depth';
 import {DepthOptions} from '../depth/DepthOptions';
+import {
+  HandFeatherMaskPass,
+  type HandFeatherMaskPassBackend,
+} from '../input/components/HandFeatherMaskPass';
 import {Hands} from '../input/Hands';
 import {GestureRecognition} from '../input/gestures/GestureRecognition';
 import {GestureRecognitionOptions} from '../input/gestures/GestureRecognitionOptions.js';
@@ -223,6 +227,7 @@ export class Core {
   physics?: Physics;
   xrButton?: XRButton;
   effects?: XREffects;
+  private handFeatherMaskPass?: HandFeatherMaskPassBackend;
   ai = new AI();
   poseEstimation?: PoseEstimator;
   gestureRecognition?: GestureRecognition;
@@ -433,6 +438,11 @@ export class Core {
       () => this.uiRenderer.dispose(),
       () => this.splats.dispose(),
       () => this.input.dispose(),
+      () => {
+        const handFeatherMaskPass = this.handFeatherMaskPass;
+        this.handFeatherMaskPass = undefined;
+        handFeatherMaskPass?.dispose();
+      },
       () => this.depth.dispose(),
       () => {
         const lighting = this.lighting;
@@ -676,7 +686,29 @@ export class Core {
         );
         this.assertInitializing();
         this.input.setHandMaterialFactory(createWebGPUHandMeshMaterials);
+        if (
+          options.hands.mesh.compositeMode === 'feathered' &&
+          isWebGPURenderer(this.renderer)
+        ) {
+          const {WebGPUHandFeatherMaskPass} = await import(
+            '../input/components/WebGPUHandFeatherMaskPass'
+          );
+          this.assertInitializing();
+          this.handFeatherMaskPass = new WebGPUHandFeatherMaskPass(
+            options.hands.mesh
+          );
+          this.input.setHandFeatherMaskState(this.handFeatherMaskPass.state);
+        }
       }
+    } else if (
+      options.hands.enabled &&
+      options.hands.visualization &&
+      options.hands.visualizeMeshes &&
+      options.hands.mesh.style === 'outline' &&
+      options.hands.mesh.compositeMode === 'feathered'
+    ) {
+      this.handFeatherMaskPass = new HandFeatherMaskPass(options.hands.mesh);
+      this.input.setHandFeatherMaskState(this.handFeatherMaskPass.state);
     }
     if (typeof window !== 'undefined') {
       this.renderer.setPixelRatio(window.devicePixelRatio);
@@ -1320,6 +1352,14 @@ export class Core {
 
   private renderScene(cameraOverride?: THREE.Camera) {
     const camera = cameraOverride ?? this.camera;
+    if (this.handFeatherMaskPass && !isSerializerRenderer(this.renderer)) {
+      this.handFeatherMaskPass.render(
+        this.renderer,
+        this.scene,
+        camera,
+        this.input.hasVisibleStylizedHands()
+      );
+    }
     if (this.renderSceneOverride) {
       this.renderSceneOverride(this.renderer, this.scene, camera);
     } else if (this.effects) {
