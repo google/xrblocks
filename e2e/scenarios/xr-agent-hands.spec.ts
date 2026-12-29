@@ -1,8 +1,11 @@
 import {test, expect} from '../fixtures/boot';
 import {installEmulatedHeadset} from '../drivers/webxr';
 import type {} from '../../build/xrblocks.js';
-import type {AgentWorld} from '../../build/addons/agenthands/index.js';
-import type {Page} from '@playwright/test';
+import type {
+  AgentGestureAnimator,
+  AgentWorld,
+} from '../../build/addons/agenthands/index.js';
+import type {Page, Route} from '@playwright/test';
 import type {XRDevice} from 'iwer';
 import {Matrix4, Vector3, type WebXRArrayCamera} from 'three';
 
@@ -55,6 +58,98 @@ function rgbProjection() {
     .invert()
     .toArray();
 }
+
+async function requestSpokenReply(page: Page) {
+  await page.addInitScript(() => {
+    Object.assign(window, {
+      SpeechRecognition: class {
+        onresult!: (event: unknown) => void;
+        onend!: () => void;
+        start() {
+          queueMicrotask(() => {
+            this.onresult({
+              resultIndex: 0,
+              results: [{0: {transcript: 'Where is the lamp?'}, isFinal: true}],
+            });
+            this.onend();
+          });
+        }
+      },
+    });
+  });
+  let speech: Route | undefined;
+  let scans = 0;
+  await page.route('https://generativelanguage.googleapis.com/**', (route) => {
+    const {input, response_format} = route.request().postDataJSON();
+    if (response_format?.type === 'audio') {
+      speech = route;
+      return; // Keep the request pending until the test releases it or it aborts.
+    }
+    if (JSON.stringify(input).includes('"type":"image"')) {
+      return route.fulfill(detectionResponse(++scans === 1 ? lamp : '[]'));
+    }
+    return route.fulfill(detectionResponse('[point:lamp] Over there.'));
+  });
+  await openDemo(page);
+  await page.getByRole('button', {name: 'Enter XR', exact: true}).click();
+  const status = page.locator('#status');
+  await expect(status).toContainText('found 1');
+  const talk = page.locator('#talk');
+  await talk.press('Enter');
+  await expect.poll(() => !!speech).toBe(true);
+  return {speech: speech!, status, talk, scan: page.locator('#scan')};
+}
+
+test('Agent Hands keeps the reply and its target until speech ends, then rescans', async ({
+  page,
+}) => {
+  const {speech, status, talk, scan} = await requestSpokenReply(page);
+  await scan.press('Enter');
+  await expect(status).toHaveText('agent: "Over there."');
+  await talk.press('Enter');
+  await expect(status).toContainText('preparing speech');
+
+  // Two seconds of silence, mono 8-bit PCM at 8 kHz.
+  const data = Buffer.concat([
+    Buffer.from(
+      'UklGRqQ+AABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YYA+AAA=',
+      'base64'
+    ),
+    Buffer.alloc(16000, 128),
+  ]).toString('base64');
+  const content = [{type: 'audio', mime_type: 'audio/wav', data}];
+  await speech.fulfill({
+    json: {status: 'completed', steps: [{type: 'model_output', content}]},
+  });
+  await page.waitForFunction(() => {
+    const {agentHandsDemo} = window as Window & {
+      agentHandsDemo?: {animator: AgentGestureAnimator; world: AgentWorld};
+    };
+    const lamp = agentHandsDemo?.world.pointFor('lamp');
+    return lamp && agentHandsDemo?.animator.target?.equals(lamp);
+  });
+  await expect(status).toHaveText('agent: "Over there."');
+  await expect(status).toContainText('no objects found');
+});
+
+test('Agent Hands shows preparation on talk and aborts stalled speech before falling back', async ({
+  page,
+}) => {
+  const {speech, status, talk, scan} = await requestSpokenReply(page);
+  const spoken = await page.evaluateHandle(() => {
+    const replies: string[] = [];
+    speechSynthesis.speak = (utterance) => replies.push(utterance.text);
+    return replies;
+  });
+  await talk.press('Enter');
+  await expect(status).toContainText('preparing speech');
+  await expect.poll(() => speech.request().failure()).not.toBeNull();
+  await expect(status).toContainText('voice unavailable');
+  await expect.poll(() => spoken.jsonValue()).toEqual(['Over there.']);
+  await scan.press('Enter');
+  await expect(status).toContainText('voice unavailable');
+  await expect(status).toContainText('no objects found');
+});
 
 async function expectScanTimeTarget(page: Page, beforeMove: Matrix4) {
   await expect(page.locator('#status')).toContainText('found 1');
