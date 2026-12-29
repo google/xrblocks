@@ -1,25 +1,41 @@
-import * as THREE from 'three';
 import * as xb from 'xrblocks';
 
 const CHIPS_PER_PAGE = 8;
-const SELECTED_BLUE = '#4f8ce0';
-const SELECTED_HOVER_BLUE = '#6ba3ed';
+
+// The palette of the Spatial UI sample (samples/spatial_ui/ui): quiet buttons
+// on a dark card, and a light one where something is selected. Captions are
+// lighter than there, so that they stay readable at a distance.
+const TEXT = '#e1e2e8';
+const SUBTITLE_TEXT = '#c4c6cc';
+const MUTED_TEXT = '#bcbec5';
+const BUTTON_LOOK = {
+  backgroundColor: 'rgba(225, 226, 232, 0.06)',
+  color: TEXT,
+  ':hover': {backgroundColor: 'rgba(225, 226, 232, 0.12)'},
+  ':active': {backgroundColor: 'rgba(225, 226, 232, 0.18)'},
+};
+// Darker than the theme's ink, which washes out in thin strokes on white.
+const SELECTED_LOOK = {
+  backgroundColor: '#e1e2e8',
+  color: '#202124',
+  ':hover': {backgroundColor: '#f0f1f5'},
+  ':active': {backgroundColor: '#d0d2da'},
+};
 
 // Uniform trim applied to every card in `card()`, so the three stay consistent
 // and there is one number to nudge rather than six.
 //
-// The cards were laid out large enough that the two upper ones topped out ~22 cm
-// above eye level, which reads as looming rather than at hand. Scaling and
-// dropping them relative to the user's eye height puts every top edge at or
-// below eye level.
-const CARD_SCALE = 0.85;
-const CARD_Y_OFFSET = -0.1;
 // UICard divides its metric size by `pixelSize` to get the layout box, so
-// scaling the two together leaves the pixel layout — every font size, gap and
-// wrap point — byte-identical, and changes only how large the card renders.
-// Scaling size alone would instead shrink the box under fixed-pixel text and
-// overflow it.
+// scaling the two together leaves the pixel layout (every font size, gap and
+// wrap point) byte-identical, and changes only how large the card renders.
+const CARD_SCALE = 0.9;
 const DEFAULT_PIXEL_SIZE = 0.001;
+// The cards stand on both sides of the head, turned toward the viewer, and far
+// enough back that all of them are in view without turning around. Each side is
+// centered a little below the eyes, which is where reading is comfortable.
+const CARD_X = 0.6;
+const CARD_Z = -0.94;
+const CARD_TURN = 0.48;
 
 function prettify(name) {
   return name
@@ -55,87 +71,93 @@ export class GNMSpatialUI {
     if (this.statusText) this.statusText.text = text || ' ';
   }
 
-  card(name, sizeX, sizeY = 'auto', x, y, z, rotationY) {
+  card(name, width, x, y) {
     const card = new xb.UICard({
-      size: {
-        width: sizeX * CARD_SCALE,
-        height: typeof sizeY === 'number' ? sizeY * CARD_SCALE : sizeY,
-      },
+      size: {width: width * CARD_SCALE, height: 'auto'},
       pixelSize: DEFAULT_PIXEL_SIZE * CARD_SCALE,
       manipulation: {
         actions: {translate: {faceCamera: true}},
         handle: {action: 'translate'},
       },
       edge: true,
+      style: {justifyContent: 'flex-start', gap: 20},
     });
     card.name = name;
-    card.position.set(x, y + CARD_Y_OFFSET, z);
-    card.quaternion.setFromEuler(new THREE.Euler(0, rotationY, 0));
+    card.position.set(x, y, CARD_Z);
+    card.rotation.y = -Math.sign(x) * CARD_TURN;
     (this.scene.stage ?? this.scene).add(card);
     return card;
   }
 
-  header(parent, icon, title) {
-    const row = new xb.UIPanel({
+  header(parent, icon, title, subtitle) {
+    const iconBox = new xb.UIPanel({
       style: {
-        width: '100%',
-        flexDirection: 'row',
+        width: 48,
+        height: 48,
+        justifyContent: 'center',
         alignItems: 'center',
-        gap: 10,
+        flexShrink: 0,
       },
       children: [
-        new xb.UIIcon({
-          icon,
-          style: {width: 26, height: 26, color: '#ffffff'},
-        }),
+        new xb.UIIcon({icon, style: {width: 30, height: 30, color: TEXT}}),
+      ],
+    });
+    const titles = new xb.UIPanel({
+      style: {flexGrow: 1, flexDirection: 'column', alignItems: 'flex-start'},
+      children: [
         new xb.UIText({
           text: title,
-          style: {fontSize: 30, fontWeight: 'bold'},
+          style: {fontSize: 24, lineHeight: '32px', color: TEXT},
+        }),
+        new xb.UIText({
+          text: subtitle,
+          style: {fontSize: 15, lineHeight: '20px', color: SUBTITLE_TEXT},
         }),
       ],
     });
-    parent.add(row);
-  }
-
-  sectionLabel(parent, label) {
     parent.add(
-      new xb.UIText({
-        text: label,
-      })
+      this.panel('row', {gap: 8, alignItems: 'center'}, iconBox, titles)
     );
   }
 
-  row(parent, {gap = 10} = {}) {
-    const row = new xb.UIPanel({
-      style: {
-        width: '100%',
-        flexDirection: 'row',
-        gap,
-        alignItems: 'center',
-      },
+  panel(flexDirection, style, ...children) {
+    return new xb.UIPanel({
+      style: {width: '100%', flexDirection, flexShrink: 0, ...style},
+      children,
     });
-    parent.add(row);
-    return row;
   }
 
-  button(parent, label, {onClick}) {
+  /** Adds a caption with a group of controls below it, and returns the group. */
+  section(parent, label) {
+    const group = this.panel('column', {gap: 10});
+    if (label) {
+      group.add(
+        new xb.UIText({
+          text: label,
+          style: {fontSize: 14, lineHeight: '20px', color: MUTED_TEXT},
+        })
+      );
+    }
+    parent.add(group);
+    return group;
+  }
+
+  /** Wraps a UIButton with the two states used here. */
+  button(options, style, look = BUTTON_LOOK) {
     const button = new xb.UIButton({
-      label,
-      onClick,
+      ...options,
       style: {
         flexGrow: 1,
-        ':hover': {color: xb.ui.theme.colors.text},
+        flexBasis: 0,
+        fontWeight: 'medium',
+        ...style,
+        ...look,
       },
     });
-    parent.add(button);
     return {
       button,
       setToggled(toggled) {
-        button.style.backgroundColor = toggled ? SELECTED_BLUE : undefined;
-        button.style.color = toggled ? '#ffffff' : undefined;
-        button.style[':hover'] = toggled
-          ? {backgroundColor: SELECTED_HOVER_BLUE, color: '#ffffff'}
-          : {color: xb.ui.theme.colors.text};
+        Object.assign(button.style, toggled ? SELECTED_LOOK : BUTTON_LOOK);
       },
       setLabel(value) {
         button.label = value;
@@ -143,107 +165,184 @@ export class GNMSpatialUI {
     };
   }
 
+  /**
+   * Adds equally wide buttons in rows that share their outer corners. Entries
+   * are [label, onClick] pairs.
+   */
+  buttonGrid(parent, columns, entries) {
+    const rowCount = Math.ceil(entries.length / columns);
+    const grid = this.panel('column', {gap: 4});
+    const buttons = entries.map(([label, onClick], index) => {
+      const column = index % columns;
+      const row = Math.floor(index / columns);
+      if (column === 0) grid.add(this.panel('row', {gap: 4}));
+      const radius = (isOuter) => (isOuter ? 16 : 4);
+      const isLeft = column === 0;
+      const isRight = column === columns - 1;
+      const entry = this.button(
+        {label, onClick},
+        {
+          height: 44,
+          paddingLeft: 4,
+          paddingRight: 4,
+          fontSize: 15,
+          whiteSpace: 'nowrap',
+          borderTopLeftRadius: radius(isLeft && row === 0),
+          borderTopRightRadius: radius(isRight && row === 0),
+          borderBottomLeftRadius: radius(isLeft && row === rowCount - 1),
+          borderBottomRightRadius: radius(isRight && row === rowCount - 1),
+        }
+      );
+      grid.children.at(-1).add(entry.button);
+      return entry;
+    });
+    parent.add(grid);
+    return buttons;
+  }
+
+  /** Adds a main action (light) with a quieter one beside it. */
+  actions(parent, [label, onClick], [quietLabel, onQuietClick]) {
+    parent.add(
+      this.panel(
+        'row',
+        {gap: 8},
+        this.button({label, onClick}, {}, SELECTED_LOOK).button,
+        this.button({label: quietLabel, onClick: onQuietClick}).button
+      )
+    );
+  }
+
+  /** Adds a grid of on/off buttons that follow the state of the scene. */
+  toggleGrid(parent, columns, specifications) {
+    const buttons = this.buttonGrid(
+      parent,
+      columns,
+      specifications.map(([label, getValue, setValue]) => [
+        label,
+        () => {
+          setValue(!getValue());
+          this.update();
+        },
+      ])
+    );
+    buttons.forEach((button, index) =>
+      this.toggles.push({button, getValue: specifications[index][1]})
+    );
+  }
+
   buildSampleCard() {
-    const card = this.card('GNMSample', 0.6, 'auto', -0.62, -0.18, -0.46, 0.6);
-    this.header(card, 'face', 'GNM Sample');
-    this.sectionLabel(card, 'IDENTITY');
+    const card = this.card('GNMSample', 0.6, -CARD_X, -0.1);
+    this.header(card, 'face', 'Sample', 'New faces and expressions');
 
-    const genderRow = this.row(card);
-    this.recipeButtons.gender = [
-      ['Female', 0],
-      ['Male', 1],
-      ['Mix', -1],
-    ].map(([label, index]) =>
-      this.button(genderRow, label, {
-        onClick: () => this.pickGender(index),
-      })
+    const identity = this.section(card, 'Identity');
+    this.recipeButtons.gender = this.buttonGrid(identity, 3, [
+      ['Female', () => this.pickGender(0)],
+      ['Male', () => this.pickGender(1)],
+      ['Mix', () => this.pickGender(-1)],
+    ]);
+    this.recipeButtons.ethnicity = this.buttonGrid(identity, 5, [
+      ['Mid-East', () => this.pickEthnicity(0)],
+      ['Asian', () => this.pickEthnicity(1)],
+      ['White', () => this.pickEthnicity(2)],
+      ['Black', () => this.pickEthnicity(3)],
+      ['Mix', () => this.pickEthnicity(-1)],
+    ]);
+    this.actions(
+      identity,
+      ['New face', () => this.sampleIdentity()],
+      [
+        'Template',
+        () => {
+          this.model.resetIdentity();
+          this.scene.onModelChanged?.();
+          this.scene._emitStatus('template (mean) face');
+        },
+      ]
     );
 
-    const ethnicityRow = this.row(card, {gap: 8});
-    this.recipeButtons.ethnicity = [
-      ['Mid-East', 0],
-      ['Asian', 1],
-      ['White', 2],
-      ['Black', 3],
-      ['Mix', -1],
-    ].map(([label, index]) =>
-      this.button(ethnicityRow, label, {
-        onClick: () => this.pickEthnicity(index),
-      })
-    );
-
-    const identityActions = this.row(card);
-    this.button(identityActions, 'New face', {
-      onClick: () => this.sampleIdentity(),
-    });
-    this.button(identityActions, 'Template', {
-      onClick: () => {
-        this.model.resetIdentity();
-        this.scene.onModelChanged?.();
-        this.scene._emitStatus('template (mean) face');
-      },
-    });
-
-    this.sectionLabel(card, 'EXPRESSION');
+    const expression = this.section(card, 'Expression');
     const classes = this.samplers.expressionClasses;
-    for (let rowIndex = 0; rowIndex < CHIPS_PER_PAGE / 4; rowIndex++) {
-      const chipRow = this.row(card, {gap: 8});
-      for (let column = 0; column < 4; column++) {
-        const chip = this.button(chipRow, ' ', {
-          onClick: () => {
-            if (chip.classIndex === undefined || chip.classIndex < 0) return;
-            this.scene.sampleExpression(chip.classIndex, 0.9);
-            this.scene._emitStatus(
-              `expression: ${classes[chip.classIndex].replace(/_/g, ' ')}`
-            );
-          },
-        });
-        this.chips.push(chip);
-      }
-    }
+    this.chips = this.buttonGrid(
+      expression,
+      4,
+      Array.from({length: CHIPS_PER_PAGE}, (_, index) => [
+        ' ',
+        () => {
+          const {classIndex} = this.chips[index];
+          if (classIndex < 0) return;
+          this.scene.sampleExpression(classIndex, 0.9);
+          this.scene._emitStatus(
+            `expression: ${classes[classIndex].replace(/_/g, ' ')}`
+          );
+        },
+      ])
+    );
 
     const pageCount = Math.ceil(classes.length / CHIPS_PER_PAGE);
-    const pager = this.row(card);
-    this.button(pager, '<', {
-      onClick: () => {
-        this.chipPage = (this.chipPage + pageCount - 1) % pageCount;
-        this.renderChipPage();
-      },
-    });
+    const turnPage = (step) => {
+      this.chipPage = (this.chipPage + step + pageCount) % pageCount;
+      this.renderChipPage();
+    };
+    const pagerStyle = {height: 40, flexGrow: 0, flexBasis: 88};
     this.pageText = new xb.UIText({
       text: ' ',
       style: {
-        textAlign: 'center',
         flexGrow: 1,
+        textAlign: 'center',
+        fontSize: 14,
+        color: MUTED_TEXT,
       },
     });
-    pager.add(this.pageText);
-    this.button(pager, '>', {
-      onClick: () => {
-        this.chipPage = (this.chipPage + 1) % pageCount;
-        this.renderChipPage();
-      },
-    });
-
-    const expressionActions = this.row(card);
-    this.button(expressionActions, 'Random blend', {
-      onClick: () => {
-        this.scene.sampleRandomExpression(0.9);
-        this.scene._emitStatus('random expression blend');
-      },
-    });
-    this.button(expressionActions, 'Neutral', {
-      onClick: () => {
-        this.model.resetExpression();
-        this.scene.onModelChanged?.();
-        this.scene._emitStatus('neutral expression');
-      },
-    });
+    expression.add(
+      this.panel(
+        'row',
+        {gap: 8, alignItems: 'center'},
+        this.button(
+          {
+            icon: 'chevron_left',
+            ariaLabel: 'Previous expressions',
+            onClick: () => turnPage(-1),
+          },
+          pagerStyle
+        ).button,
+        this.pageText,
+        this.button(
+          {
+            icon: 'chevron_right',
+            ariaLabel: 'More expressions',
+            onClick: () => turnPage(1),
+          },
+          pagerStyle
+        ).button
+      )
+    );
+    this.actions(
+      expression,
+      [
+        'Random blend',
+        () => {
+          this.scene.sampleRandomExpression(0.9);
+          this.scene._emitStatus('random expression blend');
+        },
+      ],
+      [
+        'Neutral',
+        () => {
+          this.model.resetExpression();
+          this.scene.onModelChanged?.();
+          this.scene._emitStatus('neutral expression');
+        },
+      ]
+    );
 
     this.statusText = new xb.UIText({
-      text: ' ',
+      text: 'A research model. See github.com/google/gnm for its limits.',
       style: {
+        width: '100%',
         textAlign: 'center',
+        fontSize: 14,
+        lineHeight: '20px',
+        color: MUTED_TEXT,
       },
     });
     card.add(this.statusText);
@@ -251,11 +350,11 @@ export class GNMSpatialUI {
   }
 
   buildMotionCard() {
-    const card = this.card('GNMMotion', 0.52, 'auto', 0.62, 0.02, -0.46, -0.6);
-    this.header(card, 'animation', 'Motion');
+    const card = this.card('GNMMotion', 0.52, CARD_X, 0.1);
+    this.header(card, 'animation', 'Motion', 'What the head does by itself');
 
     const scene = this.scene;
-    const specifications = [
+    this.toggleGrid(card, 2, [
       [
         'Eyes follow',
         () => scene.eyesFollowCamera,
@@ -274,56 +373,48 @@ export class GNMSpatialUI {
         () => scene.turntable,
         (value) => (scene.turntable = value),
       ],
-    ];
-    for (let index = 0; index < specifications.length; index += 2) {
-      const controls = this.row(card);
-      for (const [label, getValue, setValue] of specifications.slice(
-        index,
-        index + 2
-      )) {
-        const button = this.button(controls, label, {
-          onClick: () => {
-            setValue(!getValue());
-            this.update();
-          },
-        });
-        this.toggles.push({button, getValue});
-      }
-    }
-
-    const actions = this.row(card);
-    this.button(actions, 'Reset pose', {
-      onClick: () => {
-        this.model.resetPose();
-        scene._smoothedRotations.fill(0);
-        scene.onModelChanged?.();
-      },
-    });
-    this.button(actions, 'Neutral all', {
-      onClick: () => {
-        scene.resetToNeutral();
-        this.update();
-      },
-    });
+    ]);
+    this.actions(
+      card,
+      [
+        'Neutral all',
+        () => {
+          scene.resetToNeutral();
+          this.update();
+        },
+      ],
+      [
+        'Reset pose',
+        () => {
+          this.model.resetPose();
+          scene._smoothedRotations.fill(0);
+          scene.onModelChanged?.();
+        },
+      ]
+    );
   }
 
   buildViewCard() {
-    const card = this.card('GNMView', 0.52, 'auto', 0.64, -0.42, -0.46, -0.6);
-    this.header(card, 'visibility', 'View');
+    const card = this.card('GNMView', 0.52, CARD_X, -0.26);
+    this.header(card, 'visibility', 'View', 'Materials, overlays and camera');
 
     const scene = this.scene;
-    const modeRow = this.row(card, {gap: 8});
+    const surface = this.section(card);
     const modes = [
       ['studio', 'Studio'],
       ['clay', 'Clay'],
       ['normals', 'Normals'],
       ['regions', 'Regions'],
+      ['texture', 'Mona Lisa'],
     ];
-    modes.push(['texture', 'Mona Lisa']);
-    for (const [mode, label] of modes) {
-      const button = this.button(modeRow, label, {
-        onClick: async () => {
+    const modeButtons = this.buttonGrid(
+      surface,
+      modes.length,
+      modes.map(([mode, label], index) => [
+        label,
+        async () => {
           if (mode === 'texture' && !scene.canShowTexture()) {
+            const button = modeButtons[index];
             button.setLabel('Loading…');
             const loaded = await scene.loadTexture(
               scene.skinTextureUrls,
@@ -335,11 +426,13 @@ export class GNMSpatialUI {
           scene.setMaterialMode(mode);
           this.update();
         },
-      });
-      this.modeButtons.push({button, mode});
-    }
-
-    const specifications = [
+      ])
+    );
+    this.modeButtons = modes.map(([mode], index) => ({
+      button: modeButtons[index],
+      mode,
+    }));
+    this.toggleGrid(surface, 2, [
       [
         'Wireframe',
         () => scene.wireframe.visible,
@@ -360,68 +453,59 @@ export class GNMSpatialUI {
         () => !scene.visibleComponents[0],
         (value) => scene.setComponentVisible(0, !value),
       ],
-    ];
-    for (let index = 0; index < specifications.length; index += 2) {
-      const controls = this.row(card);
-      for (const [label, getValue, setValue] of specifications.slice(
-        index,
-        index + 2
-      )) {
-        const button = this.button(controls, label, {
-          onClick: () => {
-            setValue(!getValue());
+    ]);
+
+    const camera = this.section(card, 'Your face');
+    [this.cameraButton, this.switchCameraButton, this.fitIdentityButton] =
+      this.buttonGrid(camera, 3, [
+        [
+          'Start camera',
+          async () => {
+            const fitter = this.scene.faceFitter;
+            if (!fitter) return;
+            if (fitter.tracking) {
+              fitter.stopCamera();
+            } else {
+              try {
+                await fitter.startCamera();
+              } catch (error) {
+                console.error('[gnm] camera failed', error);
+                this.scene._emitStatus(`camera failed: ${error.message}`);
+              }
+            }
             this.update();
           },
-        });
-        this.toggles.push({button, getValue});
-      }
-    }
-    this.sectionLabel(card, 'CAMERA');
-    const cameraRow = this.row(card, {gap: 8});
-    this.cameraButton = this.button(cameraRow, 'Start camera', {
-      onClick: async () => {
-        const fitter = this.scene.faceFitter;
-        if (!fitter) return;
-        if (fitter.tracking) {
-          fitter.stopCamera();
-        } else {
-          try {
-            await fitter.startCamera();
-          } catch (error) {
-            console.error('[gnm] camera failed', error);
-            this.scene._emitStatus(`camera failed: ${error.message}`);
-          }
-        }
-        this.update();
-      },
-    });
-    this.switchCameraButton = this.button(cameraRow, 'Switch camera', {
-      onClick: async () => {
-        const fitter = this.scene.faceFitter;
-        if (!fitter) return;
-        try {
-          await fitter.switchCamera();
-        } catch (error) {
-          console.error('[gnm] switch camera failed', error);
-          this.scene._emitStatus(`switch camera failed: ${error.message}`);
-        }
-        this.update();
-      },
-    });
-    this.fitIdentityButton = this.button(cameraRow, 'Fit identity', {
-      onClick: () => {
-        const fitter = this.scene.faceFitter;
-        if (!fitter) return;
-        try {
-          fitter.fitIdentityFromCamera();
-          this.scene.onModelChanged?.();
-        } catch (error) {
-          console.error('[gnm] fit identity failed', error);
-          this.scene._emitStatus(error.message);
-        }
-        this.update();
-      },
-    });
+        ],
+        [
+          'Switch camera',
+          async () => {
+            const fitter = this.scene.faceFitter;
+            if (!fitter) return;
+            try {
+              await fitter.switchCamera();
+            } catch (error) {
+              console.error('[gnm] switch camera failed', error);
+              this.scene._emitStatus(`switch camera failed: ${error.message}`);
+            }
+            this.update();
+          },
+        ],
+        [
+          'Fit identity',
+          () => {
+            const fitter = this.scene.faceFitter;
+            if (!fitter) return;
+            try {
+              fitter.fitIdentityFromCamera();
+              this.scene.onModelChanged?.();
+            } catch (error) {
+              console.error('[gnm] fit identity failed', error);
+              this.scene._emitStatus(error.message);
+            }
+            this.update();
+          },
+        ],
+      ]);
   }
 
   pickGender(index) {

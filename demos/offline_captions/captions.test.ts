@@ -74,6 +74,16 @@ describe('CaptionLog translations', () => {
     expect(log.render()).toBe('Good morning.\nSee you soon.\nand then …');
   });
 
+  it('keeps the marker outside Arabic text with Latin gate codes and times', () => {
+    const log = new CaptionLog();
+    log.finalize(1, 'Board at gate B12 at 10:30.');
+    log.setShowTranslations(true);
+    log.setTranslation(1, 'الصعود من البوابة B12 الساعة 10:30.');
+    expect(log.render()).toBe(
+      'Board at gate B12 at 10:30.\n→ \u2067الصعود من البوابة B12 الساعة 10:30.\u2069'
+    );
+  });
+
   it('ignores translations for unknown or empty lines', () => {
     const log = new CaptionLog();
     log.setShowTranslations(true);

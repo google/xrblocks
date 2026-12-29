@@ -21,9 +21,10 @@
  * - **Ticked by the scene, not by requestAnimationFrame.** window.rAF does not
  *   fire inside an immersive WebXR session, so a self-driven loop would stop
  *   the moment the user entered XR. `GNMScene.update` runs in both.
- * - **Only 20 expression components are solved.** Measured on this model,
- *   `setExpressionVector` costs ~2 ms at 20 non-zero coefficients and ~20 ms at
- *   237, because it re-accumulates a 53,463-float displacement per component.
+ * - **Only 20 expression components are solved.** Measured on this model (in
+ *   Chrome on a desktop), `setExpressionVector` costs ~0.3 ms at 20 non-zero
+ *   coefficients and ~3 ms at 237, because it re-accumulates a 53,463-float
+ *   displacement from the parts of each component that are not zero.
  *   The eye regions are capped hardest, and lose least: geometric eyelid
  *   tracking is weak regardless — the honest fix is the ARKit blendshapes,
  *   which are surfaced in the readout but not yet mapped onto this basis.
@@ -99,6 +100,10 @@ export class GNMFaceFitter {
     this._previewContext = null;
     this._lastVideoTime = -1;
     this._lastFrame = null;
+    this._isDetecting = false;
+    this._isTickDue = false;
+    /** The camera picture that is being tracked, which the preview shows. */
+    this._picture = document.createElement('canvas');
     this._loading = null;
     this._smoothedGaze = {x: 0, y: 0};
   }
@@ -254,8 +259,6 @@ export class GNMFaceFitter {
       this.facingMode = settings.facingMode;
     }
 
-    await this.tracker.beginVideo();
-
     this.source = {
       kind: 'camera',
       video,
@@ -385,13 +388,18 @@ export class GNMFaceFitter {
   // ------------------------------------------------------------------- tick --
 
   /**
-   * Solves one camera frame. Called from `GNMScene.update`, so it keeps running
-   * inside an immersive session where window.requestAnimationFrame does not
-   * fire.
+   * Sends the next camera frame to the tracker. Called from `GNMScene.update`,
+   * so it keeps running inside an immersive session where
+   * window.requestAnimationFrame does not fire.
    */
   tick() {
     if (!this.tracking || this.source?.kind !== 'camera') return;
-    const video = this.source.video;
+    // Remembered, so that the next frame follows as soon as the tracker is done
+    // and not a rendered frame later.
+    this._isTickDue = this._isDetecting;
+    if (this._isDetecting) return;
+    const source = this.source;
+    const video = source.video;
     if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
 
     // The camera runs at ~30 fps and the page renders at 60+, so solving per
@@ -399,16 +407,32 @@ export class GNMFaceFitter {
     if (video.currentTime === this._lastVideoTime) return;
     this._lastVideoTime = video.currentTime;
 
-    this.source.width = video.videoWidth;
-    this.source.height = video.videoHeight;
-
-    let frame = null;
-    try {
-      frame = this.tracker.detectVideo(video, performance.now());
-    } catch (error) {
-      console.warn('[gnm] face detection failed', error);
-      return;
+    source.width = video.videoWidth;
+    source.height = video.videoHeight;
+    // A copy, so that the preview can draw the landmarks on their own picture.
+    // By the time they arrive, the video has moved on.
+    const picture = this._picture;
+    if (picture.width !== source.width || picture.height !== source.height) {
+      picture.width = source.width;
+      picture.height = source.height;
     }
+    picture.getContext('2d').drawImage(video, 0, 0);
+
+    this._isDetecting = true;
+    this.tracker
+      .detectVideo(picture, performance.now())
+      .then((frame) => {
+        if (this.tracking && this.source === source) this._follow(frame);
+      })
+      .catch((error) => console.warn('[gnm] face detection failed', error))
+      .finally(() => {
+        this._isDetecting = false;
+        if (this._isTickDue) this.tick();
+      });
+  }
+
+  /** Solves one tracked camera frame, or shows that there was no face in it. */
+  _follow(frame) {
     if (frame) {
       this._lastFrame = frame;
       const solution = this._ensureRetargeter().solve(
@@ -495,7 +519,7 @@ export class GNMFaceFitter {
       context.translate(width, 0);
       context.scale(-1, 1);
     }
-    const image = source.kind === 'camera' ? source.video : source.bitmap;
+    const image = source.kind === 'camera' ? this._picture : source.bitmap;
     if (image) context.drawImage(image, 0, 0, width, height);
 
     if (frame) {
