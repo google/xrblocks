@@ -100,6 +100,7 @@ export class Input {
   private handMaterialFactory?: HandMeshMaterialFactory;
   private readonly handMeshVisualHandles = new Set<HandMeshVisualHandle>();
   private readonly handModelCleanups: Array<() => void> = [];
+  hasPlaceholderHandMeshes = false;
   private readonly raySourceInputs: RaySourceInput[] = [];
   private readonly raySourceSlots = new Map<Controller, RaySourceInput>();
   private readonly directTouchInputs: DirectTouchInput[] = [];
@@ -241,6 +242,7 @@ export class Input {
 
           this.handModelCleanups.push(() => {
             handVisualsDisposed = true;
+            this.hasPlaceholderHandMeshes = false;
           });
 
           // Attach stylized mesh visuals to native XR hand spaces and desktop
@@ -251,6 +253,7 @@ export class Input {
             ...this.controllerHands,
           ];
           if (useStylizedMesh) {
+            this.hasPlaceholderHandMeshes = true;
             for (const placeholder of this.placeholderHands) {
               this.activeControllers.add(placeholder);
               visualHandSpaces.push(placeholder);

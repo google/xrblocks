@@ -54,4 +54,44 @@ describe('SimulatorHands', () => {
 
     expect(() => simulatorHands.dispose()).not.toThrow();
   });
+
+  it('hides raw hand meshes when placeholder hand meshes are active', () => {
+    const controllerState = new SimulatorControllerState();
+    const simulatorScene = new THREE.Scene();
+    const simulatorHands = new SimulatorHands(controllerState, simulatorScene);
+
+    simulatorHands.leftHand = new THREE.Group();
+    simulatorHands.rightHand = new THREE.Group();
+    simulatorHands.input = {
+      hands: [],
+      hasPlaceholderHandMeshes: true,
+    } as unknown as Input;
+
+    simulatorHands.showHands();
+
+    expect(simulatorHands.leftController.visible).toBe(true);
+    expect(simulatorHands.rightController.visible).toBe(true);
+    expect(simulatorHands.leftHand.visible).toBe(false);
+    expect(simulatorHands.rightHand.visible).toBe(false);
+  });
+
+  it('shows raw hand meshes when placeholder hand meshes are inactive', () => {
+    const controllerState = new SimulatorControllerState();
+    const simulatorScene = new THREE.Scene();
+    const simulatorHands = new SimulatorHands(controllerState, simulatorScene);
+
+    simulatorHands.leftHand = new THREE.Group();
+    simulatorHands.rightHand = new THREE.Group();
+    simulatorHands.leftHand.visible = false;
+    simulatorHands.rightHand.visible = false;
+    simulatorHands.input = {
+      hands: [],
+      hasPlaceholderHandMeshes: false,
+    } as unknown as Input;
+
+    simulatorHands.showHands();
+
+    expect(simulatorHands.leftHand.visible).toBe(true);
+    expect(simulatorHands.rightHand.visible).toBe(true);
+  });
 });
