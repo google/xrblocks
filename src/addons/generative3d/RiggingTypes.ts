@@ -1,5 +1,5 @@
 import type * as THREE from 'three';
-import type {GeminiThinkingLevel} from 'xrblocks';
+import type {AI, GeminiThinkingLevel, GeminiUsageMetadata} from 'xrblocks';
 
 import type {
   Generated3DObjectResult,
@@ -543,6 +543,70 @@ export interface RiggedMeshResult {
   dispose(): void;
 }
 
+/** Ground-plane contact constraint mode for {@link enforceClipGroundContact}. */
+export type GroundContactMode = 'plant' | 'clamp' | 'none';
+
+export interface GroundContactOptions {
+  /**
+   * Contact constraint mode:
+   * - `'plant'`: shifts root along `frame.up` so stance feet/legs sit flush on
+   *   `restGroundY` every frame (zero clipping and zero floating), with bounded
+   *   front-vs-back pitch leveling on grounded multi-legged locomotion and
+   *   upward tail counter-pitch if the tail dips below the floor.
+   * - `'clamp'`: shifts root upward only when the lowest vertex dips below
+   *   `restGroundY` (preserves airborne/swimming lift while preventing floor
+   *   clipping).
+   * - `'none'`: no-op.
+   * Defaults to `'plant'`.
+   */
+  mode?: GroundContactMode;
+  /** Optional explicit ground height along `frame.up` (defaults to immutable bind-pose minimum stance height). */
+  groundY?: number;
+  /** Apply bounded front-vs-back root pitch leveling on multi-legged grounded gaits. Defaults to `true`. */
+  levelFrontBack?: boolean;
+  /** Maximum root pitch leveling adjustment in degrees. Defaults to `28`. */
+  maxLevelPitchDeg?: number;
+  /** Root pitch magnitude (deg) above which deliberate rear-ups skip front-vs-back leveling. Defaults to `22`. */
+  rearUpPitchThresholdDeg?: number;
+  /** Counter-pitch `tail_1` gently upward if tail vertices dip below `restGroundY` after planting. Defaults to `true`. */
+  avoidTailFloorClipping?: boolean;
+  /** Optional prompt or action label used to preserve intentional rear-ups/waves. */
+  actionPrompt?: string;
+}
+
+export interface GroundContactResult {
+  clip: THREE.AnimationClip;
+  mode: GroundContactMode;
+  restGroundY: number;
+  minHeightBefore: number;
+  minHeightAfter: number;
+  maxPenetrationBefore: number;
+  maxPenetrationAfter: number;
+  maxShiftApplied: number;
+  framesAdjusted: number;
+}
+
+export interface GroundContactAudit {
+  restGroundY: number;
+  minHeight: number;
+  maxHeight: number;
+  maxPenetration: number;
+  maxHoverClearance: number;
+  stanceMaxClearance: number;
+  frontFootMaxClearance: number | null;
+  backFootMaxClearance: number | null;
+  worstTime: number;
+  samplesEvaluated: number;
+}
+
+/** Immutable local & canonical bind-space transform derived from `skeleton.boneInverses`. */
+export interface BindBoneTransform {
+  position: THREE.Vector3;
+  quaternion: THREE.Quaternion;
+  scale: THREE.Vector3;
+  worldPosition: THREE.Vector3;
+}
+
 export interface AnimationClipBundle {
   clips: THREE.AnimationClip[];
   clipMap: Record<string, THREE.AnimationClip>;
@@ -564,6 +628,7 @@ export type AutoRigStage =
   | 'regressing'
   | 'triangulating'
   | 'skinning'
+  | 'animating'
   | 'complete';
 
 export interface AutoRigProgress {
@@ -619,6 +684,10 @@ export interface AutoRigOptions {
   captureOptions?: CalibratedCaptureOptions;
   /** Skinning parameters passed to {@link autoSkinMesh}. */
   skinOptions?: AutoSkinOptions;
+  /** Optional natural-language motion prompt synthesized immediately after rigging. */
+  initialMotionPrompt?: string | null;
+  /** Optional motion synthesis options applied when `initialMotionPrompt` is provided. */
+  initialMotionOptions?: GenerateMotionOptions;
   /** Whether to create an attached {@link XRaySkeletonOverlay}. Defaults to `true`. */
   createXRayOverlay?: boolean;
   /** Optional cancellation signal. */
@@ -630,6 +699,10 @@ export interface AutoRigOptions {
 export interface AutoRigDeps {
   /** Custom multimodal JSON generator (bypasses network calls in unit tests). */
   generateJson?: VisionJsonGenerator;
+  /** Custom motion synthesis model caller (bypasses network calls in unit tests). */
+  callMotionModel?: MotionModelCaller;
+  /** Custom motion idea caller (bypasses network calls in unit tests). */
+  callIdeaModel?: MotionIdeaCaller;
   /** Custom data-URL image decoder (defaults to browser 2D canvas `decodeImageDataUrl`). */
   decodeImage?: (dataUrl: string, signal?: AbortSignal) => Promise<RgbaBuffer>;
   /** Custom `fetch` implementation. */
@@ -642,15 +715,387 @@ export interface AutoRigResult {
   animations: AnimationClipBundle;
   mixer: THREE.AnimationMixer;
   xrayOverlay: XRaySkeletonOverlay | null;
+  /** Up to 2 representative reference views cached from rigging for prompt-driven motion synthesis. */
+  referenceImages: NormalizedReferenceImage[];
   /** Plays a named clip (defaults to `animations.defaultClipName`) with optional crossfade. */
   playClip(
     clipName?: string,
     fadeSeconds?: number
   ): THREE.AnimationAction | null;
+  /**
+   * Synthesizes a new looping `THREE.AnimationClip` from a natural-language
+   * motion prompt, registers it on this session, and smoothly cross-fades into
+   * it without interrupting playback while pending.
+   */
+  generateMotion(
+    actionPrompt: string,
+    options?: GenerateMotionOptions
+  ): Promise<MotionGenerationResult>;
+  /**
+   * Suggests a fresh creature-specific motion prompt via `gemini-helium`
+   * (`'minimal'` thinking), gracefully falling back to a topology preset if
+   * offline or on transient API errors.
+   */
+  suggestMotionIdea(
+    options?: Omit<MotionIdeaOptions, 'ai'>
+  ): Promise<MotionIdeaResult>;
   /** Stops active clips and resets bones to bind pose. */
   resetToBindPose(): void;
   /** Advances the `AnimationMixer` and synchronizes `xrayOverlay` if active. */
   update(deltaSeconds: number): void;
   /** Releases all rigged meshes, materials, mixer bindings, and X-ray overlay resources. */
   dispose(): void;
+}
+
+// ============================================================================
+// Prompt-Driven Skeletal Motion Synthesis Types
+// ============================================================================
+
+/** Concrete JSON animation representation compiled by {@link MotionCompiler}. */
+export type MotionRepresentation = 'keyframes' | 'harmonic';
+
+/** Representation selector accepting `'auto'` prompt-aware routing. */
+export type MotionRepresentationChoice = 'auto' | MotionRepresentation;
+
+/** Ground-contact constraint selector accepting `'auto'` prompt-aware routing. */
+export type MotionGroundContactChoice = 'auto' | GroundContactMode;
+
+/** Flexible reference view input accepted by {@link generateMotion}. */
+export type MotionReferenceImageInput =
+  | string
+  | {
+      label?: string;
+      name?: string;
+      base64?: string | null;
+      imageBase64?: string | null;
+      mimeType?: string;
+      imageMimeType?: string;
+      dataUrl?: string;
+    };
+
+/** Normalized inline reference image payload. */
+export interface NormalizedReferenceImage {
+  label: string;
+  mimeType: string;
+  base64: string;
+}
+
+/** Normalized per-bone geometry & semantic metadata extracted from a rig. */
+export interface RigBoneDescriptor {
+  name: string;
+  parent: string | null;
+  chain: string;
+  chainIndex: number;
+  chainLength: number;
+  head: THREE.Vector3;
+  tail: THREE.Vector3;
+  restQuat: THREE.Quaternion;
+  /** Bind-pose orientation in canonical character space (`root -> ... -> bone`). */
+  restWorldQuat: THREE.Quaternion;
+  restPosNorm: Vec3;
+  restDir: Vec3;
+  lengthNorm: number;
+}
+
+/** High-level morphological summary included in motion synthesis prompts. */
+export interface RigPostureSummary {
+  topologyMode: string;
+  isQuadruped: boolean;
+  hasWings: boolean;
+  hasTail: boolean;
+  numBones: number;
+  wingRestElevDeg: {l: number | null; r: number | null} | null;
+}
+
+/** Unified, self-contained rig descriptor extracted from a live rig or skeleton data. */
+export interface RigDescriptor {
+  rootBoneName: string;
+  rootRestPos: THREE.Vector3;
+  frame: Pick<CharacterFrame, 'up' | 'left' | 'right' | 'forward'>;
+  charExtent: number;
+  charHeight: number;
+  bones: RigBoneDescriptor[];
+  boneMap: Map<string, RigBoneDescriptor>;
+  normalizedNameLookup: Map<string, string>;
+  chains: Record<string, string[]>;
+  postureSummary: RigPostureSummary;
+}
+
+/** Per-axis physiological rotation bounds in degrees (`[minDeg, maxDeg]`). */
+export interface MotionAxisLimits {
+  pitch: [number, number];
+  yaw: [number, number];
+  roll: [number, number];
+}
+
+export interface MotionClampedSample {
+  label: string;
+  raw: number;
+  clamped: number;
+}
+
+/** Sanitization & guardrail telemetry captured while compiling a motion plan. */
+export interface MotionSanitizeStats {
+  unknownBonesDropped: string[];
+  unknownChainsDropped?: string[];
+  clampCount: number;
+  cumulativeChainClamps: number;
+  maxPreClampAngleDeg: number;
+  clampedSamples: MotionClampedSample[];
+  rawKeyframeCount?: number;
+  sanitizedKeyframeCount?: number;
+  rawLoopQuatErrorDeg: number;
+  rawLoopPosErrorFrac: number;
+}
+
+export interface MotionKeyframePose {
+  phase: number;
+  label: string;
+  root_offset: Vec3;
+  bones: Record<string, Vec3>;
+}
+
+export interface SanitizedKeyframePlan {
+  representation: 'keyframes';
+  clip_name: string;
+  duration_sec: number;
+  description: string;
+  keyframes: MotionKeyframePose[];
+}
+
+export interface MotionHarmonicChannel {
+  base: number;
+  amp: number;
+  freq: number;
+  phase: number;
+  amp2: number;
+  phase2: number;
+  lag_per_bone: number;
+  amp_growth: number;
+}
+
+export interface MotionAxisChannels {
+  pitch: MotionHarmonicChannel | null;
+  yaw: MotionHarmonicChannel | null;
+  roll: MotionHarmonicChannel | null;
+}
+
+export interface SanitizedHarmonicPlan {
+  representation: 'harmonic';
+  clip_name: string;
+  duration_sec: number;
+  description: string;
+  root: {
+    left: MotionHarmonicChannel | null;
+    up: MotionHarmonicChannel | null;
+    forward: MotionHarmonicChannel | null;
+  };
+  chains: Record<string, MotionAxisChannels>;
+  bones: Record<string, MotionAxisChannels>;
+}
+
+export type SanitizedMotionPlan = SanitizedKeyframePlan | SanitizedHarmonicPlan;
+
+/** Online track loop-continuity & LBS mesh edge-stretch deformation audit. */
+export interface ClipDeformationAudit {
+  clipName: string;
+  durationSec: number;
+  trackCount: number;
+  finalLoopQuatErrorDeg: number;
+  finalLoopPosError: number;
+  quatHemisphereFlips: number;
+  maxBoneAngleDeg: number;
+  meshAudited: boolean;
+  maxEdgeStretch: number | null;
+  p99EdgeStretch: number | null;
+  minEdgeRatio: number | null;
+  maxEdgesGt2x: number | null;
+  maxEdgesGt2_5x: number | null;
+  worstFrame: number | null;
+  worstEdgeBones: {
+    u: Array<[string, number]>;
+    v: Array<[string, number]>;
+  } | null;
+  auditMs: number;
+}
+
+/** Custom model caller callback for dependency injection and offline testing. */
+export type MotionModelCaller = (request: {
+  prompt: string;
+  images: NormalizedReferenceImage[];
+  model: string;
+  thinkingLevel: GeminiThinkingLevel;
+  temperature: number;
+  signal?: AbortSignal;
+}) => Promise<string | {text: string; usageMetadata?: GeminiUsageMetadata}>;
+
+export interface MotionCompileOptions {
+  /** Override representation inference (`'keyframes'` vs `'harmonic'`). */
+  representation?: MotionRepresentation;
+  /** Output clip sample rate in frames per second (clamped to `1..120`). Defaults to `30`. */
+  fps?: number;
+  /** Optional override for the compiled `THREE.AnimationClip.name`. */
+  clipName?: string | null;
+  /** Enforce per-bone physiological clamps and cumulative chain bend budgets. Defaults to `true`. */
+  enableClamp?: boolean;
+  /** Automatically scale back amplitudes if LBS edge stretch exceeds `maxAllowedStretch`. Defaults to `false`. */
+  autoDampOnStretch?: boolean;
+  /** Run synchronous LBS deformation audit even when `autoDampOnStretch` is `false`. Defaults to `false`. */
+  auditDeformation?: boolean;
+  /** Maximum permitted LBS edge stretch ratio when `autoDampOnStretch` is enabled. Defaults to `2.4`. */
+  maxAllowedStretch?: number;
+  /** Number of evenly spaced frames evaluated during {@link auditClipDeformation}. Defaults to `12`. */
+  sampleCount?: number;
+  /** Ground-plane contact mode (`'auto'`, `'plant'`, `'clamp'`, or `'none'`). Defaults to `'auto'`. */
+  groundContact?: MotionGroundContactChoice;
+  /** Optional action prompt context used when `groundContact` is `'auto'`. */
+  actionPrompt?: string;
+}
+
+export interface CompiledMotionAnimation {
+  clip: THREE.AnimationClip;
+  representation: MotionRepresentation;
+  descriptor: RigDescriptor;
+  sanitizedPlan: SanitizedMotionPlan;
+  sanitizeStats: MotionSanitizeStats;
+  dampingApplied: number;
+  groundContact: GroundContactResult | null;
+  audit?: ClipDeformationAudit;
+}
+
+export interface MotionGenerationMetrics {
+  model: string;
+  thinkingLevel: GeminiThinkingLevel;
+  numRefImages: number;
+  latencyMs: number;
+  retriesUsed: number;
+  parseSuccess: boolean;
+  promptTokens: number | null;
+  outputTokens: number | null;
+  thoughtTokens: number | null;
+  totalTokens: number | null;
+  rawTextChars: number;
+  unknownBonesDropped?: string[];
+  clampCount?: number;
+  cumulativeChainClamps?: number;
+  maxPreClampAngleDeg?: number;
+  clampedSamples?: MotionClampedSample[];
+  rawLoopQuatErrorDeg?: number;
+  rawLoopPosErrorFrac?: number;
+  dampingApplied?: number;
+  groundContactMode?: GroundContactMode;
+  groundPenetrationBeforeMm?: number;
+  groundPenetrationAfterMm?: number;
+  audit?: ClipDeformationAudit;
+}
+
+export interface MotionGenerationOptions
+  extends Omit<MotionCompileOptions, 'representation' | 'actionPrompt'> {
+  /** XR Blocks AI instance used to route requests via `@google/genai` (`store: false`). */
+  ai?: AI | null;
+  /** Explicit Gemini API key (passed strictly via `x-goog-api-key` to trusted Google origins; never logged). */
+  apiKey?: string | null;
+  /** Representation selector (`'auto'`, `'keyframes'`, or `'harmonic'`). Defaults to `'auto'`. */
+  representation?: MotionRepresentationChoice;
+  /** Gemini model name. Defaults to `'gemini-4-neon'`. */
+  model?: string;
+  /** Discrete reasoning effort level. Defaults to `'low'`. */
+  thinkingLevel?: GeminiThinkingLevel;
+  /** Sampling temperature. Defaults to `0.25`. */
+  temperature?: number;
+  /** Optional 1–2 character reference views for silhouette/wing awareness. */
+  referenceImages?: readonly MotionReferenceImageInput[];
+  /** Gemini REST endpoint base URL override (supports keyless proxies when `apiKey` is omitted). */
+  apiEndpoint?: string;
+  /** Custom `fetch` implementation for testing or proxying. */
+  fetchImpl?: typeof fetch;
+  /** Custom model caller callback for dependency injection / zero-network tests. */
+  callModel?: MotionModelCaller;
+  /** Per-attempt timeout in milliseconds. Defaults to `90000`. */
+  timeoutMs?: number;
+  /** Max retries on transient HTTP 429/5xx or network failures. Defaults to `3`. */
+  maxRetries?: number;
+  /** Base exponential backoff delay in milliseconds. Defaults to `4000`. */
+  retryBaseDelayMs?: number;
+  /** Optional cancellation signal. */
+  signal?: AbortSignal;
+}
+
+export type MotionGenerationResult =
+  | {
+      ok: true;
+      clip: THREE.AnimationClip;
+      representation: MotionRepresentation;
+      actionPrompt: string;
+      rawPlan: Record<string, unknown>;
+      sanitizedPlan: SanitizedMotionPlan;
+      dampingApplied: number;
+      metrics: MotionGenerationMetrics;
+    }
+  | {
+      ok: false;
+      error: string;
+      rawTextPreview?: string;
+      rawPlan?: Record<string, unknown>;
+      representation: MotionRepresentation;
+      actionPrompt: string;
+      metrics: MotionGenerationMetrics;
+    };
+
+export interface GenerateMotionOptions
+  extends Omit<MotionGenerationOptions, 'ai'> {
+  /** Automatically pass up to 2 cached rig reference views when `referenceImages` is omitted. Defaults to `true`. */
+  includeReferenceImages?: boolean;
+  /** Cross-fade duration (seconds) when smoothly transitioning into the generated clip. Defaults to `0.35`. */
+  fadeSeconds?: number;
+  /** Automatically register and play the generated clip on the rig session. Defaults to `true`. */
+  autoPlay?: boolean;
+}
+
+/** Custom model caller callback for dependency injection / testing of {@link suggestMotionIdea}. */
+export type MotionIdeaCaller = (request: {
+  prompt: string;
+  model: string;
+  thinkingLevel: GeminiThinkingLevel;
+  temperature: number;
+  maxOutputTokens: number;
+  signal?: AbortSignal;
+}) => Promise<string | {text: string}>;
+
+export interface MotionIdeaOptions {
+  /** XR Blocks AI instance used to route requests via `@google/genai` (`store: false`). */
+  ai?: AI | null;
+  /** Explicit Gemini API key (sent strictly via `x-goog-api-key` to trusted Google origins; never logged). */
+  apiKey?: string | null;
+  /** Optional description of the generated 3D object (e.g. `"Create an alligator"`). */
+  objectPrompt?: string | null;
+  /** Previously suggested motion ideas to avoid repeating on consecutive clicks. */
+  previousIdeas?: readonly string[];
+  /** Gemini model name. Defaults to `'gemini-helium'`. */
+  model?: string;
+  /** Thinking level for Gemini Helium. Defaults to `'minimal'`. */
+  thinkingLevel?: GeminiThinkingLevel;
+  /** Sampling temperature. Defaults to `0.9`. */
+  temperature?: number;
+  /** Maximum output tokens. Defaults to `64`. */
+  maxOutputTokens?: number;
+  /** Gemini REST endpoint base URL override (supports keyless proxies when `apiKey` is omitted). */
+  apiEndpoint?: string;
+  /** Custom `fetch` implementation for testing or proxying. */
+  fetchImpl?: typeof fetch;
+  /** Custom model caller callback for dependency injection / zero-network tests. */
+  callModel?: MotionIdeaCaller;
+  /** Request timeout in milliseconds. Defaults to `15000`. */
+  timeoutMs?: number;
+  /** Optional cancellation signal. */
+  signal?: AbortSignal;
+}
+
+export interface MotionIdeaResult {
+  ok: boolean;
+  prompt: string;
+  model: string;
+  latencyMs: number;
+  fallback: boolean;
+  error?: string;
 }

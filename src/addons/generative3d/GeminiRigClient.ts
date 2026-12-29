@@ -53,6 +53,7 @@ export interface GeminiRigResponse {
   text: string;
   usage?: GeminiUsageMetadata;
   backend: 'ai' | 'rest';
+  retriesUsed: number;
 }
 
 interface GeminiRestGenerateContentResponse {
@@ -352,7 +353,7 @@ export async function callGeminiRigClient(
           );
         }
         const {text, usage} = extractXbQueryResult(raw);
-        return {text, usage, backend: 'ai'};
+        return {text, usage, backend: 'ai', retriesUsed: attempt};
       }
 
       // Direct REST `generateContent` path (explicit apiKey, keyless proxy, or fetchImpl).
@@ -425,7 +426,7 @@ export async function callGeminiRigClient(
             totalTokenCount: body.usageMetadata.totalTokenCount,
           }
         : undefined;
-      return {text, usage, backend: 'rest'};
+      return {text, usage, backend: 'rest', retriesUsed: attempt};
     } catch (err) {
       if (signal?.aborted) {
         throw createAbortError('Gemini request was cancelled.');
