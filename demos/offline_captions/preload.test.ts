@@ -115,6 +115,7 @@ describe('preload panel', () => {
         ['fr', 'French'],
         ['de', 'German'],
         ['zh', 'Mandarin'],
+        ['ar', 'Arabic'],
       ]
     );
     expect(select().disabled).toBe(false);

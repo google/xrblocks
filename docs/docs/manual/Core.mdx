@@ -411,6 +411,11 @@ options.enableVR();
 await xb.init(options);
 ```
 
+In the desktop simulator, `enableVR()` also replaces the default simulator
+environments with an empty virtual environment (resetting
+`activeEnvironmentIndex` to `0`) unless custom simulator environments were
+already configured.
+
 When the browser supports `immersive-vr` but not `immersive-ar`, as Safari does
 on Apple Vision Pro, XR Blocks requests an `immersive-vr` session instead of
 treating WebXR as unsupported. It skips this fallback when the application

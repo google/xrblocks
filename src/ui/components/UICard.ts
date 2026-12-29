@@ -26,6 +26,14 @@ export interface UICardEdgeOptions {
 export type UICardAnchorX = 'left' | 'center' | 'right';
 export type UICardAnchorY = 'bottom' | 'center' | 'top';
 
+export const CARD_ANCHORS = {
+  left: 0,
+  bottom: 0,
+  center: 0.5,
+  right: 1,
+  top: 1,
+} as const;
+
 export interface UICardOptions extends UIElementOptions {
   size?: Partial<UISize>;
   pixelSize?: number;

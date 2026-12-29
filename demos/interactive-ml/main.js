@@ -4,8 +4,6 @@ import {InteractiveMLDemo} from './InteractiveMLDemo.js';
 const options = new xb.Options();
 options.enableHands();
 options.enableReticles();
-// Keep the simulator's normal hands, without the extra black joint markers.
-options.hands.visualizeJoints = false;
 options.simulator.defaultMode = xb.SimulatorMode.POSE;
 options.setAppTitle('Interactive ML');
 options.setAppDescription('Teach hand poses and sounds on this device.');

@@ -585,8 +585,9 @@ export class SimulatorInterface {
     this.interfaceVisible = true;
   }
 
+  /** Returns whether the simulator overlay UI elements are currently visible. */
   getInterfaceVisible() {
-    return !this.interfaceVisible;
+    return this.interfaceVisible;
   }
 
   toggleInterfaceVisible() {

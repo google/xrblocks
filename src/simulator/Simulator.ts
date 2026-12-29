@@ -191,6 +191,7 @@ export class Simulator extends Script {
     this.displayFov.apply();
     this.mainScene = scene;
     this.registry = registry;
+    registry.register(this.navMesh);
     this.world = world;
     this.simulatorScene.add(this.navMesh.debugVisualization);
     this.navMesh.showDebugVisualizations(
@@ -552,6 +553,12 @@ export class Simulator extends Script {
         const displayFov = this.displayFov;
         this.displayFov = undefined;
         displayFov?.dispose();
+      },
+      () => {
+        if (this.registry?.get(SimulatorNavMesh) === this.navMesh) {
+          this.registry.unregister(SimulatorNavMesh);
+        }
+        this.registry = undefined;
       },
       () => this.controls.dispose(),
       () => this.userInterface.dispose(),

@@ -7,7 +7,10 @@ import {
 } from '../camera/CameraOptions.js';
 import {ContextOptions} from '../context/ContextOptions';
 import {DepthOptions, xrDepthMeshOptions} from '../depth/DepthOptions.js';
-import {HandsOptions} from '../input/HandsOptions.js';
+import {
+  type HandMeshVisualizationOptions,
+  HandsOptions,
+} from '../input/HandsOptions.js';
 import {LayersOptions} from '../layers/LayersOptions.js';
 import {GestureRecognitionOptions} from '../input/gestures/GestureRecognitionOptions.js';
 import {HeadGestureRecognitionOptions} from '../input/headGestures/HeadGestureRecognitionOptions.js';
@@ -15,9 +18,14 @@ import {StrokeRecognitionOptions} from '../input/strokes/StrokeRecognitionOption
 import {LightingOptions} from '../lighting/LightingOptions.js';
 import {PhysicsOptions} from '../physics/PhysicsOptions';
 import {
+  DEFAULT_ENVIRONMENTS,
+  EMPTY_SIMULATOR_ENVIRONMENT,
+} from '../simulator/DefaultManifests';
+import {
   SIMULATOR_PLANE_TRACKING_MODES,
   SimulatorMode,
   SimulatorOptions,
+  type SimulatorEnvironment,
   type SimulatorPlaneTrackingMode,
 } from '../simulator/SimulatorOptions';
 import {copySimulatorOptionsOverrides} from '../simulator/internal/SimulatorOptionsState';
@@ -34,6 +42,19 @@ import type {
 } from './SerializerTypes';
 
 export type {SerializerRendererFactory};
+
+function hasDefaultSimulatorEnvironments(
+  environments: SimulatorEnvironment[]
+): boolean {
+  return (
+    environments.length === DEFAULT_ENVIRONMENTS.length &&
+    environments.every(
+      (environment, index) =>
+        environment.name === DEFAULT_ENVIRONMENTS[index].name &&
+        environment.manifestPath === DEFAULT_ENVIRONMENTS[index].manifestPath
+    )
+  );
+}
 
 const OPTIONAL_REFERENCE_SPACES = [
   'local-floor', // Height/floor tracking relative to user
@@ -484,10 +505,16 @@ export class Options {
   }
 
   /**
-   * Sets the session mode to VR and disables the simulator passthrough scene.
+   * Sets the session mode to VR and replaces the default simulator environments
+   * with an empty virtual environment (resetting `activeEnvironmentIndex` to
+   * `0`), unless custom simulator environments were already configured.
    */
   enableVR() {
     this.xrSessionMode = 'immersive-vr';
+    if (hasDefaultSimulatorEnvironments(this.simulator.environments)) {
+      this.simulator.environments = [{...EMPTY_SIMULATOR_ENVIRONMENT}];
+      this.simulator.activeEnvironmentIndex = 0;
+    }
     return this;
   }
 
@@ -653,6 +680,18 @@ export class Options {
    */
   enableHands() {
     this.hands.enabled = true;
+    return this;
+  }
+
+  /**
+   * Enables hand tracking and stylized hand mesh visualization.
+   * @param meshOptions - Optional overrides for hand mesh appearance.
+   * @returns The instance for chaining.
+   */
+  enableHandsVisualization(
+    meshOptions?: DeepReadonly<DeepPartial<HandMeshVisualizationOptions>>
+  ) {
+    this.hands.enableHandsVisualization(meshOptions);
     return this;
   }
 

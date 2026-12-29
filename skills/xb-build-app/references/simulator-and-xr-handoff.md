@@ -8,7 +8,8 @@ device, or on both.
 Use `new xb.Options()` to keep `formFactor: 'auto'`. The simulator settings,
 instructions, and hand-pose panels register automatically when Lit is available;
 no simulator add-on import is required. Use `?formFactor=desktop` for an exact
-simulator handoff URL.
+simulator handoff URL. For custom simulator rooms, objects, `local-floor`
+alignment, modes, or display optics, use `xb-configure-simulator`.
 
 Put shared scene construction and state ownership in `init()` or a shared
 application method. Position initial user-facing `UICard` roots, objects, or a

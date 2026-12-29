@@ -157,7 +157,8 @@ between simulator rooms and headsets.
 Read only the selected branch in `xb-add-world-sensing/references/branches.md`
 and its named current manual. For cross-surface initial placement, read
 `xb-build-app/references/simulator-and-xr-handoff.md` and the Placement manual
-(`docs/docs/manual/Placement.md`).
+(`docs/docs/manual/Placement.md`); for simulator room, object, mode, or optics
+configuration, see `xb-configure-simulator`.
 
 ## Post-processing or XR-mode failure
 

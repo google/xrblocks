@@ -116,6 +116,7 @@ The repository provides these portable consumer workflows:
 - `xb-add-world-sensing`
 - `xb-anchors`
 - `xb-add-ai`
+- `xb-configure-simulator`
 - `xb-debug-app`
 
 Repository contributors use `skills/xb-contribute-sdk`.

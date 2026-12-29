@@ -1,0 +1,6 @@
+interface:
+  display_name: 'Configure XR Blocks Simulator'
+  short_description: 'Configure simulator rooms, objects, modes, and camera'
+  default_prompt: 'Use $xb-configure-simulator to configure the XR Blocks desktop simulator environment, objects, modes, camera, and XR parity.'
+policy:
+  allow_implicit_invocation: true
