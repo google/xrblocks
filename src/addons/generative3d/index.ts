@@ -38,3 +38,38 @@ export {
   rgbaBufferToDataUrl,
   type NanoBanana3DGeneratorDeps,
 } from './NanoBanana3DGenerator.js';
+export type {
+  AnimationClipBundle,
+  AutoRigDeps,
+  AutoRigOptions,
+  AutoRigProgress,
+  AutoRigResult,
+  AutoRigStage,
+  AutoSkinOptions,
+  CalibratedCaptureOptions,
+  CalibratedCaptureResult,
+  CameraViewInput,
+  CapturedCalibratedView,
+  OrthoCalibrationOptions,
+  OrthographicCameraCalibration,
+  PerspectiveCameraCalibration,
+  PredictionsByView,
+  RigBoneData,
+  RigJointData,
+  RigSkeletonData,
+  RiggedMeshResult,
+  SkeletonTopology,
+  SkinWeightStats,
+  SkinningDiagnostics,
+  TopologySelection,
+  Vec3,
+  VisionJsonGenerator,
+  XRaySkeletonOverlay,
+} from './RiggingTypes.js';
+export {
+  buildOrthoCamerasFromGenerative3D,
+  captureCalibratedViews,
+} from './MultiViewCalibration.js';
+export {autoSkinMesh} from './AutoSkinner.js';
+export {createXRaySkeletonOverlay} from './SkeletonOverlay.js';
+export {AutoRigPipeline, autoRigGeneratedMesh} from './AutoRigPipeline.js';

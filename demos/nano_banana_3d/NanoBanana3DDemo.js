@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as xb from 'xrblocks';
 import {
+  AutoRigPipeline,
   NanoBanana3DGenerator,
   createSyntheticMultiViewSheet,
   disposeReconstructionWorker,
@@ -8,7 +9,8 @@ import {
 } from 'xrblocks/addons/generative3d/index.js';
 
 const PRESET_PROMPTS = [
-  'a ceramic dragon figurine',
+  'a ceramic dragon figurine with four distinct legs, spread outstretched wings, extended neck, and uncurled tail',
+  'a cute chibi humanoid Android robot character wearing round glasses in a neutral standing A-pose',
   'a chunky carved wooden treasure chest with riveted brass bands and a padlock',
   'a cute chunky sculpted golden cartoon lion figurine sitting upright with a chestnut mane',
   'a retro enamel camping lantern with brass handle',
@@ -23,6 +25,7 @@ const OFFLINE_SHAPES = [
 const BUTTON_STYLES = {
   speak: {bg: '#2563eb', hover: '#3b82f6'},
   edit: {bg: '#7c3aed', hover: '#8b5cf6'},
+  rig: {bg: '#059669', hover: '#10b981'},
   active: {bg: '#dc2626', hover: '#ef4444'},
 };
 
@@ -35,10 +38,13 @@ function setButtonStyle(button, label, icon, tone, disabled = false) {
 }
 
 /**
- * Voice-driven Nano Banana 3 -> 3D mesh demo built with XR Blocks Spatial UI.
+ * Voice-driven Nano Banana 3 -> 3D mesh generation, iterative editing, and
+ * online auto-rigging demo built with XR Blocks Spatial UI.
  *
- * Speak an object to create a UV-baked 3D mesh off the main thread, then tap
- * Edit to iteratively modify the same 3D object by voice.
+ * Speak an object to create a UV-baked 3D mesh off the main thread, tap Edit
+ * to iteratively modify it by voice, or tap Auto-Rig to estimate a 3D skeleton,
+ * compute unified geodesic-Laplacian skin weights, and inspect the live X-Ray
+ * rig in Three.js.
  */
 export class NanoBanana3DDemo extends xb.Script {
   static dependencies = {
@@ -49,10 +55,13 @@ export class NanoBanana3DDemo extends xb.Script {
   };
 
   generator = new NanoBanana3DGenerator();
+  autoRigger = new AutoRigPipeline();
   recognizer = null;
   listening = false;
   pendingTranscript = '';
   currentResult = null;
+  rigSession = null;
+  xrayVisible = false;
   activeController = null;
   busy = false;
   disposed = false;
@@ -178,6 +187,18 @@ export class NanoBanana3DDemo extends xb.Script {
       },
       onClick: () => this.onVoiceButtonClick('edit'),
     });
+    this.rigButton = new xb.UIButton({
+      label: 'Auto-Rig',
+      icon: 'accessibility_new',
+      disabled: true,
+      style: {
+        flexGrow: 1,
+        backgroundColor: BUTTON_STYLES.rig.bg,
+        color: '#ffffff',
+        ':hover': {backgroundColor: BUTTON_STYLES.rig.hover},
+      },
+      onClick: () => this.onAutoRigClick(),
+    });
     this.sampleButton = new xb.UIButton({
       label: 'Sample',
       icon: 'flare',
@@ -198,6 +219,25 @@ export class NanoBanana3DDemo extends xb.Script {
       onClick: () => this.clearObject(),
     });
 
+    this.xrayButton = new xb.UIButton({
+      label: 'Hide X-Ray',
+      icon: 'skeleton',
+      style: {flexGrow: 1},
+      onClick: () => this.toggleXRayOverlay(),
+    });
+
+    const rowStyle = {
+      width: '100%',
+      flexDirection: 'row',
+      gap: 8,
+      alignItems: 'center',
+    };
+
+    this.rigControlsRow = new xb.UIPanel({
+      style: {...rowStyle, display: 'none'},
+      children: [this.xrayButton],
+    });
+
     this.sheetImage = new xb.UIImage({
       src: this.placeholderTexture,
       ariaLabel: 'Nano Banana 3 four-angle texture, depth, and normal sheet',
@@ -215,15 +255,8 @@ export class NanoBanana3DDemo extends xb.Script {
       ],
     });
 
-    const rowStyle = {
-      width: '100%',
-      flexDirection: 'row',
-      gap: 8,
-      alignItems: 'center',
-    };
-
     this.card = new xb.UICard({
-      size: {width: 0.54, height: 'auto'},
+      size: {width: 0.56, height: 'auto'},
       manipulation: true,
       edge: true,
       style: {flexDirection: 'column', gap: 12, padding: 20},
@@ -233,7 +266,7 @@ export class NanoBanana3DDemo extends xb.Script {
           style: {fontSize: 22, fontWeight: 'bold', lineHeight: 1.25},
         }),
         new xb.UIText({
-          text: 'Voice-driven 4-angle 3D generation & editing',
+          text: 'Voice-driven 4-angle 3D generation, editing & auto-rigging',
           style: {fontSize: 15, opacity: 0.78},
         }),
         new xb.UIPanel({
@@ -243,8 +276,9 @@ export class NanoBanana3DDemo extends xb.Script {
         }),
         new xb.UIPanel({
           style: rowStyle,
-          children: [this.speakButton, this.editButton],
+          children: [this.speakButton, this.editButton, this.rigButton],
         }),
+        this.rigControlsRow,
         new xb.UIPanel({
           style: rowStyle,
           children: [this.sampleButton, this.sheetButton, this.clearButton],
@@ -278,6 +312,10 @@ export class NanoBanana3DDemo extends xb.Script {
     );
   }
 
+  canRigCurrent() {
+    return Boolean(this.hasKey && this.currentResult?.mesh);
+  }
+
   update() {
     const dt = Math.min(xb.getDeltaTime?.() || 1 / 60, 0.05);
     if (this.busy && this.phaseStartMs > 0) {
@@ -293,12 +331,14 @@ export class NanoBanana3DDemo extends xb.Script {
       this.progressBar.value =
         cur + (this.progressTarget - cur) * Math.min(1, dt * 8);
     }
-    if (
-      this.currentResult?.mesh &&
-      !this.interaction?.isManipulating(this.viewer)
-    ) {
+    const activeTarget =
+      this.rigSession?.rig.rootGroup ?? this.currentResult?.mesh;
+    if (activeTarget && !this.interaction?.isManipulating(this.viewer)) {
       this.turntableAngle += dt * 0.35;
-      this.currentResult.mesh.rotation.y = this.turntableAngle;
+      activeTarget.rotation.y = this.turntableAngle;
+    }
+    if (this.rigSession) {
+      this.rigSession.update(dt);
     }
   }
 
@@ -388,6 +428,13 @@ export class NanoBanana3DDemo extends xb.Script {
       BUTTON_STYLES.edit,
       !this.canEditCurrent()
     );
+    setButtonStyle(
+      this.rigButton,
+      this.rigSession ? 'Unrig' : 'Auto-Rig',
+      this.rigSession ? 'undo' : 'accessibility_new',
+      BUTTON_STYLES.rig,
+      !this.canRigCurrent()
+    );
     this.sampleButton.disabled = false;
   }
 
@@ -427,6 +474,7 @@ export class NanoBanana3DDemo extends xb.Script {
     const other = isEdit ? this.speakButton : this.editButton;
     setButtonStyle(target, 'Stop', 'stop', BUTTON_STYLES.active);
     other.disabled = true;
+    this.rigButton.disabled = true;
     this.sampleButton.disabled = true;
     this.setStatus(
       isEdit
@@ -435,6 +483,23 @@ export class NanoBanana3DDemo extends xb.Script {
       0.05
     );
     this.recognizer.start();
+  }
+
+  onAutoRigClick() {
+    if (this.disposed || this.busy) return;
+    this.stopListening(true);
+    if (this.rigSession) {
+      this.unrigCurrentObject();
+      return;
+    }
+    if (!this.canRigCurrent()) {
+      this.setStatus(
+        'Generate a 3D character with a Gemini API key first to auto-rig it.',
+        0
+      );
+      return;
+    }
+    void this.autoRigCurrentObject();
   }
 
   onSampleClick() {
@@ -466,7 +531,11 @@ export class NanoBanana3DDemo extends xb.Script {
         ? 0.39
         : stage === 'generating-maps'
           ? 0.73
-          : null;
+          : stage === 'discovering'
+            ? 0.32
+            : stage === 'regressing'
+              ? 0.68
+              : null;
     if (cap === null) this.phaseStartMs = 0;
     this.setStatus(message, progress, cap);
   }
@@ -478,13 +547,15 @@ export class NanoBanana3DDemo extends xb.Script {
     this.activeController = controller;
     setButtonStyle(this.speakButton, 'Cancel', 'close', BUTTON_STYLES.active);
     this.editButton.disabled = true;
+    this.rigButton.disabled = true;
     this.sampleButton.disabled = true;
     this.setStatus(initialStatus, 0.08, 0.36);
 
     try {
       const output = await task(controller.signal);
       if (this.disposed || controller.signal.aborted) {
-        output.result.dispose();
+        output.dispose?.();
+        output.result?.dispose?.();
         return;
       }
       onDone(output);
@@ -494,7 +565,7 @@ export class NanoBanana3DDemo extends xb.Script {
       this.setStatus(
         error instanceof Error && error.message
           ? error.message
-          : '3D generation failed. Check your Gemini key and connection.',
+          : 'Operation failed. Check your Gemini key and connection.',
         0
       );
     } finally {
@@ -545,6 +616,100 @@ export class NanoBanana3DDemo extends xb.Script {
     );
   }
 
+  autoRigCurrentObject() {
+    if (!this.canRigCurrent()) return;
+    const sourceResult = this.currentResult;
+    const activeRenderer = xb.core?.renderer;
+    const webglRenderer = activeRenderer?.isWebGLRenderer
+      ? activeRenderer
+      : null;
+
+    return this.runJob(
+      'Analyzing 3D character for online auto-rigging...',
+      async (signal) => {
+        const rigSession = await this.autoRigger.rig(
+          this.ai,
+          sourceResult.mesh,
+          {
+            renderer: webglRenderer,
+            generatedResult: sourceResult,
+            topology: 'auto',
+            signal,
+            onProgress: (p) => this.handleProgress(p),
+          }
+        );
+        return {
+          rigSession,
+          dispose: () => rigSession.dispose(),
+        };
+      },
+      ({rigSession}) => {
+        this.presentRigSession(rigSession);
+      }
+    );
+  }
+
+  presentRigSession(rigSession) {
+    this.disposeRigSession();
+    this.rigSession = rigSession;
+    this.xrayVisible = Boolean(rigSession.xrayOverlay);
+
+    if (rigSession.xrayOverlay) {
+      rigSession.xrayOverlay.group.visible = this.xrayVisible;
+      rigSession.xrayOverlay.update();
+    }
+    rigSession.rig.rootGroup.rotation.y = this.turntableAngle;
+
+    const pivot = new THREE.Group();
+    pivot.add(rigSession.rig.rootGroup);
+    this.viewer.setContent(pivot);
+
+    this.xrayButton.label = this.xrayVisible ? 'Hide X-Ray' : 'X-Ray';
+    this.rigControlsRow.style.display = 'flex';
+    this.resetButtons();
+
+    const bones = rigSession.rig.bones.length;
+    const skinMs = Math.round(rigSession.rig.diagnostics.skinningMs);
+    const topo =
+      rigSession.skeletonData.topology_type ?? rigSession.rig.topologyMode;
+    this.setStatus(
+      `Rigged (${topo}) · ${bones} bones · skin ${skinMs} ms\nToggle X-Ray skeleton, tap Unrig, or grab to inspect.`,
+      1
+    );
+  }
+
+  unrigCurrentObject() {
+    if (!this.rigSession) return;
+    this.disposeRigSession();
+    if (this.currentResult?.mesh) {
+      this.currentResult.mesh.rotation.y = this.turntableAngle;
+      const pivot = new THREE.Group();
+      pivot.add(this.currentResult.mesh);
+      this.viewer.setContent(pivot);
+    }
+    this.resetButtons();
+    this.setStatus('Restored static mesh. Tap Auto-Rig to re-rig.', 1);
+  }
+
+  toggleXRayOverlay() {
+    if (!this.rigSession?.xrayOverlay) return;
+    this.xrayVisible = !this.xrayVisible;
+    this.rigSession.xrayOverlay.group.visible = this.xrayVisible;
+    if (this.xrayVisible) this.rigSession.xrayOverlay.update();
+    this.xrayButton.label = this.xrayVisible ? 'Hide X-Ray' : 'X-Ray';
+  }
+
+  disposeRigSession() {
+    if (this.rigSession) {
+      this.rigSession.dispose();
+      this.rigSession = null;
+    }
+    this.xrayVisible = false;
+    if (this.rigControlsRow) {
+      this.rigControlsRow.style.display = 'none';
+    }
+  }
+
   runOfflinePreview(shape = 'ceramic-vase', label = null) {
     this.promptText.text =
       label ??
@@ -578,12 +743,13 @@ export class NanoBanana3DDemo extends xb.Script {
     const meshMs = Math.round(result.stats.totalReconstructMs);
     const trisK = (result.stats.triangles / 1000).toFixed(1);
     this.setStatus(
-      `${wasEdit ? 'Updated' : 'Done'} · ${trisK}k tris · ${result.stats.atlasSize}px atlas · NB3 ${genS}s + worker ${meshMs} ms\nTap Edit to refine by voice, or grab to inspect.`,
+      `${wasEdit ? 'Updated' : 'Done'} · ${trisK}k tris · ${result.stats.atlasSize}px atlas · NB3 ${genS}s + worker ${meshMs} ms\nTap Auto-Rig to rig, Edit to refine, or grab to inspect.`,
       1
     );
   }
 
   presentResult(result, sheetUrl) {
+    this.disposeRigSession();
     this.currentResult?.dispose();
     this.currentResult = result;
     this.turntableAngle = 0;
@@ -592,6 +758,7 @@ export class NanoBanana3DDemo extends xb.Script {
     this.viewer.setContent(pivot);
     this.clearButton.disabled = false;
     this.editButton.disabled = !this.canEditCurrent();
+    this.rigButton.disabled = !this.canRigCurrent();
     if (sheetUrl) {
       this.sheetImage.src = sheetUrl;
       this.sheetButton.disabled = false;
@@ -611,11 +778,13 @@ export class NanoBanana3DDemo extends xb.Script {
   clearObject() {
     if (this.disposed) return;
     if (this.busy) this.cancelActive();
+    this.disposeRigSession();
     this.currentResult?.dispose();
     this.currentResult = null;
     this.viewer.setContent(new THREE.Group());
     this.clearButton.disabled = true;
     this.editButton.disabled = true;
+    this.rigButton.disabled = true;
     this.sheetButton.disabled = true;
     this.sheetPreviewPanel.style.display = 'none';
     this.promptText.text = 'Say an object, e.g. "a ceramic dragon figurine"';
@@ -634,6 +803,7 @@ export class NanoBanana3DDemo extends xb.Script {
       this.recognizer.removeEventListener('error', this.onSpeechError);
       this.recognizer = null;
     }
+    this.disposeRigSession();
     this.currentResult?.dispose();
     this.currentResult = null;
     this.placeholderTexture?.dispose();
