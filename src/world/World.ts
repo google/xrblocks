@@ -11,13 +11,22 @@ import {AnchorManager} from './anchors/AnchorManager';
 import {WorldOptions} from './WorldOptions';
 import {MeshDetector} from './mesh/MeshDetector';
 import {SoundDetector} from './sounds/SoundDetector';
-import {placeOnHorizontalSurface} from './HorizontalPlacement';
+import {
+  findHorizontalPlacement,
+  getHorizontalPlanes,
+  type HorizontalPlacementResult,
+  placeOnHorizontalSurface,
+} from './HorizontalPlacement';
 
 // Import other modules as they are implemented in future.
 // import { LightEstimation } from '/lighting/LightEstimation.js';
 import {HumanRecognizer} from './humans/HumanRecognizer';
 import {FaceRecognizer} from './faces/FaceRecognizer';
 import {Segmenter} from './segmentation/Segmenter';
+
+export type {HorizontalPlacementResult} from './HorizontalPlacement';
+
+const DEFAULT_PLACEMENT_GRID_STEPS = 9;
 
 /**
  * Manages all interactions with the real-world environment perceived by the XR
@@ -253,36 +262,62 @@ export class World extends Script {
     return false;
   }
 
+  private placementScene(): THREE.Object3D {
+    let node = this.parent;
+    while (node && !(node instanceof THREE.Scene)) node = node.parent;
+    return node ?? this;
+  }
+
+  /**
+   * Samples horizontal planes once without moving or revealing the object.
+   * This synchronous query returns `no-plane` before World initializes or
+   * when no eligible plane is available.
+   *
+   * The full footprint must fit on the plane. The obstacle check uses visible
+   * scene meshes but skips the detected room mesh.
+   * Copy the returned parent-local position and quaternion without changing scale.
+   *
+   * `no-bounds` means the object has no measurable content. `no-fit` means
+   * no sampled pose fits, the object has a zero scale axis, or its parent's
+   * world matrix is singular. `blocked` means every fitting pose overlaps
+   * a scene obstacle.
+   */
+  findHorizontalPlacement(object: THREE.Object3D): HorizontalPlacementResult {
+    return findHorizontalPlacement(
+      object,
+      this.camera,
+      this.placementScene(),
+      getHorizontalPlanes(this.planes),
+      this.meshes,
+      DEFAULT_PLACEMENT_GRID_STEPS,
+      'footprint'
+    );
+  }
+
   /**
    * Places an object onto a suitable horizontal plane in the environment.
+   * Unlike `findHorizontalPlacement`, it allows the object to overhang the plane.
    * It prioritizes planes in front of the user, prefers tables/elevated surfaces over floors,
-   * and ensures the object does not intersect other existing objects or other planes in the scene.
+   * and checks visible scene meshes for overlap, excluding the detected room mesh.
    * If placement fails in the current frame, it continues retrying frame-by-frame until the timeout is reached.
    *
    * @param objectToPlace - The Three.js Object3D to place.
    * @param timeout - Optional timeout duration as a Temporal.Duration or Temporal.DurationLike object (defaults to 500ms).
-   * @param gridSteps - Optional number of steps along each axis for grid sampling candidate positions (defaults to 5).
+   * @param gridSteps - Optional number of steps along each axis for grid sampling candidate positions (defaults to 9).
    * @returns A promise resolving to true if successfully placed, false otherwise.
    */
   async placeOnHorizontalSurface(
     objectToPlace: THREE.Object3D,
     timeout: DurationLike = {milliseconds: 500},
-    gridSteps: number = 9
+    gridSteps: number = DEFAULT_PLACEMENT_GRID_STEPS
   ): Promise<boolean> {
     // Wait for World script initialization to complete first
     await this.initializedPromise;
 
-    // Walk up parent hierarchy to find the root THREE.Scene
-    let sceneObj: THREE.Object3D | null = this.parent;
-    while (sceneObj && !(sceneObj instanceof THREE.Scene)) {
-      sceneObj = sceneObj.parent;
-    }
-    const rootScene = (sceneObj as THREE.Scene) || this;
-
     return placeOnHorizontalSurface(
       objectToPlace,
       this.camera,
-      rootScene,
+      this.placementScene(),
       this.planes,
       this.meshes,
       this.waitFrame,

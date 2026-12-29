@@ -9,11 +9,26 @@ class PlanesScene extends xb.Script {
       new THREE.MeshStandardMaterial({color: 0x4285f4, roughness: 0.35})
     );
     this.object.name = 'Placed object';
-    this.object.position.set(0, -10, 0);
+    this.object.visible = false;
     this.add(this.object);
     void xb.world
       .placeOnHorizontalSurface(this.object, {seconds: 15})
-      .then((placed) => (this.object.visible = placed));
+      .then((placed) => {
+        this.object.visible = placed;
+        this.ready = true;
+      });
+  }
+
+  onSelectEnd(event) {
+    if (!this.ready || event.reason !== 'released') return;
+    const result = xb.world.findHorizontalPlacement(this.object);
+    if (!result.ok) {
+      console.info('No placement:', result.reason);
+      return;
+    }
+    this.object.position.copy(result.position);
+    this.object.quaternion.copy(result.quaternion);
+    this.object.visible = true;
   }
 
   dispose() {
