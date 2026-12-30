@@ -132,7 +132,8 @@ export class AudioPlayer extends Script {
   }
 
   getIsPlaying() {
-    return this.nextStartTime > this.audioContext!.currentTime;
+    if (!this.audioContext) return false;
+    return this.nextStartTime > this.audioContext.currentTime;
   }
 
   getQueueLength() {

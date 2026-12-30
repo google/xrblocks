@@ -154,7 +154,7 @@ export class CoreSound extends Script {
   }
 
   isAIStreamingEnabled() {
-    return this.audioListener?.aiService !== null;
+    return this.audioListener?.aiService !== undefined;
   }
 
   async playAIAudio(base64AudioData: string) {
