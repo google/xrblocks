@@ -1,0 +1,19 @@
+Third-party notices for demos/photo_to_3d
+
+This demo's source is part of XR Blocks (Apache License 2.0, see the LICENSE
+file at the repository root). Its layout is adapted from the "Photo → 3D" web
+demo in google-ai-edge/litert-samples (samples/web_demos), Apache License 2.0,
+https://github.com/google-ai-edge/litert-samples/blob/main/LICENSE
+
+Assets downloaded at runtime (nothing is redistributed in this repository):
+
+- Depth Anything V2 Metric Hypersim Small LiteRT weights
+  (Depth-Anything-V2-Metric-Hypersim-Small-fp32.tflite)
+  https://huggingface.co/litert-community/Depth-Anything-V2-Metric-Hypersim-Small
+  License: Apache License 2.0. Converted from
+  depth-anything/Depth-Anything-V2-Metric-Hypersim-Small (Apache License 2.0),
+  https://github.com/DepthAnything/Depth-Anything-V2/blob/main/LICENSE
+
+- LiteRT.js runtime (@litertjs/core, @litertjs/wasm-utils)
+  https://www.npmjs.com/package/@litertjs/core
+  License: Apache License 2.0
