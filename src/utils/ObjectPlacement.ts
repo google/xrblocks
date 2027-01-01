@@ -44,25 +44,42 @@ export function placeObjectAtIntersectionFacingTarget(
   // 3. Determine the desired forward direction.
   // This is the vector from the object to the target, projected onto the
   // surface plane.
-  const worldNormal = vector3b
+  const upVector = vector3b
     .copy(intersection.normal!)
     .transformDirection(intersection.object.matrixWorld);
   const forwardVector = target
     .getWorldPosition(vector3)
     .sub(obj.position)
-    .cross(worldNormal)
-    .cross(worldNormal)
+    .cross(upVector)
+    .cross(upVector)
     .multiplyScalar(-1)
     .normalize();
 
-  // 4. Create an orthonormal basis (a new coordinate system).
+  // 4. Convert the position and both directions to the parent's local space.
+  // A parent scaled to zero has no inverse, so the world-space pose is kept.
+  if (obj.parent) {
+    obj.parent.updateWorldMatrix(true, false);
+    matrix4.copy(obj.parent.matrixWorld);
+    if (matrix4.determinant() !== 0) {
+      matrix4.invert();
+      obj.position.applyMatrix4(matrix4);
+      upVector.transformDirection(matrix4);
+      forwardVector.transformDirection(matrix4);
+    }
+  }
+
+  // 5. Create an orthonormal basis (a new coordinate system).
   // The 'up' vector is the surface normal.
   // The 'forward' vector is the direction towards the target on the plane.
   // The 'right' vector is perpendicular to both.
-  const rightVector = vector3a.crossVectors(worldNormal, forwardVector);
-  matrix4.makeBasis(rightVector, worldNormal, forwardVector);
+  const rightVector = vector3a
+    .crossVectors(upVector, forwardVector)
+    .normalize();
+  // An unevenly scaled parent can skew the two directions.
+  forwardVector.crossVectors(rightVector, upVector);
+  matrix4.makeBasis(rightVector, upVector, forwardVector);
 
-  // 5. Apply the rotation from the new basis to the object.
+  // 6. Apply the rotation from the new basis to the object.
   // This aligns the object's local axes with the new basis vectors.
   // Note: Three.js objects' 'forward' is conventionally the -Z axis.
   // makeBasis sets the +Z axis to forwardVector, so models may need to be
