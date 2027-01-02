@@ -13,6 +13,7 @@ class PaintDemo extends xb.Script {
 
     // Painting setup.
     this.painters = [];
+    this.squeezeData = [];
     this.user = xb.core.user;
 
     for (let i = 0; i < this.user.controllers.length; ++i) {
@@ -49,17 +50,16 @@ class PaintDemo extends xb.Script {
   }
 
   /**
-   * Stores the initial position and scale of the controller when squeeze
-   * starts.
+   * Stores the controller's position and pivot scale when a squeeze starts.
    * @param {xb.SelectEvent} event
    */
   onSqueezeStart(event) {
     const controller = event.source.controller;
     const id = controller.userData.id;
-    const data = this.user.data[id].squeeze;
-
-    data.positionOnStart = controller.position.y;
-    data.scaleOnStart = controller.position.y;
+    this.squeezeData[id] = {
+      positionOnStart: controller.position.y,
+      scaleOnStart: this.user.getPivot(id).scale.x,
+    };
   }
 
   /**
@@ -70,7 +70,8 @@ class PaintDemo extends xb.Script {
     const controller = event.source.controller;
     const id = controller.userData.id;
     const pivot = this.user.getPivot(id);
-    const data = this.user.data[id].squeeze;
+    const data = this.squeezeData[id];
+    if (!data) return;
 
     const delta = (controller.position.y - data.positionOnStart) * 5;
     const scale = Math.max(0.1, data.scaleOnStart + delta);
